@@ -21,6 +21,8 @@ public final class RootAttributionScannerTest {
         RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(sample, 0);
         check(report.rootAvailable, "root marker should be accepted");
         check(report.scannedPackages == 1, "scanned package count should be parsed");
+        check("3caf7b4b-e84b-4c2a-911a-26a1fdc192dc".equals(report.deviceGaid),
+                "device GAID marker should be parsed independently of the selected app");
         check(report.providersByPackage.get("com.example.game").contains(Provider.APPSFLYER),
                 "AppsFlyer presence should be parsed");
         check(report.providersByPackage.get("com.example.game").contains(Provider.ADJUST),
@@ -48,13 +50,17 @@ public final class RootAttributionScannerTest {
                 "Singular scanning must inspect every XML preference file");
         check(command.contains("AF_INSTALLATION") && command.contains("androidIdCached"),
                 "AppsFlyer keys must be checked");
-        check(command.contains("for af in \"$prefdir\"/*.xml"),
-                "AppsFlyer identifiers must be searched across preference XML files, not one hard-coded filename");
+        check(command.contains("appsflyer-data.xml")
+                        && command.contains("$data/files/AF_INSTALLATION")
+                        && command.contains("$data/no_backup/appsflyer-data.xml"),
+                "AppsFlyer primary and fallback paths must be searched");
 
         check(command.contains("if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi"),
                 "a Singular ID found in a generically named XML file must still mark Singular as detected");
-        check(!command.contains("settings get secure android_id"),
-                "a device-wide Android ID must not be substituted for the selected app's per-app SSAID");
+        check(command.contains("settings get secure android_id")
+                        && command.contains("androidIdCached")
+                        && command.contains("settings_ssaid.xml"),
+                "AID lookup must prefer per-app SSAID, then cached AID, then secure Android ID");
         check(!command.contains("Chrome/120.0.0.0"),
                 "a fabricated User-Agent must not be exported as if it came from the selected app");
 
@@ -64,17 +70,15 @@ public final class RootAttributionScannerTest {
                         && command.contains("install_id") && command.contains("singular_install_id")
                         && command.contains("siid") && command.contains("aifa"),
                 "all requested Singular SDID/install ID/GAID keys must be checked");
-        check(command.contains("-maxdepth 4") && command.contains("-size -8M"),
-                "Singular fallback scan must be bounded for responsiveness");
+        check(command.contains("-maxdepth 4") && command.contains("-size -16M"),
+                "Singular fallback scan must be bounded to depth four and files below 16 MiB");
         check(command.contains("$data/files") && command.contains("$data/databases")
                         && command.contains("$user_data/files") && command.contains("$user_data/databases")
                         && command.contains("grep_key_value"),
                 "Singular fallback must grep the files and databases directories for both data roots");
-        check(command.contains("for adjust_file in \"$prefdir\"/*.xml")
-                        && command.contains("gps_adid") && command.contains("adjust_adid")
-                        && command.contains("[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
-                        && command.contains("[0-9A-Fa-f]{32}"),
-                "Adjust must scan all preference XML files and accept UUID or 32-character IDs");
+        check(!command.contains("for adjust_file in")
+                        && command.contains("RENZO_DEVICE_GAID"),
+                "Adjust mode uses the device GAID card and must not scrape arbitrary UUIDs as Adjust IDs");
         check(!command.contains("touch /tmp/owned"),
                 "invalid package names must not enter the root shell command");
 
@@ -98,28 +102,83 @@ public final class RootAttributionScannerTest {
             String pkg = "com.example.game";
             File dataRoot = new File(root, "data");
             File userRoot = new File(root, "user");
+            File gmsRoot = new File(root, "gms");
             File prefs = new File(new File(dataRoot, pkg), "shared_prefs");
-            if (!prefs.mkdirs()) throw new AssertionError("could not create fixture preference directory");
-            File xml = new File(prefs, "any-sdk-preferences.xml");
-            String values = "<map>"
-                    + "<string name=\"uid\">apps-flyer-id-12345678</string>"
+            File gmsPrefs = new File(gmsRoot, "shared_prefs");
+            if (!prefs.mkdirs() || !gmsPrefs.mkdirs()) {
+                throw new AssertionError("could not create fixture preference directories");
+            }
+
+            File appsFlyerXml = new File(prefs, "appsflyer-data.xml");
+            String appsFlyerValues = "<map>"
+                    + "<string name=\"AF_INSTALLATION\">apps-flyer-id-12345678</string>"
                     + "<string name=\"androidIdCached\">1122334455667788</string>"
-                    + "<string name=\"userAgent\">Mozilla/5.0 (Android; Fixture)</string>"
-                    + "<string name=\"sdid\">singular-sdid-12345678</string>"
-                    + "<string name=\"install_id\">singular-install-12345678</string>"
-                    + "<string name=\"aifa\">fixture-gaid-123456</string>"
-                    + "<string name=\"gps_adid\">11111111-2222-4333-8444-555555555555</string>"
                     + "</map>";
-            Files.write(xml.toPath(), values.getBytes(StandardCharsets.UTF_8));
+            Files.write(appsFlyerXml.toPath(), appsFlyerValues.getBytes(StandardCharsets.UTF_8));
+            File uaXml = new File(prefs, "webview.xml");
+            Files.write(uaXml.toPath(), ("<map><string name=\"ua\">Mozilla/5.0 (Android; Fixture)</string></map>")
+                    .getBytes(StandardCharsets.UTF_8));
+
+            File singularIdXml = new File(prefs, "pref-singular-id.xml");
+            Files.write(singularIdXml.toPath(), ("<map><string name=\"sdid\">singular-sdid-12345678</string>"
+                    + "<string name=\"aifa\">fixture-gaid-123456</string></map>")
+                    .getBytes(StandardCharsets.UTF_8));
+            File singularSessionXml = new File(prefs, "singular-pref-session.xml");
+            Files.write(singularSessionXml.toPath(), ("<map><string name=\"install_id\">singular-install-12345678</string></map>")
+                    .getBytes(StandardCharsets.UTF_8));
+
+            File gmsAdid = new File(gmsPrefs, "adid_settings.xml");
+            String gaid = "3caf7b4b-e84b-4c2a-911a-26a1fdc192dc";
+            Files.write(gmsAdid.toPath(), ("<map><string name=\"adid_key\">" + gaid
+                    + "</string></map>").getBytes(StandardCharsets.UTF_8));
 
             File ssaid = new File(root, "settings_ssaid.xml");
             Files.write(ssaid.toPath(), ("<settings><setting id=\"1\" name=\"android_id\" "
                     + "value=\"0123456789abcdef\" package=\"" + pkg + "\" /></settings>")
                     .getBytes(StandardCharsets.UTF_8));
+            File secureSettings = new File(root, "settings_secure.xml");
+            Files.write(secureSettings.toPath(), "<settings><setting name=\"android_id\" value=\"abcdef0123456789\" /></settings>"
+                    .getBytes(StandardCharsets.UTF_8));
 
+            // Explicit raw-file fallback for AppsFlyer.
+            String rawPkg = "com.example.rawapp";
+            File rawAf = new File(new File(new File(dataRoot, rawPkg), "files"), "AF_INSTALLATION");
+            if (!rawAf.getParentFile().mkdirs()) throw new AssertionError("could not create raw AF fallback directory");
+            Files.write(rawAf.toPath(), "apps-flyer-raw-id-87654321\n".getBytes(StandardCharsets.UTF_8));
+
+            // Exact no_backup fallback.
+            String backupPkg = "com.example.backup";
+            File backupAf = new File(new File(new File(dataRoot, backupPkg), "no_backup"), "appsflyer-data.xml");
+            if (!backupAf.getParentFile().mkdirs()) throw new AssertionError("could not create no_backup directory");
+            Files.write(backupAf.toPath(), "<map><string name=\"uid\">apps-flyer-backup-id-1234</string></map>"
+                    .getBytes(StandardCharsets.UTF_8));
+
+            // Alternative /data/user/0 root and exact Singular preference filenames.
+            String singularPkg = "com.example.singular";
+            File userPrefs = new File(new File(userRoot, singularPkg), "shared_prefs");
+            if (!userPrefs.mkdirs()) throw new AssertionError("could not create user-zero fixture directory");
+            Files.write(new File(userPrefs, "pref-singular-id.xml").toPath(),
+                    "<map><string name=\"singular-id\">user-root-sdid-12345678</string></map>"
+                            .getBytes(StandardCharsets.UTF_8));
+            Files.write(new File(userPrefs, "singular_install_id.xml").toPath(),
+                    "<map><string name=\"first_install_id\">user-root-install-12345678</string></map>"
+                            .getBytes(StandardCharsets.UTF_8));
+
+            // Bounded files/ and singular* event-queue database fallbacks.
+            String deepPkg = "com.example.deep";
+            File deepFiles = new File(new File(dataRoot, deepPkg), "files");
+            File deepDb = new File(new File(dataRoot, deepPkg), "databases");
+            if (!deepFiles.mkdirs() || !deepDb.mkdirs()) throw new AssertionError("could not create deep fallback directories");
+            Files.write(new File(deepFiles, "session.txt").toPath(),
+                    "sdid=deep-sdid-12345678 install_id=deep-install-12345678".getBytes(StandardCharsets.UTF_8));
+            Files.write(new File(deepDb, "singular_events.db").toPath(),
+                    "sdid=queued-sdid-12345678 install_id=queued-install-12345678".getBytes(StandardCharsets.UTF_8));
+
+            List<String> packages = Arrays.asList(pkg, rawPkg, backupPkg, singularPkg, deepPkg);
             String command = RootAttributionScanner.buildCommandForPaths(
-                    Arrays.asList(pkg), dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
-                    ssaid.getAbsolutePath(), false);
+                    packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
+                    ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
+                    secureSettings.getAbsolutePath(), false);
             Process process = new ProcessBuilder("sh", "-c", command)
                     .redirectErrorStream(true).start();
             byte[] bytes = process.getInputStream().readAllBytes();
@@ -128,27 +187,48 @@ public final class RootAttributionScannerTest {
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(output, exit);
 
             check(report.rootAvailable, "fixture scan should pass without the production UID guard");
-            check(report.scannedPackages == 1, "fixture app data directory should be counted");
+            check(report.scannedPackages == 5, "all fixture app data directories should be counted");
+            check(gaid.equals(report.deviceGaid), "device GAID should be read from GMS adid_settings.xml");
+
             Map<String, String> records = report.recordsByPackage.get(pkg);
-            check(records != null, "fixture should produce provider records");
+            check(records != null, "main fixture should produce AppsFlyer and Singular records");
             check("apps-flyer-id-12345678".equals(
                     SelectionExport.appsFlyerId(records.get(Provider.APPSFLYER))),
-                    "AppsFlyer UID should be read from a generic XML preference file");
+                    "AppsFlyer AF_INSTALLATION should be read from appsflyer-data.xml");
             check("0123456789abcdef".equals(
                     SelectionExport.androidId(records.get(Provider.APPSFLYER))),
-                    "AppsFlyer export should read the selected app SSAID");
+                    "AppsFlyer export should prefer selected app SSAID");
             check(SelectionExport.userAgent(records.get(Provider.APPSFLYER))
                             .startsWith("Mozilla/5.0"),
-                    "AppsFlyer export should preserve the actual saved user-agent value");
+                    "AppsFlyer export should preserve the saved User-Agent");
             check("singular-sdid-12345678".equals(
                     SelectionExport.singularSdid(records.get(Provider.SINGULAR))),
-                    "Singular SDID should be read from preferences");
+                    "Singular SDID should be read from pref-singular-id.xml");
             check("singular-install-12345678".equals(
                     SelectionExport.singularInstallId(records.get(Provider.SINGULAR))),
-                    "Singular Install ID should be read independently");
-            check("11111111-2222-4333-8444-555555555555".equals(
-                    SelectionExport.adjustId(records.get(Provider.ADJUST))),
-                    "Adjust UUID-shaped ADID should be extracted");
+                    "Singular Install ID should be read from singular-pref-session.xml");
+            check(gaid.equals(report.deviceGaid), "GAID must be independent of the selected app");
+
+            Map<String, String> rawRecords = report.recordsByPackage.get(rawPkg);
+            check(rawRecords != null && "apps-flyer-raw-id-87654321".equals(
+                    SelectionExport.appsFlyerId(rawRecords.get(Provider.APPSFLYER))),
+                    "AppsFlyer raw files/AF_INSTALLATION fallback should be read");
+            Map<String, String> backupRecords = report.recordsByPackage.get(backupPkg);
+            check(backupRecords != null && "apps-flyer-backup-id-1234".equals(
+                    SelectionExport.appsFlyerId(backupRecords.get(Provider.APPSFLYER))),
+                    "AppsFlyer no_backup/appsflyer-data.xml fallback should be read");
+
+            Map<String, String> userRecords = report.recordsByPackage.get(singularPkg);
+            check(userRecords != null
+                            && "user-root-sdid-12345678".equals(SelectionExport.singularSdid(userRecords.get(Provider.SINGULAR)))
+                            && "user-root-install-12345678".equals(SelectionExport.singularInstallId(userRecords.get(Provider.SINGULAR))),
+                    "Singular identifiers should be read from the /data/user/0 fallback root");
+
+            Map<String, String> deepRecords = report.recordsByPackage.get(deepPkg);
+            check(deepRecords != null
+                            && "deep-sdid-12345678".equals(SelectionExport.singularSdid(deepRecords.get(Provider.SINGULAR)))
+                            && "deep-install-12345678".equals(SelectionExport.singularInstallId(deepRecords.get(Provider.SINGULAR))),
+                    "Singular fallback should inspect files/ for SDID and Install ID");
         } finally {
             deleteTree(root);
         }
