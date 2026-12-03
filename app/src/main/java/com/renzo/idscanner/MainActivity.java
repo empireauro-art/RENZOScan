@@ -45,6 +45,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /** RENZO ID Scanner. GAID and APK SDK detection work without root; private-data extraction is optional. */
 public class MainActivity extends Activity {
@@ -101,6 +102,7 @@ public class MainActivity extends Activity {
     private final ExecutorService appListWorker = Executors.newSingleThreadExecutor();
     // Serialize extraction; each new tap supersedes stale queued selection results.
     private final ExecutorService selectionWorker = Executors.newSingleThreadExecutor();
+    private volatile Future<?> activeSelectionTask;
     private final List<Item> items = new ArrayList<>();
     private final Map<String, AppTile> appTiles = new HashMap<>();
     private final Set<String> appScansInProgress = new HashSet<>();
@@ -767,8 +769,15 @@ public class MainActivity extends Activity {
                 } else {
                     item.label = String.valueOf(ri.loadLabel(pm));
                     item.icon = ri.loadIcon(pm);
+                    // A changed APK can ship a different attribution SDK. Discard cached
+                    // provider records from the previous installation version so the UI
+                    // cannot keep showing the old SDK after UPDATE APPS.
+                    if (old != null) {
+                        store.clearRootProviders(pkg);
+                        store.clearProviderRecords(pkg);
+                    }
                     item.detectedProviders = Collections.emptyList();
-                    item.rootProviders = old != null ? old.rootProviders : store.getRootProviders(pkg);
+                    item.rootProviders = Collections.emptyList();
                 }
                 unique.put(pkg, item);
             } catch (PackageManager.NameNotFoundException ignored) {
@@ -798,8 +807,14 @@ public class MainActivity extends Activity {
         final boolean dexAlreadyScanned = item.scanComplete;
         final List<String> cachedDetection = new ArrayList<>(item.detectedProviders);
 
-        selectionWorker.execute(() -> {
-            if (requestId != selectionGeneration) return;
+        // Cancel the previous selection immediately. RootAttributionScanner reacts to
+        // interruption by terminating its su process, so a stale 25-second read cannot
+        // hold the single worker and delay the user's newest tap.
+        Future<?> previousTask = activeSelectionTask;
+        if (previousTask != null) previousTask.cancel(true);
+
+        activeSelectionTask = selectionWorker.submit(() -> {
+            if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
 
             List<String> detected;
             try {
@@ -809,7 +824,7 @@ public class MainActivity extends Activity {
             } catch (RuntimeException error) {
                 detected = Collections.emptyList();
             }
-            if (requestId != selectionGeneration) return;
+            if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
 
             boolean rootScanSucceeded = false;
             boolean rootScanAttempted = false;
@@ -826,8 +841,8 @@ public class MainActivity extends Activity {
             final boolean rootAttemptedResult = rootScanAttempted;
             final boolean rootSucceededResult = rootScanSucceeded;
             runOnUiThread(() -> {
-                if (requestId != selectionGeneration || !appScreenVisible
-                        || isFinishing() || isDestroyed()) return;
+                if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()
+                        || !appScreenVisible || isFinishing() || isDestroyed()) return;
 
                 Item current = findItem(packageName);
                 if (current != null) {
@@ -856,20 +871,8 @@ public class MainActivity extends Activity {
 
     private String preferredProvider(Item item) {
         if (item == null) return null;
-
-        // Prefer the SDK confirmed in this installed APK / latest root scan.
-        // Old stored records must never force the wrong provider layout when
-        // switching from a Singular app to an AppsFlyer app (or vice versa).
-        for (String provider : Provider.ORDERED) {
-            if (item.detectedProviders.contains(provider)) return provider;
-        }
-        for (String provider : Provider.ORDERED) {
-            if (item.rootProviders.contains(provider)) return provider;
-        }
-        for (String provider : Provider.ORDERED) {
-            if (store.get(item.pkg, provider) != null) return provider;
-        }
-        return null;
+        return ProviderResolver.preferred(item.detectedProviders, item.rootProviders,
+                store.getForPackage(item.pkg));
     }
 
     private boolean runRootExtraction(List<Item> loaded, List<String> packages) {
