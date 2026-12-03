@@ -13,6 +13,8 @@ import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -46,8 +48,8 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
     private static final int BLACK = Color.rgb(0, 0, 0);
     private static final int WHITE = Color.rgb(250, 250, 252);
-    private static final int MUTED = Color.rgb(166, 169, 176);
-    private static final int PANEL_TEXT = Color.rgb(238, 240, 244);
+    private static final int MUTED = Color.rgb(184, 190, 201);
+    private static final int PANEL_TEXT = Color.rgb(238, 241, 247);
     private static final String STATE_PREFS = "renzo_state";
     private static final String ROOT_VERIFIED = "root_verified";
 
@@ -57,6 +59,7 @@ public class MainActivity extends Activity {
         String sourceDir;
         String[] splitSourceDirs;
         long lastUpdateTime;
+        long firstInstallTime;
         boolean scanComplete;
         Drawable icon;
         List<String> detectedProviders = Collections.emptyList();
@@ -68,12 +71,15 @@ public class MainActivity extends Activity {
         final TextView name;
         final TextView provider;
         final TextView selectedMark;
+        final ImageView icon;
 
-        AppTile(LinearLayout root, TextView name, TextView provider, TextView selectedMark) {
+        AppTile(LinearLayout root, TextView name, TextView provider,
+                TextView selectedMark, ImageView icon) {
             this.root = root;
             this.name = name;
             this.provider = provider;
             this.selectedMark = selectedMark;
+            this.icon = icon;
         }
     }
 
@@ -91,6 +97,8 @@ public class MainActivity extends Activity {
     private final ExecutorService workers = Executors.newFixedThreadPool(2);
     // Keep package-manager refreshes isolated from root/DEX scans so UPDATE APPS stays responsive.
     private final ExecutorService appListWorker = Executors.newSingleThreadExecutor();
+    // Serialize extraction; each new tap supersedes stale queued selection results.
+    private final ExecutorService selectionWorker = Executors.newSingleThreadExecutor();
     private final List<Item> items = new ArrayList<>();
     private final Map<String, AppTile> appTiles = new HashMap<>();
     private final Set<String> appScansInProgress = new HashSet<>();
@@ -122,6 +130,7 @@ public class MainActivity extends Activity {
     private boolean appScreenVisible;
     private boolean appListRefreshRunning;
     private boolean appListRefreshQueued;
+    private volatile long selectionGeneration;
     private volatile boolean rootCheckInProgress;
     private boolean rootGateVisible;
     private TextView gateStatus;
@@ -368,7 +377,7 @@ public class MainActivity extends Activity {
         TextView value = new TextView(this);
         value.setText(valueText);
         value.setTextColor(PANEL_TEXT);
-        value.setTextSize(9);
+        value.setTextSize(10.5f);
         value.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         value.setMaxLines(2);
         value.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -379,7 +388,7 @@ public class MainActivity extends Activity {
     }
 
     private void addMetric(LinearLayout row, MetricCard card, int index) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(77), 1f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(82), 1f);
         if (index > 0) lp.leftMargin = dp(5);
         row.addView(card.root, lp);
     }
@@ -392,7 +401,7 @@ public class MainActivity extends Activity {
         scanStatus = new TextView(this);
         scanStatus.setText("SDK DETECTION  •  ROOT OPTIONAL");
         scanStatus.setTextColor(MUTED);
-        scanStatus.setTextSize(8.5f);
+        scanStatus.setTextSize(9.5f);
         scanStatus.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         scanStatus.setSingleLine(true);
         scanStatus.setEllipsize(TextUtils.TruncateAt.END);
@@ -438,7 +447,7 @@ public class MainActivity extends Activity {
         appCount = new TextView(this);
         appCount.setText("0 APPS");
         appCount.setTextColor(MUTED);
-        appCount.setTextSize(8);
+        appCount.setTextSize(9);
         appCount.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         page.addView(appCount, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(17)));
@@ -448,7 +457,7 @@ public class MainActivity extends Activity {
         selectedAppText = new TextView(this);
         selectedAppText.setText("TAP AN APP TO VIEW ITS ATTRIBUTION ID");
         selectedAppText.setTextColor(MUTED);
-        selectedAppText.setTextSize(9);
+        selectedAppText.setTextSize(10.5f);
         selectedAppText.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         selectedAppText.setGravity(Gravity.CENTER_VERTICAL);
         selectedAppText.setSingleLine(true);
@@ -672,8 +681,10 @@ public class MainActivity extends Activity {
                 item.pkg = pkg;
                 item.sourceDir = ai.sourceDir;
                 item.splitSourceDirs = ai.splitSourceDirs;
-                long packageUpdateTime = pm.getPackageInfo(pkg, 0).lastUpdateTime;
+                android.content.pm.PackageInfo packageInfo = pm.getPackageInfo(pkg, 0);
+                long packageUpdateTime = packageInfo.lastUpdateTime;
                 item.lastUpdateTime = packageUpdateTime;
+                item.firstInstallTime = packageInfo.firstInstallTime;
                 if (old != null && old.lastUpdateTime == packageUpdateTime) {
                     // Reuse stable data so a simple refresh does not reload every icon or re-scan APKs.
                     item.label = old.label;
@@ -693,29 +704,41 @@ public class MainActivity extends Activity {
             }
         }
         List<Item> loaded = new ArrayList<>(unique.values());
-        Collections.sort(loaded, (left, right) -> left.label.compareToIgnoreCase(right.label));
+        // Newest installations first; last update time breaks ties.
+        Collections.sort(loaded, (left, right) -> {
+            int installOrder = Long.compare(right.firstInstallTime, left.firstInstallTime);
+            if (installOrder != 0) return installOrder;
+            int updateOrder = Long.compare(right.lastUpdateTime, left.lastUpdateTime);
+            return updateOrder != 0 ? updateOrder
+                    : left.label.compareToIgnoreCase(right.label);
+        });
         return loaded;
     }
 
-    /** Scan only the selected app. A list refresh never calls this method. */
-    private void startSelectedAppScan(Item item) {
-        if (item == null || !appScreenVisible || !appScansInProgress.add(item.pkg)) return;
+    /** A list refresh never calls this method. Every app tap requests a fresh ID read. */
+    private void startSelectedAppScan(Item item, long requestId) {
+        if (item == null || !appScreenVisible) return;
         final String packageName = item.pkg;
         final String sourceDir = item.sourceDir;
         final String[] splitDirs = item.splitSourceDirs == null
                 ? null : item.splitSourceDirs.clone();
         final boolean rootWasVerified = state.getBoolean(ROOT_VERIFIED, false);
-        scanStatus.setText("SCANNING " + item.label.toUpperCase() + "…");
-        selectedAppText.setText("SCANNING SDK SIGNATURES AND LOCAL IDS…");
-        selectedAppText.setTextColor(0xFFE0BD4F);
+        final boolean dexAlreadyScanned = item.scanComplete;
+        final List<String> cachedDetection = new ArrayList<>(item.detectedProviders);
 
-        workers.execute(() -> {
+        selectionWorker.execute(() -> {
+            if (requestId != selectionGeneration) return;
+
             List<String> detected;
             try {
-                detected = SdkScanner.scan(sourceDir, splitDirs);
+                // APK signatures are stable until the app is updated; private IDs are not.
+                detected = dexAlreadyScanned
+                        ? cachedDetection : SdkScanner.scan(sourceDir, splitDirs);
             } catch (RuntimeException error) {
                 detected = Collections.emptyList();
             }
+            if (requestId != selectionGeneration) return;
+
             boolean rootScanSucceeded = false;
             boolean rootScanAttempted = false;
             if (rootWasVerified) {
@@ -723,37 +746,37 @@ public class MainActivity extends Activity {
                 Item scanTarget = new Item();
                 scanTarget.pkg = packageName;
                 rootScanSucceeded = runRootExtraction(
-                        Collections.singletonList(scanTarget), Collections.singletonList(packageName));
+                        Collections.singletonList(scanTarget),
+                        Collections.singletonList(packageName));
             }
 
             final List<String> detectedResult = detected;
             final boolean rootAttemptedResult = rootScanAttempted;
             final boolean rootSucceededResult = rootScanSucceeded;
             runOnUiThread(() -> {
-                appScansInProgress.remove(packageName);
-                if (!appScreenVisible || isFinishing() || isDestroyed()) return;
+                if (requestId != selectionGeneration || !appScreenVisible
+                        || isFinishing() || isDestroyed()) return;
 
                 Item current = findItem(packageName);
                 if (current != null) {
                     current.detectedProviders = detectedResult;
                     current.rootProviders = store.getRootProviders(packageName);
                     current.scanComplete = true;
-                }
-                updateTileVisuals();
-                if (selectedItem != null && selectedItem.pkg.equals(packageName) && current != null) {
                     selectedItem = current;
                     selectedProvider = preferredProvider(current);
                     renderSelection();
+                    updateTileVisuals();
                 }
 
                 if (rootAttemptedResult && !rootSucceededResult) {
-                    scanStatus.setText("SDK SCAN DONE  •  ROOT DATA UNAVAILABLE");
-                } else if (!detectedResult.isEmpty() || (current != null && !availableProviders(current).isEmpty())) {
-                    scanStatus.setText("APP SCAN COMPLETE  •  " + Provider.displayName(
-                            preferredProvider(current) == null ? detectedResult.get(0)
-                                    : preferredProvider(current)) + " FOUND");
+                    scanStatus.setText("ROOT DATA UNAVAILABLE  •  SDK DETECTION READY");
+                } else if (current != null && selectedProvider != null) {
+                    scanStatus.setText("UPDATED  •  "
+                            + Provider.displayName(selectedProvider).toUpperCase() + " READY");
+                } else if (current != null && !detectedResult.isEmpty()) {
+                    scanStatus.setText("SDK DETECTED  •  ID NOT AVAILABLE");
                 } else {
-                    scanStatus.setText("APP SCAN COMPLETE  •  NO KNOWN SDK FOUND");
+                    scanStatus.setText("SCAN COMPLETE  •  NO KNOWN ATTRIBUTION SDK");
                 }
             });
         });
@@ -773,7 +796,10 @@ public class MainActivity extends Activity {
             RootAttributionScanner.Report report = RootAttributionScanner.scan(packages);
             if (!report.rootAvailable) return false;
 
-            for (String pkg : packages) store.clearRootProviders(pkg);
+            for (String pkg : packages) {
+                store.clearRootProviders(pkg);
+                store.clearProviderRecords(pkg);
+            }
             for (Map.Entry<String, Set<String>> entry : report.providersByPackage.entrySet()) {
                 Item item = findInList(loaded, entry.getKey());
                 if (item != null) item.rootProviders = new ArrayList<>(entry.getValue());
@@ -813,8 +839,10 @@ public class MainActivity extends Activity {
             tile.setGravity(Gravity.CENTER);
             tile.setPadding(dp(4), dp(6), dp(4), dp(5));
             boolean selected = selectedItem != null && selectedItem.pkg.equals(item.pkg);
-            tile.setBackground(selected ? selectedTileDrawable() : glassDrawable(false));
-            tile.setElevation(dp(selected ? 10 : 1));
+            boolean hasProvider = !TextUtils.isEmpty(categoryAndProvider(item));
+            tile.setBackground(selected ? selectedTileDrawable()
+                    : (hasProvider ? glassDrawable(false) : inactiveTileDrawable()));
+            tile.setElevation(dp(selected ? 9 : 1));
             tile.setTranslationZ(dp(selected ? 5 : 0));
             tile.setClickable(true);
             tile.setFocusable(true);
@@ -833,14 +861,16 @@ public class MainActivity extends Activity {
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             icon.setImageDrawable(item.icon);
             icon.setContentDescription(item.label);
+            icon.setAlpha(selected || hasProvider ? 1f : 0.54f);
             LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(46), dp(46));
             iconLp.bottomMargin = dp(4);
             tile.addView(icon, iconLp);
 
             TextView name = new TextView(this);
             name.setText(item.label);
-            name.setTextColor(selected ? 0xFFFFD86B : WHITE);
-            name.setTextSize(10.5f);
+            name.setTextColor(selected ? 0xFFFFD86B
+                    : (hasProvider ? 0xFFE7EAF0 : 0xFF77808B));
+            name.setTextSize(11.5f);
             name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             name.setGravity(Gravity.CENTER);
             name.setMaxLines(2);
@@ -849,9 +879,11 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(29)));
 
             TextView kind = new TextView(this);
-            kind.setText(categoryAndProvider(item));
-            kind.setTextColor(selected ? 0xFFE0BD4F : MUTED);
-            kind.setTextSize(8.2f);
+            String providerLabel = categoryAndProvider(item);
+            kind.setText(providerLabel);
+            kind.setVisibility(TextUtils.isEmpty(providerLabel) ? View.GONE : View.VISIBLE);
+            kind.setTextColor(selected ? 0xFFFFD86B : 0xFFC5A64B);
+            kind.setTextSize(9f);
             kind.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             kind.setGravity(Gravity.CENTER);
             kind.setSingleLine(true);
@@ -865,7 +897,7 @@ public class MainActivity extends Activity {
             lp.height = dp(124);
             lp.setMargins(dp(3), dp(4), dp(3), dp(4));
             appGrid.addView(tile, lp);
-            appTiles.put(item.pkg, new AppTile(tile, name, kind, selectionMark));
+            appTiles.put(item.pkg, new AppTile(tile, name, kind, selectionMark, icon));
         }
         lastVisualSelectionPackage = selectedItem == null ? null : selectedItem.pkg;
     }
@@ -883,20 +915,28 @@ public class MainActivity extends Activity {
         AppTile tile = appTiles.get(packageName);
         Item item = findItem(packageName);
         if (tile == null || item == null) return;
-        tile.root.setBackground(selected ? selectedTileDrawable() : glassDrawable(false));
-        tile.root.setElevation(dp(selected ? 10 : 1));
+        String providerLabel = categoryAndProvider(item);
+        boolean hasProvider = !TextUtils.isEmpty(providerLabel);
+        tile.root.setBackground(selected ? selectedTileDrawable()
+                : (hasProvider ? glassDrawable(false) : inactiveTileDrawable()));
+        tile.root.setElevation(dp(selected ? 9 : 1));
         tile.root.setTranslationZ(dp(selected ? 5 : 0));
-        tile.selectedMark.setText(selected ? "✓ SELECTED" : "");
-        tile.name.setTextColor(selected ? 0xFFFFD86B : WHITE);
-        tile.provider.setText(categoryAndProvider(item));
-        tile.provider.setTextColor(selected ? 0xFFE0BD4F : MUTED);
+        tile.selectedMark.setText(selected ? "● SELECTED" : "");
+        tile.name.setTextColor(selected ? 0xFFFFD86B
+                : (hasProvider ? 0xFFE7EAF0 : 0xFF77808B));
+        tile.icon.setAlpha(selected || hasProvider ? 1f : 0.54f);
+        tile.provider.setText(providerLabel);
+        tile.provider.setVisibility(TextUtils.isEmpty(providerLabel) ? View.GONE : View.VISIBLE);
+        tile.provider.setTextColor(selected ? 0xFFFFD86B : 0xFFC5A64B);
     }
 
     private String categoryAndProvider(Item item) {
         List<String> providers = availableProviders(item);
-        if (providers.isEmpty()) return item.scanComplete ? "NO SDK FOUND" : "TAP TO SCAN";
-        return providers.size() == 1
-                ? Provider.displayName(providers.get(0)) : "MULTI SDK";
+        if (providers.isEmpty()) return "";
+        String primary = preferredProvider(item);
+        // Always show the provider name itself (e.g. SINGULAR), not "MULTI SDK".
+        return primary == null ? Provider.displayName(providers.get(0))
+                : Provider.displayName(primary);
     }
 
     private List<String> availableProviders(Item item) {
@@ -910,11 +950,58 @@ public class MainActivity extends Activity {
     }
 
     private void onAppTap(Item item) {
-        selectedItem = item;
-        selectedProvider = preferredProvider(item);
-        renderSelection();
+        if (item == null || !appScreenVisible) return;
+        Item current = findItem(item.pkg);
+        selectedItem = current == null ? item : current;
+        selectedProvider = preferredProvider(selectedItem);
+        long requestId = ++selectionGeneration;
+
+        // Switch provider layout and clear old IDs immediately in the same UI frame.
+        renderSelectionLoading();
         updateTileVisuals();
-        startSelectedAppScan(item);
+        startSelectedAppScan(selectedItem, requestId);
+    }
+
+    private void renderSelectionLoading() {
+        if (providerCard == null || selectedAppText == null) return;
+        selectedProviderId = null;
+        selectedFullExport = null;
+        selectedSingularInstallId = null;
+        selectedSingularSdid = null;
+        selectedGaidValue = gaidValue;
+
+        gaidCard.value.setText(gaidValue == null ? "NOT AVAILABLE" : gaidValue);
+        gaidCard.value.setTextColor(gaidValue == null ? MUTED : WHITE);
+
+        if (selectedItem == null) {
+            singularPanel.setVisibility(View.GONE);
+            providerCard.heading.setText("02  APPS ID ****");
+            providerCard.value.setText("SELECT AN APP");
+            fullExportCard.value.setText("SELECT AN APP");
+            selectedAppText.setText("TAP AN APP TO VIEW ITS ATTRIBUTION ID");
+            selectedAppText.setTextColor(MUTED);
+            return;
+        }
+
+        String providerName = selectedProvider == null ? null
+                : Provider.displayName(selectedProvider);
+        providerCard.heading.setText(providerName == null
+                ? "02  APPS ID ****" : "02  " + providerName.toUpperCase() + " ID");
+        providerCard.value.setText("UPDATING…");
+        providerCard.value.setTextColor(0xFFFFD86B);
+        fullExportCard.value.setText("UPDATING…");
+        fullExportCard.value.setTextColor(0xFFFFD86B);
+
+        boolean singular = Provider.SINGULAR.equals(selectedProvider);
+        singularPanel.setVisibility(singular ? View.VISIBLE : View.GONE);
+        if (singular) {
+            singularInstallValue.setText("UPDATING…");
+            singularSdidValue.setText("UPDATING…");
+        }
+        selectedAppText.setText(selectedItem.label + "  •  "
+                + (providerName == null ? "SCANNING SDK" : providerName.toUpperCase() + " • REFRESHING"));
+        selectedAppText.setTextColor(0xFFFFD86B);
+        if (scanStatus != null) scanStatus.setText("REFRESHING IDs  •  " + selectedItem.label);
     }
 
     private void renderSelection() {
@@ -1040,22 +1127,31 @@ public class MainActivity extends Activity {
 
     private Drawable glassDrawable(boolean strong) {
         int[] colors = strong
-                ? new int[]{0xFF51545A, 0xFF17191D, 0xFF303238}
-                : new int[]{0xFF34373C, 0xFF121417, 0xFF22252A};
+                ? new int[]{0xFF242019, 0xFF111216, 0xFF191A1F}
+                : new int[]{0xFF1D2026, 0xFF0B0D11, 0xFF15181E};
         GradientDrawable surface = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM, colors);
         surface.setCornerRadius(dp(15));
-        surface.setStroke(dp(1), strong ? 0xFFE8E9ED : 0xFF858A92);
+        surface.setStroke(dp(1), strong ? 0xFF8F7130 : 0xFF343943);
         return new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), surface, null);
     }
 
     private Drawable selectedTileDrawable() {
         GradientDrawable surface = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF3A3018, 0xFF1C180D, 0xFF30240E});
+                new int[]{0xFF11100B, 0xFF070809, 0xFF12100A});
         surface.setCornerRadius(dp(13));
         surface.setStroke(dp(2), 0xFFE0BD4F);
-        return new RippleDrawable(ColorStateList.valueOf(0x44E0BD4F), surface, null);
+        return new RippleDrawable(ColorStateList.valueOf(0x66E0BD4F), surface, null);
+    }
+
+    private Drawable inactiveTileDrawable() {
+        GradientDrawable surface = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF101216, 0xFF08090C});
+        surface.setCornerRadius(dp(13));
+        surface.setStroke(dp(1), 0xFF20242B);
+        return new RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), surface, null);
     }
 
     private Drawable rounded(int color, int strokeColor, float radiusPx) {
@@ -1075,42 +1171,71 @@ public class MainActivity extends Activity {
         super.onDestroy();
         workers.shutdownNow();
         appListWorker.shutdownNow();
+        selectionWorker.shutdownNow();
     }
 
-    /** Subtle diagonal RENZO watermark painted behind the content. */
+    /** Lightweight premium black/gold background painted in Canvas, with no bitmap asset. */
     private final class RenzoBackgroundView extends View {
+        private final Paint base = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint watermark = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint accents = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private Shader baseShader;
+        private RadialGradient goldGlow;
 
         RenzoBackgroundView(Context context) {
             super(context);
-            watermark.setColor(0x1BFFFFFF);
-            watermark.setTextSize(dp(25));
+            watermark.setColor(0x12FFFFFF);
+            watermark.setTextSize(dp(28));
             watermark.setTypeface(Typeface.create("sans-serif-black", Typeface.ITALIC));
-            accents.setColor(0x247F858E);
-            accents.setStrokeWidth(dp(1.2f));
+            accents.setColor(0x1FC5A64B);
+            accents.setStrokeWidth(dp(1));
             accents.setStyle(Paint.Style.STROKE);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            baseShader = new Shader.LinearGradient(0, 0, w, h,
+                    new int[]{0xFF090A0D, 0xFF101116, 0xFF050608},
+                    null, Shader.TileMode.CLAMP);
+            goldGlow = new RadialGradient(w * 0.88f, h * 0.12f,
+                    Math.max(w, h) * 0.58f,
+                    new int[]{0x263E2E0D, 0x1233260E, 0x00000000},
+                    null, Shader.TileMode.CLAMP);
+            base.setShader(baseShader);
+            glow.setShader(goldGlow);
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            canvas.drawColor(BLACK);
+            if (baseShader == null) {
+                base.setColor(0xFF08090B);
+                canvas.drawRect(0, 0, getWidth(), getHeight(), base);
+            } else {
+                canvas.drawRect(0, 0, getWidth(), getHeight(), base);
+                canvas.drawRect(0, 0, getWidth(), getHeight(), glow);
+            }
+
             canvas.save();
-            canvas.rotate(-27, getWidth() / 2f, getHeight() / 2f);
-            float stepX = dp(230);
-            float stepY = dp(185);
+            canvas.rotate(-24, getWidth() / 2f, getHeight() / 2f);
+            float stepX = dp(245);
+            float stepY = dp(190);
             for (float y = -getHeight(); y < getHeight() * 2f; y += stepY) {
                 for (float x = -getWidth(); x < getWidth() * 2f; x += stepX) {
                     canvas.drawText("RENZO", x, y, watermark);
                 }
             }
             canvas.restore();
-            canvas.drawLine(0, dp(130), dp(48), dp(85), accents);
-            canvas.drawLine(getWidth() - dp(2), dp(88), getWidth() - dp(52), dp(135), accents);
-            canvas.drawLine(0, getHeight() - dp(90), dp(55), getHeight() - dp(142), accents);
-            canvas.drawLine(getWidth(), getHeight() - dp(135), getWidth() - dp(54),
-                    getHeight() - dp(82), accents);
+
+            float w = getWidth();
+            float h = getHeight();
+            canvas.drawLine(0, dp(156), dp(82), dp(92), accents);
+            canvas.drawLine(w, dp(112), w - dp(90), dp(184), accents);
+            canvas.drawLine(0, h - dp(116), dp(76), h - dp(194), accents);
+            canvas.drawLine(w, h - dp(178), w - dp(82), h - dp(100), accents);
+            canvas.drawCircle(w * 0.92f, h * 0.78f, dp(72), accents);
         }
     }
 }
