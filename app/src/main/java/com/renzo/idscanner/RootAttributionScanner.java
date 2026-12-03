@@ -147,9 +147,7 @@ final class RootAttributionScanner {
         sh.append("    af_id=$(first_value \"$af\" AF_INSTALLATION uid appsflyer_id appsFlyerId af_uid)\n");
         sh.append("    af_cached=$(first_value \"$af\" androidIdCached android_id_cached)\n");
         sh.append("    app_android_id=$(grep \"package=\\\"$pkg\\\"\" /data/system/users/0/settings_ssaid.xml 2>/dev/null | sed -n 's/.*value=\\\"\\\\([^\\\"]*\\\\)\\\".*/\\\\1/p' | head -n 1)\n");
-        sh.append("    if [ -z \"$app_android_id\" ]; then app_android_id=$(settings get secure android_id 2>/dev/null | tr -d '\\r\\n'); fi\n");
         sh.append("    ua=$(grep -hoE 'Mozilla/5\\\\.0[^<\\\"]*' \"$prefdir\"/*.xml 2>/dev/null | head -n 1)\n");
-        sh.append("    if [ -z \"$ua\" ]; then android_ver=$(getprop ro.build.version.release); model=$(getprop ro.product.model); ua=\"Mozilla/5.0 (Linux; Android $android_ver; $model) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36\"; fi\n");
         sh.append("    if [ -n \"$af_id\" ]; then record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
         sh.append("  done\n");
 
