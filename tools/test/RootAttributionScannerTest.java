@@ -4,9 +4,10 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.Map;
 
 public final class RootAttributionScannerTest {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         String sample = "RENZO_ROOT_OK\n"
                 + "RENZO_PROVIDER\tcom.example.game\tappsflyer\n"
                 + "RENZO_DATA\tcom.example.game\tappsflyer\t"
