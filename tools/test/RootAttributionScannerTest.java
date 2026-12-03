@@ -40,9 +40,9 @@ public final class RootAttributionScannerTest {
 
         String command = RootAttributionScanner.buildCommand(
                 Arrays.asList("com.example.game", "com.bad;touch /tmp/owned"));
-        check(command.contains("/data/data/") && command.contains("$data/shared_prefs"),
+        check(command.contains("DATA_ROOT='/data/data'") && command.contains("$data/shared_prefs"),
                 "scanner must check the primary app shared-preferences path");
-        check(command.contains("/data/user/0/") && command.contains("$user_data/shared_prefs"),
+        check(command.contains("USER_DATA_ROOT='/data/user/0'") && command.contains("$user_data/shared_prefs"),
                 "scanner must check the Android user-zero fallback path");
         check(command.contains("\"$prefdir\"/*.xml"),
                 "Singular scanning must inspect every XML preference file");
