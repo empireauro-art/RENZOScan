@@ -44,6 +44,9 @@ public final class RootAttributionScannerTest {
                 "Singular scanning must inspect every XML preference file");
         check(command.contains("AF_INSTALLATION") && command.contains("androidIdCached"),
                 "AppsFlyer keys must be checked");
+        check(command.contains("for af in \"$prefdir\"/*.xml"),
+                "AppsFlyer identifiers must be searched across preference XML files, not one hard-coded filename");
+
         check(command.contains("if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi"),
                 "a Singular ID found in a generically named XML file must still mark Singular as detected");
         check(!command.contains("settings get secure android_id"),
