@@ -865,17 +865,39 @@ public class MainActivity extends Activity {
                 }
 
                 if (rootAttemptedResult && !rootSucceededResult) {
-                    scanStatus.setText("ROOT DATA UNAVAILABLE  •  SDK DETECTION READY");
+                    scanStatus.setText("ROOT READ FAILED  •  SDK DETECTION ONLY");
                 } else if (current != null && selectedProvider != null) {
-                    scanStatus.setText("UPDATED  •  "
-                            + Provider.displayName(selectedProvider).toUpperCase() + " READY");
+                    String raw = store.get(packageName, selectedProvider);
+                    boolean hasId = hasExtractedIdentifier(selectedProvider, raw);
+                    String providerName = Provider.displayName(selectedProvider).toUpperCase();
+                    if (!hasId) {
+                        scanStatus.setText("SDK FOUND  •  ID NOT AVAILABLE");
+                    } else if (rootAttemptedResult) {
+                        scanStatus.setText("IDS REFRESHED  •  " + providerName);
+                    } else {
+                        scanStatus.setText("CACHED IDS AVAILABLE  •  " + providerName);
+                    }
                 } else if (current != null && !detectedResult.isEmpty()) {
-                    scanStatus.setText("SDK DETECTED  •  ID NOT AVAILABLE");
+                    scanStatus.setText("SDK DETECTED  •  SELECT PROVIDER");
                 } else {
                     scanStatus.setText("SCAN COMPLETE  •  NO KNOWN ATTRIBUTION SDK");
                 }
             });
         });
+    }
+
+    private boolean hasExtractedIdentifier(String provider, String record) {
+        if (Provider.APPSFLYER.equals(provider)) {
+            return SelectionExport.appsFlyerId(record) != null;
+        }
+        if (Provider.SINGULAR.equals(provider)) {
+            return SelectionExport.singularSdid(record) != null
+                    || SelectionExport.singularInstallId(record) != null;
+        }
+        if (Provider.ADJUST.equals(provider)) {
+            return SelectionExport.adjustId(record) != null;
+        }
+        return false;
     }
 
     private String preferredProvider(Item item) {
