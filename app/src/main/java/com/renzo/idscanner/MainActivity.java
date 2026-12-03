@@ -672,8 +672,9 @@ public class MainActivity extends Activity {
                 item.pkg = pkg;
                 item.sourceDir = ai.sourceDir;
                 item.splitSourceDirs = ai.splitSourceDirs;
-                item.lastUpdateTime = ai.lastUpdateTime;
-                if (old != null && old.lastUpdateTime == ai.lastUpdateTime) {
+                long packageUpdateTime = pm.getPackageInfo(pkg, 0).lastUpdateTime;
+                item.lastUpdateTime = packageUpdateTime;
+                if (old != null && old.lastUpdateTime == packageUpdateTime) {
                     // Reuse stable data so a simple refresh does not reload every icon or re-scan APKs.
                     item.label = old.label;
                     item.icon = old.icon;
