@@ -1,6 +1,6 @@
 # RENZO ID Scanner
 
-Native Android ID scanner built with Java. The app uses a black-and-white glass-style interface, a four-column launcher grid, on-device identifier reads, optional root-assisted extraction, and explicit clipboard actions.
+Native Android ID scanner built with Java. The app uses a premium black-and-gold interface, a four-column launcher grid, on-device identifier reads, optional root-assisted extraction, and explicit clipboard actions.
 
 ## Main behavior
 
@@ -84,9 +84,10 @@ javac -d /tmp/renzo-tests \
   tools/test/ProviderSignatureDetectorTest.java \
   tools/test/SdkScannerTest.java \
   tools/test/RootAttributionScannerTest.java \
-  tools/test/SelectionExportTest.java
+  tools/test/SelectionExportTest.java \
+  tools/test/ProviderResolverTest.java
 
-for test in RecordFormatTest ProviderSignatureDetectorTest SdkScannerTest RootAttributionScannerTest SelectionExportTest; do
+for test in RecordFormatTest ProviderSignatureDetectorTest SdkScannerTest RootAttributionScannerTest SelectionExportTest ProviderResolverTest; do
   java -cp /tmp/renzo-tests com.renzo.idscanner.$test
 done
 ```
