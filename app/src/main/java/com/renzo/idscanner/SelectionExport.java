@@ -1,0 +1,81 @@
+package com.renzo.idscanner;
+
+/** Parses provider-specific records and builds the matching clipboard export. */
+final class SelectionExport {
+    private SelectionExport() {}
+
+    static String appsFlyerId(String record) {
+        String[] fields = fields(record);
+        return fields == null ? null : nonEmpty(fields[0]);
+    }
+
+    static String androidId(String record) {
+        String[] fields = fields(record);
+        if (fields == null) return null;
+        // AppsFlyer record: AF_INSTALLATION | androidIdCached | app SSAID | UA.
+        String value = nonEmpty(fields[2]);
+        return value != null ? value : nonEmpty(fields[1]);
+    }
+
+    static String userAgent(String record) {
+        String[] fields = fields(record);
+        return fields == null ? null : nonEmpty(fields[3]);
+    }
+
+    /** Returns GAID|AppsFlyer ID|AID|UA only when all four fields are known. */
+    static String build(String gaid, String appsFlyerRecord) {
+        String id = appsFlyerId(appsFlyerRecord);
+        String aid = androidId(appsFlyerRecord);
+        String ua = userAgent(appsFlyerRecord);
+        if (nonEmpty(gaid) == null || id == null || aid == null || ua == null) return null;
+        return gaid + "|" + id + "|" + aid + "|" + ua;
+    }
+
+    /** Singular record format is SDID|Install ID. Full Export is exactly GAID|SDID. */
+    static String singularSdid(String record) {
+        String[] values = providerFields(record);
+        return values == null ? null : nonEmpty(values[0]);
+    }
+
+    static String singularInstallId(String record) {
+        String[] values = providerFields(record);
+        return values == null || values.length < 2 ? null : nonEmpty(values[1]);
+    }
+
+    static String singularGaid(String record) {
+        String[] values = providerFields(record);
+        return values == null || values.length < 3 ? null : nonEmpty(values[2]);
+    }
+
+    static String buildSingular(String gaid, String record) {
+        String sdid = singularSdid(record);
+        String effectiveGaid = nonEmpty(gaid) != null ? gaid : singularGaid(record);
+        return effectiveGaid == null || sdid == null ? null : effectiveGaid + "|" + sdid;
+    }
+
+    /** Adjust record currently stores the Adjust advertising ID when locally available. */
+    static String adjustId(String record) {
+        String[] values = providerFields(record);
+        return values == null ? null : nonEmpty(values[0]);
+    }
+
+    static String buildAdjust(String gaid, String record) {
+        String id = adjustId(record);
+        return nonEmpty(gaid) == null || id == null ? null : gaid + "|" + id;
+    }
+
+    private static String[] fields(String record) {
+        if (record == null) return null;
+        String[] parts = record.split("\\|", -1);
+        return parts.length == 4 ? parts : null;
+    }
+
+    private static String[] providerFields(String record) {
+        if (record == null || record.isEmpty()) return null;
+        return record.split("\\|", -1);
+    }
+
+    private static String nonEmpty(String value) {
+        return value == null || value.trim().isEmpty() ? null : value;
+    }
+}

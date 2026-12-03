@@ -1,0 +1,15 @@
+*.jks
+keystore.properties
+build/
+.gradle/
+local.properties
+
+.gradle-dist/
+
+# Signing keys and secrets
+*.jks
+*.keystore
+keystore.properties
+.env
+.env.*
+!.env.example
