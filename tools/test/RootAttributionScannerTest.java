@@ -235,6 +235,28 @@ public final class RootAttributionScannerTest {
                             && "deep-install-12345678".equals(SelectionExport.singularInstallId(deepRecords.get(Provider.SINGULAR))),
                     "Singular fallback should inspect files/ for SDID and Install ID");
 
+            String fastSingularCommand = RootAttributionScanner.buildCommandForPaths(
+                    packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
+                    ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
+                    secureSettings.getAbsolutePath(), false, Provider.SINGULAR, false);
+            check(!fastSingularCommand.contains("grep_key_value \\"$datadir\\""),
+                    "fast Singular scan must not walk files/no_backup/database fallback trees");
+            Process fastSingularProcess = new ProcessBuilder("sh", "-c", fastSingularCommand)
+                    .redirectErrorStream(true).start();
+            String fastSingularOutput = new String(
+                    fastSingularProcess.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            RootAttributionScanner.Report fastSingular = RootAttributionScanner.parseOutput(
+                    fastSingularOutput, fastSingularProcess.waitFor());
+            Map<String, String> fastMainRecords = fastSingular.recordsByPackage.get(pkg);
+            check(fastMainRecords != null
+                            && "singular-sdid-12345678".equals(
+                                    SelectionExport.singularSdid(fastMainRecords.get(Provider.SINGULAR)))
+                            && "singular-install-12345678".equals(
+                                    SelectionExport.singularInstallId(fastMainRecords.get(Provider.SINGULAR))),
+                    "fast scan must immediately read Singular IDs from exact SharedPreferences files");
+            check(!fastSingular.recordsByPackage.containsKey(deepPkg),
+                    "fast scan must skip deep fallback files until an ID is missing");
+
             String appsFlyerOnlyCommand = RootAttributionScanner.buildCommandForPaths(
                     packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
                     ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
