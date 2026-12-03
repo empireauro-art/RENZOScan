@@ -1218,8 +1218,15 @@ public class MainActivity extends Activity {
 
     private String preferredProvider(Item item) {
         if (item == null) return null;
-        return ProviderResolver.preferred(item.detectedProviders, item.rootProviders,
-                store.getForPackage(item.pkg));
+        String savedPrimary = state.getString("primary_provider::" + item.pkg, null);
+        Map<String, String> records = store.getForPackage(item.pkg);
+        if (Provider.isSupported(savedPrimary)
+                && (item.detectedProviders.contains(savedPrimary)
+                || item.rootProviders.contains(savedPrimary)
+                || records.containsKey(savedPrimary))) {
+            return savedPrimary;
+        }
+        return ProviderResolver.preferred(item.detectedProviders, item.rootProviders, records);
     }
 
     private boolean runRootExtraction(List<Item> loaded, List<String> packages) {
@@ -1528,6 +1535,9 @@ public class MainActivity extends Activity {
             chip.setOnClickListener(v -> {
                 selectedProvider = provider;
                 selectedProviderManuallyChosen = true;
+                if (selectedItem != null) {
+                    state.edit().putString("primary_provider::" + selectedItem.pkg, provider).apply();
+                }
                 renderSelection();
                 updateTileVisuals();
 
