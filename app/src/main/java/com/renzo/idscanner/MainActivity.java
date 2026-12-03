@@ -122,7 +122,9 @@ public class MainActivity extends Activity {
     private LinearLayout singularPanel;
     private TextView singularInstallValue;
     private TextView singularSdidValue;
+    private LinearLayout metricsRow;
     private MetricCard gaidCard;
+    private MetricCard adjustGaidCard;
     private MetricCard providerCard;
     private MetricCard fullExportCard;
     private volatile String gaidValue;
@@ -160,15 +162,9 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(host);
 
-        // A short branded signature intro plays only once after installation.
-        // Root verification and the scanner open normally on every later launch.
-        if (state.getBoolean(INTRO_SHOWN, false)) {
-            showRootGate();
-            checkRootFromGate();
-        } else {
-            state.edit().putBoolean(INTRO_SHOWN, true).apply();
-            showBrandIntro();
-        }
+        // Play the brief Team Cashauro signature entrance on every app launch.
+        // The scanner and root gate follow immediately after the light animation.
+        showBrandIntro();
     }
 
     private void showBrandIntro() {
@@ -478,18 +474,30 @@ public class MainActivity extends Activity {
     }
 
     private void buildMetricCards() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(5), 0, dp(4));
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+
+        metricsRow = new LinearLayout(this);
+        metricsRow.setOrientation(LinearLayout.HORIZONTAL);
+        metricsRow.setGravity(Gravity.CENTER_VERTICAL);
+        metricsRow.setPadding(0, dp(5), 0, dp(4));
 
         gaidCard = createMetricCard("01  GAID", "READING DEVICE ID", v -> copyGaid());
         providerCard = createMetricCard("02  APPS ID ****", "SELECT AN APP", v -> copyProviderId());
         fullExportCard = createMetricCard("FULL EXPORT", "SELECT AN APP", v -> copyFullExport());
-        addMetric(row, gaidCard, 0);
-        addMetric(row, providerCard, 1);
-        addMetric(row, fullExportCard, 2);
-        page.addView(row);
+        addMetric(metricsRow, gaidCard, 0);
+        addMetric(metricsRow, providerCard, 1);
+        addMetric(metricsRow, fullExportCard, 2);
+        container.addView(metricsRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        adjustGaidCard = createMetricCard("GAID  •  ADVERTISING ID", "READING DEVICE ID", v -> copyGaid());
+        adjustGaidCard.root.setVisibility(View.GONE);
+        LinearLayout.LayoutParams adjustLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(78));
+        adjustLp.topMargin = dp(5);
+        container.addView(adjustGaidCard.root, adjustLp);
+        page.addView(container);
     }
 
     private MetricCard createMetricCard(String headingText, String valueText,
@@ -775,7 +783,7 @@ public class MainActivity extends Activity {
                 if (!appScreenVisible || isFinishing() || isDestroyed()) return;
                 gaidValue = result;
                 gaidCard.value.setText(result == null ? "NOT AVAILABLE" : result);
-                gaidCard.value.setTextColor(result == null ? MUTED : WHITE);
+                gaidCard.value.setTextColor(result == null ? MUTED : 0xFFD4AF37);
                 renderSelection();
             });
         });
@@ -1111,6 +1119,11 @@ public class MainActivity extends Activity {
                     renderSelection();
                     updateTileVisuals();
                 }
+                if (!TextUtils.isEmpty(gaidValue)) {
+                    gaidCard.value.setText(gaidValue);
+                    gaidCard.value.setTextColor(0xFFD4AF37);
+                    renderSelection();
+                }
 
                 if (!rootAttemptedResult) {
                     scanStatus.setText("ROOT NOT VERIFIED  •  TAP CHECK AGAIN TO READ APP DATA");
@@ -1162,12 +1175,17 @@ public class MainActivity extends Activity {
             for (Map<String, String> records : report.recordsByPackage.values()) {
                 lastRootRecordCount += records.size();
             }
+            if (!TextUtils.isEmpty(report.deviceGaid)) {
+                gaidValue = report.deviceGaid;
+            }
             if (!report.rootAvailable) {
                 lastRootDiagnostic = TextUtils.isEmpty(report.diagnostic)
                         ? "ROOT PERMISSION DENIED OR SHELL FAILED" : report.diagnostic.toUpperCase();
                 return false;
             }
-            if (report.scannedPackages == 0) {
+            if (report.scannedPackages == 0 && !TextUtils.isEmpty(report.deviceGaid)) {
+                lastRootDiagnostic = "ROOT OK  •  DEVICE GAID READ";
+            } else if (report.scannedPackages == 0) {
                 lastRootDiagnostic = "ROOT OK  •  APP DATA DIRECTORY NOT FOUND";
             } else if (lastRootRecordCount == 0 && report.providersByPackage.isEmpty()) {
                 lastRootDiagnostic = "ROOT OK  •  NO KNOWN SDK STORAGE KEYS FOUND";
@@ -1446,6 +1464,8 @@ public class MainActivity extends Activity {
         gaidCard.value.setTextColor(selectedGaidValue == null ? MUTED : 0xFFD4AF37);
 
         if (selectedItem == null) {
+            metricsRow.setVisibility(View.VISIBLE);
+            adjustGaidCard.root.setVisibility(View.GONE);
             if (providerSelectorRow != null) providerSelectorRow.setVisibility(View.GONE);
             providerCard.heading.setText("02  APPS ID ****");
             providerCard.value.setText("SELECT AN APP");
@@ -1463,6 +1483,8 @@ public class MainActivity extends Activity {
         }
         renderProviderSelector(available);
         if (selectedProvider == null) {
+            metricsRow.setVisibility(View.VISIBLE);
+            adjustGaidCard.root.setVisibility(View.GONE);
             boolean ambiguous = available.size() > 1;
             providerCard.heading.setText(ambiguous ? "02  SELECT SDK" : "02  APPS ID ****");
             providerCard.value.setText(ambiguous ? "CHOOSE PROVIDER BELOW" : "NO PROVIDER FOUND");
@@ -1506,9 +1528,19 @@ public class MainActivity extends Activity {
                     ? MUTED : 0xFFD4AF37);
             selectedAppText.setText(selectedItem.label + "  •  SINGULAR");
         } else if (Provider.ADJUST.equals(selectedProvider)) {
-            selectedProviderId = SelectionExport.adjustId(raw);
-            selectedFullExport = SelectionExport.buildAdjust(gaidValue, raw);
+            // Adjust mode intentionally exposes only the device advertising identifier.
+            metricsRow.setVisibility(View.GONE);
+            adjustGaidCard.root.setVisibility(View.VISIBLE);
+            adjustGaidCard.heading.setText("GAID  •  ADVERTISING ID");
+            adjustGaidCard.value.setText(TextUtils.isEmpty(selectedGaidValue)
+                    ? "GAID NOT AVAILABLE" : selectedGaidValue);
+            adjustGaidCard.value.setTextColor(TextUtils.isEmpty(selectedGaidValue)
+                    ? MUTED : 0xFFD4AF37);
+            selectedProviderId = selectedGaidValue;
+            selectedFullExport = null;
             selectedAppText.setText(selectedItem.label + "  •  ADJUST");
+            selectedAppText.setTextColor(WHITE);
+            return;
         } else {
             selectedAppText.setText(selectedItem.label);
         }
