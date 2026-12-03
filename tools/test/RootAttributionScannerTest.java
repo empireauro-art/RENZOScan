@@ -1,5 +1,8 @@
 package com.renzo.idscanner;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Arrays;
 
 public final class RootAttributionScannerTest {
@@ -83,7 +86,77 @@ public final class RootAttributionScannerTest {
             throw new AssertionError("generated root shell command syntax check failed", error);
         }
 
+        extractsSyntheticProviderRecords();
+
         System.out.println("RootAttributionScannerTest: OK");
+    }
+
+    private static void extractsSyntheticProviderRecords() throws Exception {
+        File root = Files.createTempDirectory("renzo-root-fixture").toFile();
+        try {
+            String pkg = "com.example.game";
+            File dataRoot = new File(root, "data");
+            File userRoot = new File(root, "user");
+            File prefs = new File(new File(dataRoot, pkg), "shared_prefs");
+            if (!prefs.mkdirs()) throw new AssertionError("could not create fixture preference directory");
+            File xml = new File(prefs, "any-sdk-preferences.xml");
+            String values = "<map>"
+                    + "<string name=\"uid\">apps-flyer-id-12345678</string>"
+                    + "<string name=\"androidIdCached\">1122334455667788</string>"
+                    + "<string name=\"userAgent\">Mozilla/5.0 (Android; Fixture)</string>"
+                    + "<string name=\"sdid\">singular-sdid-12345678</string>"
+                    + "<string name=\"install_id\">singular-install-12345678</string>"
+                    + "<string name=\"aifa\">fixture-gaid-123456</string>"
+                    + "<string name=\"gps_adid\">11111111-2222-4333-8444-555555555555</string>"
+                    + "</map>";
+            Files.write(xml.toPath(), values.getBytes(StandardCharsets.UTF_8));
+
+            File ssaid = new File(root, "settings_ssaid.xml");
+            Files.write(ssaid.toPath(), ("<settings><setting id=\"1\" name=\"android_id\" "
+                    + "value=\"0123456789abcdef\" package=\"" + pkg + "\" /></settings>")
+                    .getBytes(StandardCharsets.UTF_8));
+
+            String command = RootAttributionScanner.buildCommandForPaths(
+                    Arrays.asList(pkg), dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
+                    ssaid.getAbsolutePath(), false);
+            Process process = new ProcessBuilder("sh", "-c", command)
+                    .redirectErrorStream(true).start();
+            byte[] bytes = process.getInputStream().readAllBytes();
+            int exit = process.waitFor();
+            String output = new String(bytes, StandardCharsets.UTF_8);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(output, exit);
+
+            check(report.rootAvailable, "fixture scan should pass without the production UID guard");
+            check(report.scannedPackages == 1, "fixture app data directory should be counted");
+            Map<String, String> records = report.recordsByPackage.get(pkg);
+            check(records != null, "fixture should produce provider records");
+            check("apps-flyer-id-12345678".equals(
+                    SelectionExport.appsFlyerId(records.get(Provider.APPSFLYER))),
+                    "AppsFlyer UID should be read from a generic XML preference file");
+            check("0123456789abcdef".equals(
+                    SelectionExport.androidId(records.get(Provider.APPSFLYER))),
+                    "AppsFlyer export should read the selected app SSAID");
+            check(SelectionExport.userAgent(records.get(Provider.APPSFLYER))
+                            .startsWith("Mozilla/5.0"),
+                    "AppsFlyer export should preserve the actual saved user-agent value");
+            check("singular-sdid-12345678".equals(
+                    SelectionExport.singularSdid(records.get(Provider.SINGULAR))),
+                    "Singular SDID should be read from preferences");
+            check("singular-install-12345678".equals(
+                    SelectionExport.singularInstallId(records.get(Provider.SINGULAR))),
+                    "Singular Install ID should be read independently");
+            check("11111111-2222-4333-8444-555555555555".equals(
+                    SelectionExport.adjustId(records.get(Provider.ADJUST))),
+                    "Adjust UUID-shaped ADID should be extracted");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void deleteTree(File file) {
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) deleteTree(child);
+        file.delete();
     }
 
     private static void check(boolean condition, String message) {
