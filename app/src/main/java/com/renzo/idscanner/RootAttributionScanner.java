@@ -72,12 +72,18 @@ final class RootAttributionScanner {
     }
 
     static Report scan(List<String> packageNames) throws IOException, InterruptedException {
-        return scan(packageNames, "all");
+        return scan(packageNames, "all", false);
     }
 
     static Report scan(List<String> packageNames, String onlyProvider)
             throws IOException, InterruptedException {
-        Process process = new ProcessBuilder("su", "-c", buildCommand(packageNames, onlyProvider))
+        return scan(packageNames, onlyProvider, false);
+    }
+
+    static Report scan(List<String> packageNames, String onlyProvider, boolean deepScan)
+            throws IOException, InterruptedException {
+        Process process = new ProcessBuilder("su", "-c",
+                buildCommand(packageNames, onlyProvider, deepScan))
                 .redirectErrorStream(true).start();
         StringBuilder output = new StringBuilder();
         Thread reader = new Thread(() -> {
@@ -94,7 +100,7 @@ final class RootAttributionScanner {
 
         boolean finished;
         try {
-            finished = waitForProcess(process, 25000);
+            finished = waitForProcess(process, deepScan ? 12000 : 3000);
         } catch (InterruptedException e) {
             process.destroyForcibly();
             reader.interrupt();
@@ -104,7 +110,8 @@ final class RootAttributionScanner {
             process.destroyForcibly();
             reader.interrupt();
             return new Report(false, Collections.emptyMap(), Collections.emptyMap(),
-                    0, "Root scan timed out after 25 seconds", null);
+                    0, deepScan ? "Root fallback scan timed out after 12 seconds"
+                            : "Root quick scan timed out after 3 seconds", null);
         }
         reader.join(1000);
         return parseOutput(output.toString(), process.exitValue());
@@ -124,14 +131,18 @@ final class RootAttributionScanner {
     }
 
     static String buildCommand(List<String> packageNames) {
-        return buildCommand(packageNames, "all");
+        return buildCommand(packageNames, "all", true);
     }
 
     static String buildCommand(List<String> packageNames, String onlyProvider) {
+        return buildCommand(packageNames, onlyProvider, true);
+    }
+
+    static String buildCommand(List<String> packageNames, String onlyProvider, boolean deepScan) {
         return buildCommandForPaths(packageNames, "/data/data", "/data/user/0",
                 "/data/system/users/0/settings_ssaid.xml",
                 "/data/data/com.google.android.gms",
-                "/data/system/users/0/settings_secure.xml", true, onlyProvider);
+                "/data/system/users/0/settings_secure.xml", true, onlyProvider, deepScan);
     }
 
     /** Path-injectable command builder used by CI fixtures; production enforces UID 0. */
@@ -155,6 +166,14 @@ final class RootAttributionScanner {
                                        String userDataRoot, String ssaidFile,
                                        String gmsDataRoot, String secureSettingsFile,
                                        boolean enforceRoot, String onlyProvider) {
+        return buildCommandForPaths(packageNames, dataRoot, userDataRoot, ssaidFile,
+                gmsDataRoot, secureSettingsFile, enforceRoot, onlyProvider, true);
+    }
+
+    static String buildCommandForPaths(List<String> packageNames, String dataRoot,
+                                       String userDataRoot, String ssaidFile,
+                                       String gmsDataRoot, String secureSettingsFile,
+                                       boolean enforceRoot, String onlyProvider, boolean deepScan) {
         StringBuilder safePackages = new StringBuilder();
         if (packageNames != null) {
             for (String pkg : packageNames) {
@@ -219,12 +238,14 @@ final class RootAttributionScanner {
         sh.append("    if [ -z \"$app_android_id\" ]; then app_android_id=$(grep 'name=\\\"android_id\\\"' \"$SECURE_SETTINGS_FILE\" 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1); fi\n");
         sh.append("    if [ -z \"$app_android_id\" ]; then app_android_id=$(settings get secure android_id 2>/dev/null | tr -d '\\r\\n'); fi\n");
 
-        // UA priority: SharedPreferences -> app_webview/cache -> genuine device/WebView properties.
-        sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/app_webview\"); fi\n");
-        sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/cache\"); fi\n");
-        sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$user_data/app_webview\"); fi\n");
-        sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$user_data/cache\"); fi\n");
-        sh.append("    if [ -z \"$ua\" ]; then ua=$(build_device_ua); fi\n");
+        // WebView/cache traversal and dumpsys are reserved for the fallback pass.
+        if (deepScan) {
+            sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/app_webview\"); fi\n");
+            sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/cache\"); fi\n");
+            sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$user_data/app_webview\"); fi\n");
+            sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$user_data/cache\"); fi\n");
+            sh.append("    if [ -z \"$ua\" ]; then ua=$(build_device_ua); fi\n");
+        }
         sh.append("    record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"\n");
         sh.append("  fi\n");
 
@@ -242,6 +263,7 @@ final class RootAttributionScanner {
         sh.append("    if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
         sh.append("  done\n");
 
+        if (deepScan) {
         // Files/no_backup use bounded scans; databases are restricted to Singular's event-queue files.
         sh.append("  for datadir in \"$data/files\" \"$user_data/files\" \"$data/no_backup\" \"$user_data/no_backup\"; do\n");
         sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_key_value \"$datadir\" 'sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|custom_user_id'); fi\n");
@@ -253,6 +275,8 @@ final class RootAttributionScanner {
         sh.append("      if [ -z \"$singular_install\" ]; then singular_install=$(find \"$dbdir\" -maxdepth 4 -type f -name 'singular*' -size -16M -exec grep -haoE '(install_id|singular_install_id|singularInstallId|installId|siid|first_install_id)[^[:alnum:]]{0,24}[A-Za-z0-9._:-]{8,128}' {} + 2>/dev/null | head -n 1 | sed -E 's/^(install_id|singular_install_id|singularInstallId|installId|siid|first_install_id)[^[:alnum:]]*//'); fi\n");
         sh.append("    fi\n");
         sh.append("  done\n");
+        }
+
         sh.append("  if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
         sh.append("  if [ \"$singular_found\" = 1 ]; then printf 'RENZO_PROVIDER\\t%s\\tsingular\\n' \"$pkg\"; fi\n");
         sh.append("  if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then record=\"$(clean_value \"$singular_sdid\")|$(clean_value \"$singular_install\")|$(clean_value \"$singular_gaid\")\"; printf 'RENZO_DATA\\t%s\\tsingular\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
