@@ -156,14 +156,14 @@ final class RootAttributionScanner {
         sh.append("clean_value() { printf '%s' \"$1\" | tr '\\t\\r\\n|' '    '; }\n");
         sh.append("xml_value() { f=\"$1\"; k=\"$2\"; [ -f \"$f\" ] || return; sed -n \"s/.*name=\\\"$k\\\">\\\\([^<]*\\\\)<.*/\\\\1/p\" \"$f\" 2>/dev/null | head -n 1; }\n");
         sh.append("first_value() { f=\"$1\"; shift; v=''; for k in \"$@\"; do v=$(xml_value \"$f\" \"$k\"); [ -n \"$v\" ] && break; done; printf '%s' \"$v\"; }\n");
-        sh.append("file_value() { f=\\"$1\\"; [ -f \\"$f\\" ] || return; tr -d '\\\\r\\\\n' < \\"$f\\" | head -c 256; }\\n");
+        sh.append("file_value() { f=\"$1\"; [ -f \"$f\" ] || return; tr -d '\\r\\n' < \"$f\" | head -c 256; }\n");
         sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"($keys)[^[:alnum:]]{0,24}[A-Za-z0-9._:-]{8,128}\"; find \"$d\" -maxdepth 4 -type f -size -8M \\( -name '*.xml' -o -name '*.json' -o -name '*.txt' -o -name '*.db' -o -name '*.sqlite' \\) -exec grep -haoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E \"s/^($keys)[^[:alnum:]]*//\"; }\n");
-        sh.append("device_gaid=''\\n");
-        sh.append("for gf in \\"$GMS_DATA_ROOT/shared_prefs/adid_settings.xml\\" \\"$USER_DATA_ROOT/com.google.android.gms/shared_prefs/adid_settings.xml\\"; do\\n");
-        sh.append("  [ -n \\"$device_gaid\\" ] || device_gaid=$(first_value \\"$gf\\" adid_key advertising_id)\\n");
-        sh.append("done\\n");
-        sh.append("if [ -z \\"$device_gaid\\" ]; then device_gaid=$(settings get secure advertising_id 2>/dev/null | tr -d '\\\\r\\\\n'); fi\\n");
-        sh.append("case \\"$device_gaid\\" in *-*-*-*-*) printf 'RENZO_DEVICE_GAID\\\\t%s\\\\n' \\"$(clean_value \\"$device_gaid\\")\\" ;; esac\\n");
+        sh.append("device_gaid=''\n");
+        sh.append("for gf in \"$GMS_DATA_ROOT/shared_prefs/adid_settings.xml\" \"$USER_DATA_ROOT/com.google.android.gms/shared_prefs/adid_settings.xml\"; do\n");
+        sh.append("  [ -n \"$device_gaid\" ] || device_gaid=$(first_value \"$gf\" adid_key advertising_id)\n");
+        sh.append("done\n");
+        sh.append("if [ -z \"$device_gaid\" ]; then device_gaid=$(settings get secure advertising_id 2>/dev/null | tr -d '\\r\\n'); fi\n");
+        sh.append("case \"$device_gaid\" in *-*-*-*-*) printf 'RENZO_DEVICE_GAID\\t%s\\n' \"$(clean_value \"$device_gaid\")\" ;; esac\n");
         sh.append("for pkg in $PACKAGES; do\n");
         sh.append("  data=\"$DATA_ROOT/$pkg\"; user_data=\"$USER_DATA_ROOT/$pkg\"\n");
         sh.append("  if [ -d \"$data\" ] || [ -d \"$user_data\" ]; then scanned=$((scanned+1)); fi\n");
@@ -254,8 +254,8 @@ final class RootAttributionScanner {
                     diagnostic = "Root permission denied";
                     continue;
                 }
-                if (line.startsWith("RENZO_DEVICE_GAID\\t")) {
-                    String[] gaidFields = line.split("\\t", 2);
+                if (line.startsWith("RENZO_DEVICE_GAID\t")) {
+                    String[] gaidFields = line.split("\t", 2);
                     if (gaidFields.length == 2 && !gaidFields[1].isEmpty()) {
                         deviceGaid = gaidFields[1];
                     }
