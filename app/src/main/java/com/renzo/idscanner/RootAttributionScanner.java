@@ -231,24 +231,6 @@ final class RootAttributionScanner {
         sh.append("  if [ \"$singular_found\" = 1 ]; then printf 'RENZO_PROVIDER\\t%s\\tsingular\\n' \"$pkg\"; fi\n");
         sh.append("  if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then record=\"$(clean_value \"$singular_sdid\")|$(clean_value \"$singular_install\")|$(clean_value \"$singular_gaid\")\"; printf 'RENZO_DATA\\t%s\\tsingular\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
 
-        // Adjust ADIDs may be UUID-shaped; do not limit extraction to two filenames or 32 hex characters.
-        sh.append("  adjust_found=0; adjust_id=''\n");
-        sh.append("  for prefdir in \"$data/shared_prefs\" \"$user_data/shared_prefs\"; do\n");
-        sh.append("    [ -d \"$prefdir\" ] || continue\n");
-        sh.append("    for adjust_file in \"$prefdir\"/*.xml; do\n");
-        sh.append("      [ -f \"$adjust_file\" ] || continue\n");
-        sh.append("      case \"$adjust_file\" in *adjust*|*Adjust*) adjust_found=1 ;; esac\n");
-        sh.append("      [ -n \"$adjust_id\" ] || adjust_id=$(first_value \"$adjust_file\" gps_adid adid adjust_adid adjustAdid)\n");
-        sh.append("      if [ -z \"$adjust_id\" ]; then adjust_id=$(grep -hoE '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{32}' \"$adjust_file\" 2>/dev/null | head -n 1); fi\n");
-        sh.append("      [ -n \"$adjust_id\" ] && adjust_found=1\n");
-        sh.append("    done\n");
-        sh.append("  done\n");
-        sh.append("  for datadir in \"$data/files\" \"$data/databases\" \"$data/no_backup\" \"$user_data/files\" \"$user_data/databases\" \"$user_data/no_backup\"; do\n");
-        sh.append("    if [ -z \"$adjust_id\" ]; then adjust_id=$(grep_key_value \"$datadir\" 'gps_adid|adjust_adid|adjustAdid|adid'); fi\n");
-        sh.append("  done\n");
-        sh.append("  if [ -n \"$adjust_id\" ]; then adjust_found=1; fi\n");
-        sh.append("  if [ \"$adjust_found\" = 1 ]; then printf 'RENZO_PROVIDER\\t%s\\tadjust\\n' \"$pkg\"; fi\n");
-        sh.append("  if [ -n \"$adjust_id\" ]; then printf 'RENZO_DATA\\t%s\\tadjust\\t%s\\n' \"$pkg\" \"$(clean_value \"$adjust_id\")\"; fi\n");
         sh.append("done\n");
         sh.append("printf 'RENZO_SCANNED\\t%s\\n' \"$scanned\"\n");
         return sh.toString();
