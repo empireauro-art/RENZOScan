@@ -66,10 +66,11 @@ public final class RootAttributionScannerTest {
                         && command.contains("$user_data/files") && command.contains("$user_data/databases")
                         && command.contains("grep_key_value"),
                 "Singular fallback must grep the files and databases directories for both data roots");
-        check(command.contains("adjust_preferences.xml") && command.contains("AdjustIoPreferences.xml")
-                        && command.contains("gps_adid") && command.contains("adid")
+        check(command.contains("for adjust_file in \"$prefdir\"/*.xml")
+                        && command.contains("gps_adid") && command.contains("adjust_adid")
+                        && command.contains("[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
                         && command.contains("[0-9A-Fa-f]{32}"),
-                "Adjust files, keys, and 32-character hex fallback must be checked");
+                "Adjust must scan all preference XML files and accept UUID or 32-character IDs");
         check(!command.contains("touch /tmp/owned"),
                 "invalid package names must not enter the root shell command");
 
