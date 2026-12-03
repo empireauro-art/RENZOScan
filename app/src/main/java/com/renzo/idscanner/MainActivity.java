@@ -309,6 +309,18 @@ public class MainActivity extends Activity {
         brand.setGravity(Gravity.CENTER);
         brand.setPadding(0, dp(4), 0, dp(8));
 
+        TextView crown = new TextView(this);
+        crown.setText("♛");
+        crown.setTextColor(0xFFE0BD4F);
+        crown.setTextSize(19);
+        crown.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        crown.setGravity(Gravity.CENTER);
+        crown.setShadowLayer(dp(7), 0, 0, 0x66E0BD4F);
+        LinearLayout.LayoutParams crownLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(22));
+        crownLp.bottomMargin = dp(-2);
+        brand.addView(crown, crownLp);
+
         TextView title = new TextView(this);
         title.setText("RENZO");
         title.setTextColor(WHITE);
@@ -527,31 +539,85 @@ public class MainActivity extends Activity {
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setGravity(Gravity.CENTER);
-        footer.setPadding(dp(16), dp(5), dp(16), dp(5));
+        footer.setPadding(dp(15), dp(6), dp(19), dp(6));
         footer.setBackground(glassDrawable(true));
         footer.setElevation(dp(12));
 
-        TextView telegramMark = new TextView(this);
-        telegramMark.setText("➤");
-        telegramMark.setTextColor(0xFFE0BD4F);
-        telegramMark.setTextSize(16);
-        telegramMark.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        telegramMark.setGravity(Gravity.CENTER);
-        footer.addView(telegramMark, new LinearLayout.LayoutParams(dp(24), dp(28)));
+        TelegramLogoView telegramLogo = new TelegramLogoView(this);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(27), dp(27));
+        logoLp.rightMargin = dp(10);
+        footer.addView(telegramLogo, logoLp);
+
+        LinearLayout identity = new LinearLayout(this);
+        identity.setOrientation(LinearLayout.VERTICAL);
+        identity.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView label = new TextView(this);
+        label.setText("TELEGRAM");
+        label.setTextColor(0xFFE0BD4F);
+        label.setTextSize(7.5f);
+        label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        label.setLetterSpacing(0.2f);
+        identity.addView(label);
 
         TextView handle = new TextView(this);
         handle.setText("@RenzoAura");
         handle.setTextColor(WHITE);
-        handle.setTextSize(11);
-        handle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        handle.setLetterSpacing(0.06f);
-        handle.setGravity(Gravity.CENTER);
-        footer.addView(handle);
+        handle.setTextSize(12);
+        handle.setTypeface(Typeface.create("sans-serif-bold", Typeface.NORMAL));
+        handle.setLetterSpacing(0.035f);
+        handle.setShadowLayer(dp(5), 0, 0, 0x443F351D);
+        identity.addView(handle);
+        footer.addView(identity);
 
         FrameLayout.LayoutParams footerParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(48),
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         footerParams.bottomMargin = dp(7);
         host.addView(footer, footerParams);
+    }
+
+    /** Small Telegram paper-plane mark, drawn locally without image assets or dependencies. */
+    private final class TelegramLogoView extends View {
+        private final Paint circle = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint plane = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path planePath = new Path();
+
+        TelegramLogoView(Context context) {
+            super(context);
+            circle.setColor(0xFFE0BD4F);
+            circle.setStyle(Paint.Style.FILL);
+            plane.setColor(0xFF090A0D);
+            plane.setStyle(Paint.Style.FILL);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            float radius = Math.min(cx, cy) * 0.94f;
+            canvas.drawCircle(cx, cy, radius, circle);
+
+            planePath.reset();
+            planePath.moveTo(cx - radius * 0.62f, cy - radius * 0.06f);
+            planePath.lineTo(cx + radius * 0.66f, cy - radius * 0.57f);
+            planePath.lineTo(cx + radius * 0.28f, cy + radius * 0.62f);
+            planePath.lineTo(cx - radius * 0.02f, cy + radius * 0.20f);
+            planePath.lineTo(cx - radius * 0.30f, cy + radius * 0.43f);
+            planePath.lineTo(cx - radius * 0.23f, cy + radius * 0.06f);
+            planePath.close();
+            canvas.drawPath(planePath, plane);
+
+            // Inner fold gives the paper-plane mark a sharper, recognizable silhouette.
+            planePath.reset();
+            planePath.moveTo(cx - radius * 0.23f, cy + radius * 0.06f);
+            planePath.lineTo(cx + radius * 0.40f, cy - radius * 0.35f);
+            planePath.lineTo(cx - radius * 0.02f, cy + radius * 0.20f);
+            planePath.close();
+            plane.setColor(0xFF6B5422);
+            canvas.drawPath(planePath, plane);
+        }
     }
 
     private void fetchGaid() {
