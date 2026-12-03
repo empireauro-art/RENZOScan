@@ -179,11 +179,11 @@ final class RootAttributionScanner {
         sh.append("SECURE_SETTINGS_FILE=").append(shellQuote(secureSettingsFile)).append('\n');
         sh.append("PACKAGES='").append(safePackages).append("'\n");
         String providerFilter = Provider.isSupported(onlyProvider) ? onlyProvider : "all";
-        sh.append("ONLY_PROVIDER='").append(providerFilter).append("'\\n");
+        sh.append("ONLY_PROVIDER='").append(providerFilter).append("'\n");
         sh.append("clean_value() { printf '%s' \"$1\" | tr '\\t\\r\\n|' '    '; }\n");
         sh.append("xml_value() { f=\"$1\"; k=\"$2\"; [ -f \"$f\" ] || return; sed -n \"s/.*name=\\\"$k\\\">\\\\([^<]*\\\\)<.*/\\\\1/p\" \"$f\" 2>/dev/null | head -n 1; }\n");
         sh.append("first_value() { f=\"$1\"; shift; v=''; for k in \"$@\"; do v=$(xml_value \"$f\" \"$k\"); [ -n \"$v\" ] && break; done; printf '%s' \"$v\"; }\n");
-        sh.append("file_value() { f=\"$1\"; [ -f \"$f\" ] || return; tr -d '\\r\\n' < \"$f\" | head -c 256; }\n");
+        sh.append("file_value() { f=\"$1\"; [ -f \"$f\" ] || return; tr -d '\\r\n' < \"$f\" | head -c 256; }\n");
         sh.append("read_ua_dir() { d=\"$1\"; [ -d \"$d\" ] || return; find \"$d\" -maxdepth 4 -type f -size -16M -exec grep -ahoE 'Mozilla/5\\.0[^<\"]*' {} + 2>/dev/null | head -n 1; }\n");
         sh.append("build_device_ua() { rel=$(getprop ro.build.version.release); model=$(getprop ro.product.model); bid=$(getprop ro.build.id); wv=$(dumpsys webviewupdate 2>/dev/null | grep -oE '[0-9]+(\\.[0-9A-Za-z_-]+){2,3}' | head -n 1); for wp in com.google.android.webview com.android.webview com.google.android.chrome; do [ -n \"$wv\" ] && break; wv=$(dumpsys package \"$wp\" 2>/dev/null | grep -m1 -oE 'versionName=[0-9]+(\\.[0-9A-Za-z_-]+)+' | cut -d= -f2); done; [ -n \"$rel\" ] && [ -n \"$model\" ] && [ -n \"$bid\" ] && [ -n \"$wv\" ] || return; printf 'Mozilla/5.0 (Linux; Android %s; %s Build/%s; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/%s Mobile Safari/537.36' \"$rel\" \"$model\" \"$bid\" \"$wv\"; }\n");
         sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"($keys)[^[:alnum:]]{0,24}[A-Za-z0-9._:-]{8,128}\"; find \"$d\" -maxdepth 4 -type f -size -16M \\( -name '*.xml' -o -name '*.json' -o -name '*.txt' -o -name '*.db' -o -name '*.sqlite' \\) -exec grep -haoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E \"s/^($keys)[^[:alnum:]]*//\"; }\n");
@@ -195,7 +195,7 @@ final class RootAttributionScanner {
         sh.append("  data=\"$DATA_ROOT/$pkg\"; user_data=\"$USER_DATA_ROOT/$pkg\"\n");
         sh.append("  if [ -d \"$data\" ] || [ -d \"$user_data\" ]; then scanned=$((scanned+1)); fi\n");
 
-        sh.append("if [ \\"$ONLY_PROVIDER\\" = 'all' ] || [ \\"$ONLY_PROVIDER\\" = 'appsflyer' ]; then\\n");
+        sh.append("if [ \"$ONLY_PROVIDER\" = 'all' ] || [ \"$ONLY_PROVIDER\" = 'appsflyer' ]; then\n");
         // AppsFlyer: exact XML paths, raw AF_INSTALLATION files, and requested fallbacks.
         sh.append("  af_found=0; af_id=''; af_cached=''; app_android_id=''; ua=''\n");
         sh.append("  for af in \"$data/shared_prefs/appsflyer-data.xml\" \"$user_data/shared_prefs/appsflyer-data.xml\" \"$data/no_backup/appsflyer-data.xml\" \"$user_data/no_backup/appsflyer-data.xml\" \"$data/shared_prefs/\"*.xml \"$user_data/shared_prefs/\"*.xml \"$data/no_backup/\"*.xml \"$user_data/no_backup/\"*.xml; do\n");
@@ -225,9 +225,9 @@ final class RootAttributionScanner {
         sh.append("  if [ \"$af_found\" = 1 ] || [ -n \"$af_id\" ]; then printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"; fi\n");
         sh.append("  if [ -n \"$af_id\" ]; then record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
 
-        sh.append("fi\\n");
+        sh.append("fi\n");
 
-        sh.append("if [ \\"$ONLY_PROVIDER\\" = 'all' ] || [ \\"$ONLY_PROVIDER\\" = 'singular' ]; then\\n");
+        sh.append("if [ \"$ONLY_PROVIDER\" = 'all' ] || [ \"$ONLY_PROVIDER\" = 'singular' ]; then\n");
         // Singular: exact preference filenames first, then all preference XMLs and fallback stores.
         sh.append("  singular_found=0; singular_sdid=''; singular_install=''; singular_gaid=''\n");
         sh.append("  for sf in \"$data/shared_prefs/pref-singular-id.xml\" \"$data/shared_prefs/singular-pref-session.xml\" \"$data/shared_prefs/singular_install_id.xml\" \"$user_data/shared_prefs/pref-singular-id.xml\" \"$user_data/shared_prefs/singular-pref-session.xml\" \"$user_data/shared_prefs/singular_install_id.xml\" \"$data/shared_prefs/\"*.xml \"$user_data/shared_prefs/\"*.xml; do\n");
@@ -254,7 +254,7 @@ final class RootAttributionScanner {
         sh.append("  if [ \"$singular_found\" = 1 ]; then printf 'RENZO_PROVIDER\\t%s\\tsingular\\n' \"$pkg\"; fi\n");
         sh.append("  if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then record=\"$(clean_value \"$singular_sdid\")|$(clean_value \"$singular_install\")|$(clean_value \"$singular_gaid\")\"; printf 'RENZO_DATA\\t%s\\tsingular\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
 
-        sh.append("fi\\n");
+        sh.append("fi\n");
 
         sh.append("done\n");
         sh.append("printf 'RENZO_SCANNED\\t%s\\n' \"$scanned\"\n");
