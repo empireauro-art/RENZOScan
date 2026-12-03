@@ -141,20 +141,20 @@ final class RootAttributionScanner {
 
         // AppsFlyer: search every preference XML because SDK versions/wrappers
         // do not all persist the installation ID in appsflyer-data.xml.
-        sh.append("  af_found=0; af_id=''; af_cached=''; app_android_id=''; ua=''\\n");
-        sh.append("  for prefdir in \"$data/shared_prefs\" \"$user_data/shared_prefs\"; do\\n");
-        sh.append("    [ -d \"$prefdir\" ] || continue\\n");
-        sh.append("    for af in \"$prefdir\"/*.xml; do\\n");
-        sh.append("      [ -f \"$af\" ] || continue\\n");
-        sh.append("      case \"$af\" in *appsflyer*) af_found=1 ;; esac\\n");
-        sh.append("      [ -n \"$af_id\" ] || af_id=$(first_value \"$af\" AF_INSTALLATION uid appsflyer_id appsFlyerId af_uid)\\n");
-        sh.append("      [ -n \"$af_cached\" ] || af_cached=$(first_value \"$af\" androidIdCached android_id_cached)\\n");
-        sh.append("      [ -n \"$ua\" ] || ua=$(grep -hoE 'Mozilla/5\\\\.0[^<\\\"]*' \"$af\" 2>/dev/null | head -n 1)\\n");
-        sh.append("      [ -n \"$af_id\" ] && af_found=1\\n");
-        sh.append("    done\\n");
-        sh.append("  done\\n");
-        sh.append("  if [ \"$af_found\" = 1 ]; then printf 'RENZO_PROVIDER\\\\t%s\\\\tappsflyer\\\\n' \"$pkg\"; fi\\n");
-        sh.append("  if [ -n \"$af_id\" ]; then app_android_id=$(grep \"package=\\\\\\\"$pkg\\\\\\\"\" /data/system/users/0/settings_ssaid.xml 2>/dev/null | sed -n 's/.*value=\\\\\\\"\\\\\\\\([^\\\\\\\"]*\\\\\\\\)\\\\\\\".*/\\\\\\\\1/p' | head -n 1); record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\\\t%s\\\\tappsflyer\\\\t%s\\\\n' \"$pkg\" \"$record\"; fi\\n");
+        sh.append("  af_found=0; af_id=''; af_cached=''; app_android_id=''; ua=''\n");
+        sh.append("  for prefdir in \"$data/shared_prefs\" \"$user_data/shared_prefs\"; do\n");
+        sh.append("    [ -d \"$prefdir\" ] || continue\n");
+        sh.append("    for af in \"$prefdir\"/*.xml; do\n");
+        sh.append("      [ -f \"$af\" ] || continue\n");
+        sh.append("      case \"$af\" in *appsflyer*) af_found=1 ;; esac\n");
+        sh.append("      [ -n \"$af_id\" ] || af_id=$(first_value \"$af\" AF_INSTALLATION uid appsflyer_id appsFlyerId af_uid)\n");
+        sh.append("      [ -n \"$af_cached\" ] || af_cached=$(first_value \"$af\" androidIdCached android_id_cached)\n");
+        sh.append("      [ -n \"$ua\" ] || ua=$(grep -hoE 'Mozilla/5\\.0[^<\"]*' \"$af\" 2>/dev/null | head -n 1)\n");
+        sh.append("      [ -n \"$af_id\" ] && af_found=1\n");
+        sh.append("    done\n");
+        sh.append("  done\n");
+        sh.append("  if [ \"$af_found\" = 1 ]; then printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"; fi\n");
+        sh.append("  if [ -n \"$af_id\" ]; then app_android_id=$(grep \"package=\\\"$pkg\\\"\" /data/system/users/0/settings_ssaid.xml 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1); record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
 
         // Singular: inspect every XML preference file, not just files named after the SDK.
         sh.append("  singular_found=0; singular_sdid=''; singular_install=''; singular_gaid=''\n");
