@@ -982,10 +982,9 @@ public class MainActivity extends Activity {
             RootAttributionScanner.Report report = RootAttributionScanner.scan(packages);
             if (!report.rootAvailable) return false;
 
-            for (String pkg : packages) {
-                store.clearRootProviders(pkg);
-                store.clearProviderRecords(pkg);
-            }
+            // Refresh provider-detection markers, but retain the last valid ID record
+            // when this best-effort read cannot find a replacement. A new record overwrites it.
+            for (String pkg : packages) store.clearRootProviders(pkg);
             for (Map.Entry<String, Set<String>> entry : report.providersByPackage.entrySet()) {
                 Item item = findInList(loaded, entry.getKey());
                 if (item != null) item.rootProviders = new ArrayList<>(entry.getValue());
