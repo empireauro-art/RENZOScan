@@ -34,7 +34,8 @@ final class SdkScanner {
 
         try (ZipFile apk = new ZipFile(apkPath)) {
             Enumeration<? extends ZipEntry> entries = apk.entries();
-            while (entries.hasMoreElements() && found.size() < Provider.ORDERED.size()) {
+            while (entries.hasMoreElements() && found.size() < Provider.ORDERED.size()
+                    && !Thread.currentThread().isInterrupted()) {
                 ZipEntry entry = entries.nextElement();
                 if (entry.isDirectory() || !isDexFile(entry.getName())) continue;
                 try (InputStream input = apk.getInputStream(entry)) {
