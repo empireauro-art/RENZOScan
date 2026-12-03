@@ -117,6 +117,14 @@ final class RootAttributionScanner {
     }
 
     static String buildCommand(List<String> packageNames) {
+        return buildCommandForPaths(packageNames, "/data/data", "/data/user/0",
+                ""$SSAID_FILE"", true);
+    }
+
+    /** Path-injectable command builder used by CI fixtures; production enforces UID 0. */
+    static String buildCommandForPaths(List<String> packageNames, String dataRoot,
+                                       String userDataRoot, String ssaidFile,
+                                       boolean enforceRoot) {
         StringBuilder safePackages = new StringBuilder();
         if (packageNames != null) {
             for (String pkg : packageNames) {
@@ -127,16 +135,23 @@ final class RootAttributionScanner {
         }
 
         StringBuilder sh = new StringBuilder(13000);
-        sh.append("if [ \"$(id -u)\" != \"0\" ]; then echo RENZO_ROOT_DENIED; exit 77; fi\n");
+        if (enforceRoot) {
+            sh.append("if [ \"$(id -u)\" != \"0\" ]; then echo RENZO_ROOT_DENIED; exit 77; fi\n");
+        } else {
+            sh.append("true\n");
+        }
         sh.append("echo ").append(ROOT_MARKER).append('\n');
         sh.append("scanned=0\n");
+        sh.append("DATA_ROOT=").append(shellQuote(dataRoot)).append('\n');
+        sh.append("USER_DATA_ROOT=").append(shellQuote(userDataRoot)).append('\n');
+        sh.append("SSAID_FILE=").append(shellQuote(ssaidFile)).append('\n');
         sh.append("PACKAGES='").append(safePackages).append("'\n");
         sh.append("clean_value() { printf '%s' \"$1\" | tr '\\t\\r\\n|' '    '; }\n");
         sh.append("xml_value() { f=\"$1\"; k=\"$2\"; [ -f \"$f\" ] || return; sed -n \"s/.*name=\\\"$k\\\">\\\\([^<]*\\\\)<.*/\\\\1/p\" \"$f\" 2>/dev/null | head -n 1; }\n");
         sh.append("first_value() { f=\"$1\"; shift; v=''; for k in \"$@\"; do v=$(xml_value \"$f\" \"$k\"); [ -n \"$v\" ] && break; done; printf '%s' \"$v\"; }\n");
         sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"($keys)[^[:alnum:]]{0,24}[A-Za-z0-9._:-]{8,128}\"; find \"$d\" -maxdepth 4 -type f -size -8M \\( -name '*.xml' -o -name '*.json' -o -name '*.txt' -o -name '*.db' -o -name '*.sqlite' \\) -exec grep -haoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E \"s/^($keys)[^[:alnum:]]*//\"; }\n");
         sh.append("for pkg in $PACKAGES; do\n");
-        sh.append("  data='/data/data/'\"$pkg\"; user_data='/data/user/0/'\"$pkg\"\n");
+        sh.append("  data=\"$DATA_ROOT/$pkg\"; user_data=\"$USER_DATA_ROOT/$pkg\"\n");
         sh.append("  if [ -d \"$data\" ] || [ -d \"$user_data\" ]; then scanned=$((scanned+1)); fi\n");
 
         // AppsFlyer: inspect every preference XML, then bounded app files/databases.
@@ -203,6 +218,11 @@ final class RootAttributionScanner {
         sh.append("done\n");
         sh.append("printf 'RENZO_SCANNED\\t%s\\n' \"$scanned\"\n");
         return sh.toString();
+    }
+
+    private static String shellQuote(String value) {
+        String safe = value == null ? "" : value;
+        return "'" + safe.replace("'", "'\"'\"'") + "'";
     }
 
     static Report parseOutput(String output, int exitCode) {
