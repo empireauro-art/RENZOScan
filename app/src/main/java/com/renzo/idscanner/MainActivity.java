@@ -898,6 +898,40 @@ public class MainActivity extends Activity {
         });
     }
 
+    private List<String> readSdkScanCache(String packageName, long updateTime) {
+        String encoded = state.getString(SDK_CACHE_PREFIX + packageName, null);
+        if (encoded == null) return null;
+        int separator = encoded.indexOf('|');
+        if (separator <= 0) return null;
+        try {
+            if (Long.parseLong(encoded.substring(0, separator)) != updateTime) return null;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+        List<String> providers = new ArrayList<>();
+        String values = encoded.substring(separator + 1);
+        if (!values.isEmpty()) {
+            for (String value : values.split(",")) {
+                if (Provider.ORDERED.contains(value) && !providers.contains(value)) {
+                    providers.add(value);
+                }
+            }
+        }
+        return providers;
+    }
+
+    private void writeSdkScanCache(String packageName, long updateTime, List<String> providers) {
+        StringBuilder encoded = new StringBuilder().append(updateTime).append('|');
+        if (providers != null) {
+            for (String provider : Provider.ORDERED) {
+                if (!providers.contains(provider)) continue;
+                if (encoded.charAt(encoded.length() - 1) != '|') encoded.append(',');
+                encoded.append(provider);
+            }
+        }
+        state.edit().putString(SDK_CACHE_PREFIX + packageName, encoded.toString()).apply();
+    }
+
     private List<Item> queryLauncherApps(Map<String, Item> previous) {
         PackageManager pm = getPackageManager();
         Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
@@ -936,8 +970,11 @@ public class MainActivity extends Activity {
                         store.clearRootProviders(pkg);
                         store.clearProviderRecords(pkg);
                     }
-                    item.detectedProviders = Collections.emptyList();
-                    item.rootProviders = Collections.emptyList();
+                    List<String> cachedProviders = readSdkScanCache(pkg, packageUpdateTime);
+                    item.detectedProviders = cachedProviders == null
+                            ? Collections.emptyList() : cachedProviders;
+                    item.scanComplete = cachedProviders != null;
+                    item.rootProviders = store.getRootProviders(pkg);
                 }
                 unique.put(pkg, item);
             } catch (PackageManager.NameNotFoundException ignored) {
@@ -960,12 +997,16 @@ public class MainActivity extends Activity {
         workers.execute(() -> {
             for (Item item : snapshot) {
                 if (Thread.currentThread().isInterrupted()) return;
+                // A package/update-time cache avoids re-reading every installed APK on
+                // every launch. New or updated apps are the only ones scanned again.
+                if (item.scanComplete) continue;
                 final List<String> found;
                 try {
                     found = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
                 } catch (RuntimeException error) {
-                    continue;
+                    found = Collections.emptyList();
                 }
+                writeSdkScanCache(item.pkg, item.lastUpdateTime, found);
                 runOnUiThread(() -> {
                     if (!appScreenVisible || isFinishing() || isDestroyed()) return;
                     Item current = findItem(item.pkg);
@@ -1018,6 +1059,7 @@ public class MainActivity extends Activity {
                 detected = Collections.emptyList();
             }
             if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
+            writeSdkScanCache(packageName, item.lastUpdateTime, detected);
 
             // Publish provider detection as soon as the APK scan finishes. Do not make
             // the user wait for the slower private-data/root read just to switch layouts.
