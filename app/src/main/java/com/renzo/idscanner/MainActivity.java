@@ -117,6 +117,7 @@ public class MainActivity extends Activity {
     private TextView updateAppsButton;
     private TextView checkRootButton;
     private TextView selectedAppText;
+    private LinearLayout providerSelectorRow;
     private LinearLayout singularPanel;
     private TextView singularInstallValue;
     private TextView singularSdidValue;
@@ -482,6 +483,14 @@ public class MainActivity extends Activity {
         selectedAppText.setBackground(glassDrawable(false));
         page.addView(selectedAppText, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+
+        providerSelectorRow = new LinearLayout(this);
+        providerSelectorRow.setOrientation(LinearLayout.HORIZONTAL);
+        providerSelectorRow.setGravity(Gravity.CENTER);
+        providerSelectorRow.setVisibility(View.GONE);
+        providerSelectorRow.setPadding(0, dp(4), 0, dp(2));
+        page.addView(providerSelectorRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private void buildSingularPanel() {
@@ -1065,6 +1074,8 @@ public class MainActivity extends Activity {
         fullExportCard.value.setText("REFRESHING…");
         fullExportCard.value.setTextColor(0xFFFFD86B);
 
+        List<String> available = availableProviders(selectedItem);
+        renderProviderSelector(available);
         boolean singular = Provider.SINGULAR.equals(selectedProvider);
         singularPanel.setVisibility(singular ? View.VISIBLE : View.GONE);
         if (singular) {
@@ -1081,6 +1092,44 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void renderProviderSelector(List<String> available) {
+        if (providerSelectorRow == null) return;
+        providerSelectorRow.removeAllViews();
+        if (available == null || available.size() <= 1) {
+            providerSelectorRow.setVisibility(View.GONE);
+            return;
+        }
+        providerSelectorRow.setVisibility(View.VISIBLE);
+        for (String provider : available) {
+            TextView chip = new TextView(this);
+            boolean selected = provider.equals(selectedProvider);
+            chip.setText(Provider.displayName(provider).toUpperCase());
+            chip.setTextColor(selected ? 0xFFFFD86B : 0xFFCAD0D8);
+            chip.setTextSize(9.5f);
+            chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(12), dp(7), dp(12), dp(7));
+            GradientDrawable shape = new GradientDrawable();
+            shape.setColor(selected ? 0xFF282113 : 0xFF101318);
+            shape.setCornerRadius(dp(12));
+            shape.setStroke(dp(selected ? 2 : 1),
+                    selected ? 0xFFE0BD4F : 0xFF343943);
+            chip.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf(0x44E0BD4F), shape, null));
+            chip.setClickable(true);
+            chip.setFocusable(true);
+            chip.setOnClickListener(v -> {
+                selectedProvider = provider;
+                renderSelection();
+                updateTileVisuals();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+            if (providerSelectorRow.getChildCount() > 0) lp.leftMargin = dp(7);
+            providerSelectorRow.addView(chip, lp);
+        }
+    }
+
     private void renderSelection() {
         if (providerCard == null || selectedAppText == null) return;
         selectedProviderId = null;
@@ -1093,6 +1142,7 @@ public class MainActivity extends Activity {
         gaidCard.value.setTextColor(selectedGaidValue == null ? MUTED : WHITE);
 
         if (selectedItem == null) {
+            if (providerSelectorRow != null) providerSelectorRow.setVisibility(View.GONE);
             providerCard.heading.setText("02  APPS ID ****");
             providerCard.value.setText("SELECT AN APP");
             providerCard.value.setTextColor(MUTED);
@@ -1105,16 +1155,20 @@ public class MainActivity extends Activity {
 
         List<String> available = availableProviders(selectedItem);
         if (selectedProvider == null || !available.contains(selectedProvider)) {
-            selectedProvider = available.isEmpty() ? null : available.get(0);
+            selectedProvider = available.size() == 1 ? available.get(0) : null;
         }
+        renderProviderSelector(available);
         if (selectedProvider == null) {
-            providerCard.heading.setText("02  APPS ID ****");
-            providerCard.value.setText("NO PROVIDER FOUND");
+            boolean ambiguous = available.size() > 1;
+            providerCard.heading.setText(ambiguous ? "02  SELECT SDK" : "02  APPS ID ****");
+            providerCard.value.setText(ambiguous ? "CHOOSE PROVIDER BELOW" : "NO PROVIDER FOUND");
             providerCard.value.setTextColor(MUTED);
-            fullExportCard.value.setText("NO DATA FOUND");
+            fullExportCard.value.setText(ambiguous ? "SELECT PROVIDER" : "NO DATA FOUND");
             fullExportCard.value.setTextColor(MUTED);
-            selectedAppText.setText(selectedItem.label + "  •  NO ATTRIBUTION SDK DETECTED");
+            selectedAppText.setText(selectedItem.label + (ambiguous
+                    ? "  •  MULTIPLE SDKs DETECTED" : "  •  NO ATTRIBUTION SDK DETECTED"));
             selectedAppText.setTextColor(MUTED);
+            singularPanel.setVisibility(View.GONE);
             return;
         }
 
