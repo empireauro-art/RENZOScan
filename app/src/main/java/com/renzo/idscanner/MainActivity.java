@@ -105,7 +105,6 @@ public class MainActivity extends Activity {
     private volatile Future<?> activeSelectionTask;
     private final List<Item> items = new ArrayList<>();
     private final Map<String, AppTile> appTiles = new HashMap<>();
-    private final Set<String> appScansInProgress = new HashSet<>();
     private String lastVisualSelectionPackage;
     private RecordStore store;
     private SharedPreferences state;
@@ -384,7 +383,7 @@ public class MainActivity extends Activity {
         TextView heading = new TextView(this);
         heading.setText(headingText);
         heading.setTextColor(WHITE);
-        heading.setTextSize(9.5f);
+        heading.setTextSize(10.5f);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         heading.setSingleLine(true);
         heading.setEllipsize(TextUtils.TruncateAt.END);
@@ -394,7 +393,7 @@ public class MainActivity extends Activity {
         TextView value = new TextView(this);
         value.setText(valueText);
         value.setTextColor(PANEL_TEXT);
-        value.setTextSize(10.5f);
+        value.setTextSize(11.5f);
         value.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         value.setMaxLines(2);
         value.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -405,7 +404,7 @@ public class MainActivity extends Activity {
     }
 
     private void addMetric(LinearLayout row, MetricCard card, int index) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(82), 1f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(86), 1f);
         if (index > 0) lp.leftMargin = dp(5);
         row.addView(card.root, lp);
     }
@@ -418,7 +417,7 @@ public class MainActivity extends Activity {
         scanStatus = new TextView(this);
         scanStatus.setText("SDK DETECTION  •  ROOT OPTIONAL");
         scanStatus.setTextColor(MUTED);
-        scanStatus.setTextSize(9.5f);
+        scanStatus.setTextSize(10.5f);
         scanStatus.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         scanStatus.setSingleLine(true);
         scanStatus.setEllipsize(TextUtils.TruncateAt.END);
@@ -464,7 +463,7 @@ public class MainActivity extends Activity {
         appCount = new TextView(this);
         appCount.setText("0 APPS");
         appCount.setTextColor(MUTED);
-        appCount.setTextSize(9);
+        appCount.setTextSize(10);
         appCount.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         page.addView(appCount, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(17)));
@@ -474,7 +473,7 @@ public class MainActivity extends Activity {
         selectedAppText = new TextView(this);
         selectedAppText.setText("TAP AN APP TO VIEW ITS ATTRIBUTION ID");
         selectedAppText.setTextColor(MUTED);
-        selectedAppText.setTextSize(10.5f);
+        selectedAppText.setTextSize(11.5f);
         selectedAppText.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         selectedAppText.setGravity(Gravity.CENTER_VERTICAL);
         selectedAppText.setSingleLine(true);
@@ -521,13 +520,13 @@ public class MainActivity extends Activity {
         TextView label = new TextView(this);
         label.setText(title);
         label.setTextColor(WHITE);
-        label.setTextSize(9.5f);
+        label.setTextSize(10.5f);
         label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         box.addView(label);
         TextView value = new TextView(this);
         value.setText(initial);
         value.setTextColor(PANEL_TEXT);
-        value.setTextSize(10.5f);
+        value.setTextSize(11.5f);
         value.setMaxLines(2);
         value.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         value.setPadding(0, dp(4), 0, 0);
@@ -575,7 +574,7 @@ public class MainActivity extends Activity {
         TextView handle = new TextView(this);
         handle.setText("@RenzoAura");
         handle.setTextColor(WHITE);
-        handle.setTextSize(12);
+        handle.setTextSize(12.5f);
         handle.setTypeface(Typeface.create("sans-serif-bold", Typeface.NORMAL));
         handle.setLetterSpacing(0.035f);
         handle.setShadowLayer(dp(5), 0, 0, 0x443F351D);
@@ -966,7 +965,7 @@ public class MainActivity extends Activity {
             TextView selectionMark = new TextView(this);
             selectionMark.setText(selected ? "✓ SELECTED" : "");
             selectionMark.setTextColor(0xFFE0BD4F);
-            selectionMark.setTextSize(8.5f);
+            selectionMark.setTextSize(9.5f);
             selectionMark.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             selectionMark.setGravity(Gravity.CENTER);
             tile.addView(selectionMark, new LinearLayout.LayoutParams(
@@ -985,20 +984,20 @@ public class MainActivity extends Activity {
             name.setText(item.label);
             name.setTextColor(selected ? 0xFFFFD86B
                     : (hasProvider ? 0xFFE7EAF0 : 0xFF77808B));
-            name.setTextSize(11.5f);
+            name.setTextSize(12.2f);
             name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             name.setGravity(Gravity.CENTER);
             name.setMaxLines(2);
             name.setEllipsize(TextUtils.TruncateAt.END);
             tile.addView(name, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(29)));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(32)));
 
             TextView kind = new TextView(this);
             String providerLabel = categoryAndProvider(item);
             kind.setText(providerLabel);
             kind.setVisibility(TextUtils.isEmpty(providerLabel) ? View.GONE : View.VISIBLE);
             kind.setTextColor(selected ? 0xFFFFD86B : 0xFFC5A64B);
-            kind.setTextSize(9.5f);
+            kind.setTextSize(10.2f);
             kind.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             kind.setGravity(Gravity.CENTER);
             kind.setSingleLine(true);
@@ -1009,12 +1008,23 @@ public class MainActivity extends Activity {
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
                     GridLayout.spec(index / 4), GridLayout.spec(index % 4, GridLayout.FILL, 1f));
             lp.width = 0;
-            lp.height = dp(124);
+            lp.height = dp(128);
             lp.setMargins(dp(3), dp(4), dp(3), dp(4));
             appGrid.addView(tile, lp);
             appTiles.put(item.pkg, new AppTile(tile, name, kind, selectionMark, icon));
         }
         lastVisualSelectionPackage = selectedItem == null ? null : selectedItem.pkg;
+    }
+
+    private void animateSelectedTile() {
+        if (selectedItem == null) return;
+        AppTile selected = appTiles.get(selectedItem.pkg);
+        if (selected == null) return;
+        View tile = selected.root;
+        tile.animate().cancel();
+        tile.setScaleX(0.96f);
+        tile.setScaleY(0.96f);
+        tile.animate().scaleX(1f).scaleY(1f).setDuration(170).start();
     }
 
     private void updateTileVisuals() {
@@ -1074,6 +1084,7 @@ public class MainActivity extends Activity {
         // Switch provider layout and clear old IDs immediately in the same UI frame.
         renderSelectionLoading();
         updateTileVisuals();
+        animateSelectedTile();
         startSelectedAppScan(selectedItem, requestId);
     }
 
