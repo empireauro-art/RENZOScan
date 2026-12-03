@@ -23,15 +23,17 @@ final class RootAttributionScanner {
         final Map<String, Map<String, String>> recordsByPackage;
         final int scannedPackages;
         final String diagnostic;
+        final String deviceGaid;
 
         Report(boolean rootAvailable, Map<String, Set<String>> providersByPackage,
                Map<String, Map<String, String>> recordsByPackage,
-               int scannedPackages, String diagnostic) {
+               int scannedPackages, String diagnostic, String deviceGaid) {
             this.rootAvailable = rootAvailable;
             this.providersByPackage = providersByPackage;
             this.recordsByPackage = recordsByPackage;
             this.scannedPackages = scannedPackages;
             this.diagnostic = diagnostic;
+            this.deviceGaid = deviceGaid;
         }
     }
 
@@ -97,7 +99,7 @@ final class RootAttributionScanner {
             process.destroyForcibly();
             reader.interrupt();
             return new Report(false, Collections.emptyMap(), Collections.emptyMap(),
-                    0, "Root scan timed out after 25 seconds");
+                    0, "Root scan timed out after 25 seconds", null);
         }
         reader.join(1000);
         return parseOutput(output.toString(), process.exitValue());
@@ -118,12 +120,15 @@ final class RootAttributionScanner {
 
     static String buildCommand(List<String> packageNames) {
         return buildCommandForPaths(packageNames, "/data/data", "/data/user/0",
-                "/data/system/users/0/settings_ssaid.xml", true);
+                "/data/system/users/0/settings_ssaid.xml",
+                "/data/data/com.google.android.gms",
+                "/data/system/users/0/settings_secure.xml", true);
     }
 
     /** Path-injectable command builder used by CI fixtures; production enforces UID 0. */
     static String buildCommandForPaths(List<String> packageNames, String dataRoot,
                                        String userDataRoot, String ssaidFile,
+                                       String gmsDataRoot, String secureSettingsFile,
                                        boolean enforceRoot) {
         StringBuilder safePackages = new StringBuilder();
         if (packageNames != null) {
@@ -145,11 +150,20 @@ final class RootAttributionScanner {
         sh.append("DATA_ROOT=").append(shellQuote(dataRoot)).append('\n');
         sh.append("USER_DATA_ROOT=").append(shellQuote(userDataRoot)).append('\n');
         sh.append("SSAID_FILE=").append(shellQuote(ssaidFile)).append('\n');
+        sh.append("GMS_DATA_ROOT=").append(shellQuote(gmsDataRoot)).append('\n');
+        sh.append("SECURE_SETTINGS_FILE=").append(shellQuote(secureSettingsFile)).append('\n');
         sh.append("PACKAGES='").append(safePackages).append("'\n");
         sh.append("clean_value() { printf '%s' \"$1\" | tr '\\t\\r\\n|' '    '; }\n");
         sh.append("xml_value() { f=\"$1\"; k=\"$2\"; [ -f \"$f\" ] || return; sed -n \"s/.*name=\\\"$k\\\">\\\\([^<]*\\\\)<.*/\\\\1/p\" \"$f\" 2>/dev/null | head -n 1; }\n");
         sh.append("first_value() { f=\"$1\"; shift; v=''; for k in \"$@\"; do v=$(xml_value \"$f\" \"$k\"); [ -n \"$v\" ] && break; done; printf '%s' \"$v\"; }\n");
+        sh.append("file_value() { f=\\"$1\\"; [ -f \\"$f\\" ] || return; tr -d '\\\\r\\\\n' < \\"$f\\" | head -c 256; }\\n");
         sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"($keys)[^[:alnum:]]{0,24}[A-Za-z0-9._:-]{8,128}\"; find \"$d\" -maxdepth 4 -type f -size -8M \\( -name '*.xml' -o -name '*.json' -o -name '*.txt' -o -name '*.db' -o -name '*.sqlite' \\) -exec grep -haoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E \"s/^($keys)[^[:alnum:]]*//\"; }\n");
+        sh.append("device_gaid=''\\n");
+        sh.append("for gf in \\"$GMS_DATA_ROOT/shared_prefs/adid_settings.xml\\" \\"$USER_DATA_ROOT/com.google.android.gms/shared_prefs/adid_settings.xml\\"; do\\n");
+        sh.append("  [ -n \\"$device_gaid\\" ] || device_gaid=$(first_value \\"$gf\\" adid_key advertising_id)\\n");
+        sh.append("done\\n");
+        sh.append("if [ -z \\"$device_gaid\\" ]; then device_gaid=$(settings get secure advertising_id 2>/dev/null | tr -d '\\\\r\\\\n'); fi\\n");
+        sh.append("case \\"$device_gaid\\" in *-*-*-*-*) printf 'RENZO_DEVICE_GAID\\\\t%s\\\\n' \\"$(clean_value \\"$device_gaid\\")\\" ;; esac\\n");
         sh.append("for pkg in $PACKAGES; do\n");
         sh.append("  data=\"$DATA_ROOT/$pkg\"; user_data=\"$USER_DATA_ROOT/$pkg\"\n");
         sh.append("  if [ -d \"$data\" ] || [ -d \"$user_data\" ]; then scanned=$((scanned+1)); fi\n");
@@ -231,12 +245,20 @@ final class RootAttributionScanner {
         boolean root = false;
         int scanned = 0;
         String diagnostic = "";
+        String deviceGaid = null;
 
         if (output != null) {
             for (String line : output.split("\\r?\\n")) {
                 if (ROOT_MARKER.equals(line)) { root = true; continue; }
                 if (line.startsWith("RENZO_ROOT_DENIED")) {
                     diagnostic = "Root permission denied";
+                    continue;
+                }
+                if (line.startsWith("RENZO_DEVICE_GAID\\t")) {
+                    String[] gaidFields = line.split("\\t", 2);
+                    if (gaidFields.length == 2 && !gaidFields[1].isEmpty()) {
+                        deviceGaid = gaidFields[1];
+                    }
                     continue;
                 }
                 String[] fields = line.split("\\t", 4);
@@ -256,6 +278,6 @@ final class RootAttributionScanner {
         if (!root && diagnostic.isEmpty()) {
             diagnostic = exitCode == 0 ? "Root shell did not confirm UID 0" : "Root command failed";
         }
-        return new Report(root && exitCode == 0, providers, records, scanned, diagnostic);
+        return new Report(root && exitCode == 0, providers, records, scanned, diagnostic, deviceGaid);
     }
 }
