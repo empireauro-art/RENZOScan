@@ -126,6 +126,7 @@ public class MainActivity extends Activity {
     private String selectedGaidValue;
     private Item selectedItem;
     private String selectedProvider;
+    private boolean selectedProviderManuallyChosen;
     private String selectedProviderId;
     private String selectedFullExport;
     private String selectedSingularInstallId;
@@ -857,7 +858,10 @@ public class MainActivity extends Activity {
                     current.rootProviders = store.getRootProviders(packageName);
                     current.scanComplete = true;
                     selectedItem = current;
-                    selectedProvider = preferredProvider(current);
+                    if (!selectedProviderManuallyChosen
+                            || !availableProviders(current).contains(selectedProvider)) {
+                        selectedProvider = preferredProvider(current);
+                    }
                     renderSelection();
                     updateTileVisuals();
                 }
@@ -1077,6 +1081,7 @@ public class MainActivity extends Activity {
         if (item == null || !appScreenVisible) return;
         Item current = findItem(item.pkg);
         selectedItem = current == null ? item : current;
+        selectedProviderManuallyChosen = false;
         selectedProvider = preferredProvider(selectedItem);
         long requestId = ++selectionGeneration;
 
@@ -1152,6 +1157,7 @@ public class MainActivity extends Activity {
             chip.setFocusable(true);
             chip.setOnClickListener(v -> {
                 selectedProvider = provider;
+                selectedProviderManuallyChosen = true;
                 renderSelection();
                 updateTileVisuals();
             });
