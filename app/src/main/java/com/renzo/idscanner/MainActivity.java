@@ -1108,23 +1108,23 @@ public class MainActivity extends Activity {
                     updateTileVisuals();
                 }
 
-                if (rootAttemptedResult && !rootSucceededResult) {
-                    scanStatus.setText("ROOT READ FAILED  •  SDK DETECTION ONLY");
+                if (!rootAttemptedResult) {
+                    scanStatus.setText("ROOT NOT VERIFIED  •  TAP CHECK AGAIN TO READ APP DATA");
+                } else if (!rootSucceededResult) {
+                    scanStatus.setText("ROOT READ FAILED  •  " + lastRootDiagnostic);
                 } else if (current != null && selectedProvider != null) {
                     String raw = store.get(packageName, selectedProvider);
                     boolean hasId = hasExtractedIdentifier(selectedProvider, raw);
                     String providerName = Provider.displayName(selectedProvider).toUpperCase();
                     if (!hasId) {
-                        scanStatus.setText("SDK FOUND  •  ID NOT AVAILABLE");
-                    } else if (rootAttemptedResult) {
-                        scanStatus.setText("IDS REFRESHED  •  " + providerName);
+                        scanStatus.setText(lastRootDiagnostic);
                     } else {
-                        scanStatus.setText("CACHED IDS AVAILABLE  •  " + providerName);
+                        scanStatus.setText("IDS REFRESHED  •  " + providerName);
                     }
                 } else if (current != null && !detectedResult.isEmpty()) {
-                    scanStatus.setText("SDK DETECTED  •  SELECT PROVIDER");
+                    scanStatus.setText(lastRootDiagnostic + "  •  SDK DETECTED");
                 } else {
-                    scanStatus.setText("SCAN COMPLETE  •  NO KNOWN ATTRIBUTION SDK");
+                    scanStatus.setText(lastRootDiagnostic);
                 }
             });
         });
@@ -1153,7 +1153,25 @@ public class MainActivity extends Activity {
     private boolean runRootExtraction(List<Item> loaded, List<String> packages) {
         try {
             RootAttributionScanner.Report report = RootAttributionScanner.scan(packages);
-            if (!report.rootAvailable) return false;
+            lastRootScannedPackages = report.scannedPackages;
+            lastRootRecordCount = 0;
+            for (Map<String, String> records : report.recordsByPackage.values()) {
+                lastRootRecordCount += records.size();
+            }
+            if (!report.rootAvailable) {
+                lastRootDiagnostic = TextUtils.isEmpty(report.diagnostic)
+                        ? "ROOT PERMISSION DENIED OR SHELL FAILED" : report.diagnostic.toUpperCase();
+                return false;
+            }
+            if (report.scannedPackages == 0) {
+                lastRootDiagnostic = "ROOT OK  •  APP DATA DIRECTORY NOT FOUND";
+            } else if (lastRootRecordCount == 0 && report.providersByPackage.isEmpty()) {
+                lastRootDiagnostic = "ROOT OK  •  NO KNOWN SDK STORAGE KEYS FOUND";
+            } else if (lastRootRecordCount == 0) {
+                lastRootDiagnostic = "SDK STORAGE FOUND  •  ID VALUE NOT READABLE";
+            } else {
+                lastRootDiagnostic = "ROOT OK  •  " + lastRootRecordCount + " ID RECORDS READ";
+            }
 
             // Refresh provider-detection markers, but retain the last valid ID record
             // when this best-effort read cannot find a replacement. A new record overwrites it.
@@ -1170,9 +1188,11 @@ public class MainActivity extends Activity {
             }
             return true;
         } catch (IOException | SecurityException e) {
+            lastRootDiagnostic = "ROOT COMMAND ERROR  •  " + e.getClass().getSimpleName().toUpperCase();
             return false;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            lastRootDiagnostic = "ROOT SCAN CANCELLED";
             return false;
         }
     }
@@ -1419,7 +1439,7 @@ public class MainActivity extends Activity {
         singularPanel.setVisibility(View.GONE);
         selectedGaidValue = gaidValue;
         gaidCard.value.setText(selectedGaidValue == null ? "NOT AVAILABLE" : selectedGaidValue);
-        gaidCard.value.setTextColor(selectedGaidValue == null ? MUTED : WHITE);
+        gaidCard.value.setTextColor(selectedGaidValue == null ? MUTED : 0xFFD4AF37);
 
         if (selectedItem == null) {
             if (providerSelectorRow != null) providerSelectorRow.setVisibility(View.GONE);
@@ -1468,14 +1488,18 @@ public class MainActivity extends Activity {
             selectedGaidValue = appGaid;
             if (gaidValue == null && appGaid != null) {
                 gaidCard.value.setText(appGaid);
-                gaidCard.value.setTextColor(WHITE);
+                gaidCard.value.setTextColor(0xFFD4AF37);
             }
             selectedFullExport = SelectionExport.buildSingular(gaidValue, raw);
             singularPanel.setVisibility(View.VISIBLE);
             singularInstallValue.setText(TextUtils.isEmpty(selectedSingularInstallId)
                     ? "NOT FOUND" : selectedSingularInstallId);
+            singularInstallValue.setTextColor(TextUtils.isEmpty(selectedSingularInstallId)
+                    ? MUTED : 0xFFD4AF37);
             singularSdidValue.setText(TextUtils.isEmpty(selectedSingularSdid)
                     ? "NOT FOUND" : selectedSingularSdid);
+            singularSdidValue.setTextColor(TextUtils.isEmpty(selectedSingularSdid)
+                    ? MUTED : 0xFFD4AF37);
             selectedAppText.setText(selectedItem.label + "  •  SINGULAR");
         } else if (Provider.ADJUST.equals(selectedProvider)) {
             selectedProviderId = SelectionExport.adjustId(raw);
@@ -1487,14 +1511,14 @@ public class MainActivity extends Activity {
 
         if (!TextUtils.isEmpty(selectedProviderId)) {
             providerCard.value.setText(selectedProviderId);
-            providerCard.value.setTextColor(WHITE);
+            providerCard.value.setTextColor(0xFFD4AF37);
         } else {
             providerCard.value.setText(raw == null ? "SDK FOUND • ID NOT FOUND" : "ID NOT FOUND");
             providerCard.value.setTextColor(MUTED);
         }
         if (!TextUtils.isEmpty(selectedFullExport)) {
             fullExportCard.value.setText(compact(selectedFullExport, 36));
-            fullExportCard.value.setTextColor(WHITE);
+            fullExportCard.value.setTextColor(0xFFD4AF37);
             selectedAppText.setTextColor(WHITE);
         } else {
             fullExportCard.value.setText("EXPORT DATA NOT COMPLETE");
