@@ -8,7 +8,9 @@ Native Android ID scanner built with Java. The app uses a black-and-white glass-
 - **CHECK ROOT** is optional. It runs `su -c "id -u"`; only a confirmed UID `0` starts the private-data extraction. If root is unavailable or permission is denied, the main screen remains open and the button stays available for another attempt.
 - The main screen contains a repeated diagonal RENZO watermark, bright white branding, three copy cards (**GAID**, dynamic provider ID, **FULL EXPORT**), **UPDATE APPS**, a four-column grid of app icons and names, and the `@RenzoAura` signature.
 - **UPDATE APPS** has one job: refresh the launcher app/game list. It never fetches GAID, scans APKs, starts root extraction, or changes the copy cards. The button stays enabled during refresh; repeated taps are coalesced instead of ignored. Existing app icons and SDK findings are reused when the installed package has not changed.
-- Selecting an app immediately highlights its tile, then scans only that app's DEX files for AppsFlyer, Singular, and Adjust. If root access was confirmed, RENZO also scans only that selected app's private preference/data paths. The ID cards update when that scan completes.
+- Selecting an app immediately highlights its tile, clears the previous app's values, and starts a fresh read for that package. A newer tap cancels the previous selection job (including its root shell process) so stale reads do not block the latest selection. Repeated taps on the same app also start a new read.
+- The selected provider is resolved from actual extracted identifiers before falling back to root/DEX detection. A DEX signature alone means SDK code is bundled; it does not prove that the SDK initialized or that an ID is readable. If more than one SDK is detected and no provider can be resolved, the app displays provider choices instead of silently forcing an incorrect layout.
+- **UPDATE APPS** remains separate: it refreshes only the launcher list and does not trigger ID extraction. Apps are sorted by first install time, newest first.
 - Tapping the GAID card copies this device/profile's GAID. Tapping the provider card copies the selected app's primary extracted provider ID. Tapping **FULL EXPORT** copies the supported provider-specific export.
 - Singular selection reveals two separate copy targets: **Install ID** and **SDID**. Each value copies independently.
 
@@ -20,11 +22,11 @@ RENZO checks `appsflyer-data.xml`, preferring `AF_INSTALLATION` and falling back
 
 `GAID|AppsFlyer ID|AID|UA`
 
-The export is only available when all four fields are present.
+The export is only available when all four fields are present. RENZO does not substitute the device-wide Android ID for the selected app's per-app SSAID, and it does not fabricate a User-Agent. If the per-app SSAID or actual User-Agent cannot be read, the ID can still be displayed but FULL EXPORT remains unavailable.
 
 ### Singular
 
-RENZO checks every `*.xml` file in both `/data/data/<package>/shared_prefs/` and `/data/user/0/<package>/shared_prefs/`, using the requested SDID (`sdid`, `singular-id`, `singular_device_id`), Install ID (`install_id`, `singular_install_id`, `siid`), and optional AIFA/GAID (`aifa`, `gaid`) keys. When SDID or Install ID is still missing, it also performs a bounded text/binary grep in the app's `files/` and `databases/` directories under both data roots. The fallback currently checks files smaller than 16 MiB to avoid unbounded scans of large game data. It stores the result internally as:
+RENZO checks every `*.xml` file in both `/data/data/<package>/shared_prefs/` and `/data/user/0/<package>/shared_prefs/`, using the requested SDID (`sdid`, `singular-id`, `singular_device_id`), Install ID (`install_id`, `singular_install_id`, `siid`), and optional AIFA/GAID (`aifa`, `gaid`) keys. When SDID or Install ID is still missing, it also performs a bounded text/binary grep in the app's `files/` and `databases/` directories under both data roots. The fallback currently checks files smaller than 8 MiB and limits traversal to depth 4 to avoid unbounded scans of large game data. It stores the result internally as:
 
 `SDID|Install ID|AIFA (optional)`
 
