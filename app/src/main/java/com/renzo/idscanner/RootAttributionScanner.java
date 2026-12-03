@@ -118,7 +118,7 @@ final class RootAttributionScanner {
 
     static String buildCommand(List<String> packageNames) {
         return buildCommandForPaths(packageNames, "/data/data", "/data/user/0",
-                ""$SSAID_FILE"", true);
+                "/data/system/users/0/settings_ssaid.xml", true);
     }
 
     /** Path-injectable command builder used by CI fixtures; production enforces UID 0. */
@@ -171,7 +171,7 @@ final class RootAttributionScanner {
         sh.append("    if [ -z \"$af_id\" ]; then af_id=$(grep_key_value \"$datadir\" 'AF_INSTALLATION|appsflyer_id|appsFlyerId|af_uid'); fi\n");
         sh.append("  done\n");
         sh.append("  if [ \"$af_found\" = 1 ] || [ -n \"$af_id\" ]; then\n");
-        sh.append("    app_android_id=$(grep \"package=\\\"$pkg\\\"\" /data/system/users/0/settings_ssaid.xml 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1)\n");
+        sh.append("    app_android_id=$(grep \"package=\\\"$pkg\\\"\" \"$SSAID_FILE\" 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1)\n");
         sh.append("    printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"\n");
         sh.append("  fi\n");
         sh.append("  if [ -n \"$af_id\" ]; then record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
