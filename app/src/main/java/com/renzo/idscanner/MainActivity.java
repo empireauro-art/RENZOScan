@@ -1000,7 +1000,7 @@ public class MainActivity extends Activity {
                 // A package/update-time cache avoids re-reading every installed APK on
                 // every launch. New or updated apps are the only ones scanned again.
                 if (item.scanComplete) continue;
-                final List<String> found;
+                List<String> found;
                 try {
                     found = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
                 } catch (RuntimeException error) {
