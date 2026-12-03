@@ -23,17 +23,15 @@ final class RootAttributionScanner {
         final Map<String, Map<String, String>> recordsByPackage;
         final int scannedPackages;
         final String diagnostic;
-        final String deviceGaid;
 
         Report(boolean rootAvailable, Map<String, Set<String>> providersByPackage,
                Map<String, Map<String, String>> recordsByPackage,
-               int scannedPackages, String diagnostic, String deviceGaid) {
+               int scannedPackages, String diagnostic) {
             this.rootAvailable = rootAvailable;
             this.providersByPackage = providersByPackage;
             this.recordsByPackage = recordsByPackage;
             this.scannedPackages = scannedPackages;
             this.diagnostic = diagnostic;
-            this.deviceGaid = deviceGaid;
         }
     }
 
@@ -99,7 +97,7 @@ final class RootAttributionScanner {
             process.destroyForcibly();
             reader.interrupt();
             return new Report(false, Collections.emptyMap(), Collections.emptyMap(),
-                    0, "Root scan timed out after 25 seconds", null);
+                    0, "Root scan timed out after 25 seconds");
         }
         reader.join(1000);
         return parseOutput(output.toString(), process.exitValue());
@@ -120,23 +118,12 @@ final class RootAttributionScanner {
 
     static String buildCommand(List<String> packageNames) {
         return buildCommandForPaths(packageNames, "/data/data", "/data/user/0",
-                "/data/system/users/0/settings_ssaid.xml",
-                "/data/data/com.google.android.gms",
-                "/data/system/users/0/settings_secure.xml", true);
-    }
-
-    static String buildCommandForPaths(List<String> packageNames, String dataRoot,
-                                       String userDataRoot, String ssaidFile,
-                                       boolean enforceRoot) {
-        return buildCommandForPaths(packageNames, dataRoot, userDataRoot, ssaidFile,
-                "/data/data/com.google.android.gms", "/data/system/users/0/settings_secure.xml",
-                enforceRoot);
+                "/data/system/users/0/settings_ssaid.xml", true);
     }
 
     /** Path-injectable command builder used by CI fixtures; production enforces UID 0. */
     static String buildCommandForPaths(List<String> packageNames, String dataRoot,
                                        String userDataRoot, String ssaidFile,
-                                       String gmsDataRoot, String secureSettingsFile,
                                        boolean enforceRoot) {
         StringBuilder safePackages = new StringBuilder();
         if (packageNames != null) {
@@ -158,69 +145,52 @@ final class RootAttributionScanner {
         sh.append("DATA_ROOT=").append(shellQuote(dataRoot)).append('\n');
         sh.append("USER_DATA_ROOT=").append(shellQuote(userDataRoot)).append('\n');
         sh.append("SSAID_FILE=").append(shellQuote(ssaidFile)).append('\n');
-        sh.append("GMS_DATA_ROOT=").append(shellQuote(gmsDataRoot)).append('\n');
-        sh.append("SECURE_SETTINGS_FILE=").append(shellQuote(secureSettingsFile)).append('\n');
         sh.append("PACKAGES='").append(safePackages).append("'\n");
         sh.append("clean_value() { printf '%s' \"$1\" | tr '\\t\\r\\n|' '    '; }\n");
         sh.append("xml_value() { f=\"$1\"; k=\"$2\"; [ -f \"$f\" ] || return; sed -n \"s/.*name=\\\"$k\\\">\\\\([^<]*\\\\)<.*/\\\\1/p\" \"$f\" 2>/dev/null | head -n 1; }\n");
         sh.append("first_value() { f=\"$1\"; shift; v=''; for k in \"$@\"; do v=$(xml_value \"$f\" \"$k\"); [ -n \"$v\" ] && break; done; printf '%s' \"$v\"; }\n");
-        sh.append("file_value() { f=\"$1\"; [ -f \"$f\" ] || return; tr -d '\\r\\n' < \"$f\" | head -c 256; }\n");
-        sh.append("read_ua_dir() { d=\"$1\"; [ -d \"$d\" ] || return; find \"$d\" -maxdepth 4 -type f -size -16M -exec grep -ahoE 'Mozilla/5\\.0[^<\"]*' {} + 2>/dev/null | head -n 1; }\n");
-        sh.append("build_device_ua() { rel=$(getprop ro.build.version.release); model=$(getprop ro.product.model); bid=$(getprop ro.build.id); wv=$(dumpsys webviewupdate 2>/dev/null | grep -oE '[0-9]+(\\.[0-9A-Za-z_-]+){2,3}' | head -n 1); for wp in com.google.android.webview com.android.webview com.google.android.chrome; do [ -n \"$wv\" ] && break; wv=$(dumpsys package \"$wp\" 2>/dev/null | grep -m1 -oE 'versionName=[0-9]+(\\.[0-9A-Za-z_-]+)+' | cut -d= -f2); done; [ -n \"$rel\" ] && [ -n \"$model\" ] && [ -n \"$bid\" ] && [ -n \"$wv\" ] || return; printf 'Mozilla/5.0 (Linux; Android %s; %s Build/%s; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/%s Mobile Safari/537.36' \"$rel\" \"$model\" \"$bid\" \"$wv\"; }\n");
-        sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"($keys)[^[:alnum:]]{0,24}[A-Za-z0-9._:-]{8,128}\"; find \"$d\" -maxdepth 4 -type f -size -16M \\( -name '*.xml' -o -name '*.json' -o -name '*.txt' -o -name '*.db' -o -name '*.sqlite' \\) -exec grep -haoE \"$pat\" {} + 2>        // Search actual AppsFlyer SDK locations first, then documented fallbacks.
+        sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"($keys)[^[:alnum:]]{0,24}[A-Za-z0-9._:-]{8,128}\"; find \"$d\" -maxdepth 4 -type f -size -8M \\( -name '*.xml' -o -name '*.json' -o -name '*.txt' -o -name '*.db' -o -name '*.sqlite' \\) -exec grep -haoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E \"s/^($keys)[^[:alnum:]]*//\"; }\n");
+        sh.append("for pkg in $PACKAGES; do\n");
+        sh.append("  data=\"$DATA_ROOT/$pkg\"; user_data=\"$USER_DATA_ROOT/$pkg\"\n");
+        sh.append("  if [ -d \"$data\" ] || [ -d \"$user_data\" ]; then scanned=$((scanned+1)); fi\n");
+
+        // AppsFlyer: inspect every preference XML, then bounded app files/databases.
         sh.append("  af_found=0; af_id=''; af_cached=''; app_android_id=''; ua=''\n");
-        sh.append("  for af in \"$data/shared_prefs/appsflyer-data.xml\" \"$user_data/shared_prefs/appsflyer-data.xml\" \"$data/no_backup/appsflyer-data.xml\" \"$user_data/no_backup/appsflyer-data.xml\" \"$data/shared_prefs/\"*.xml \"$user_data/shared_prefs/\"*.xml \"$data/no_backup/\"*.xml \"$user_data/no_backup/\"*.xml; do\n");
-        sh.append("    [ -f \"$af\" ] || continue\n");
-        sh.append("    case \"$af\" in *appsflyer*|*AppsFlyer*) af_found=1 ;; esac\n");
-        sh.append("    [ -n \"$af_id\" ] || af_id=$(first_value \"$af\" AF_INSTALLATION uid appsflyer_id)\n");
-        sh.append("    [ -n \"$af_cached\" ] || af_cached=$(first_value \"$af\" androidIdCached)\n");
-        sh.append("    [ -n \"$ua\" ] || ua=$(grep -ahoE 'Mozilla/5\\.0[^<\"]*' \"$af\" 2>/dev/null | head -n 1)\n");
-        sh.append("    [ -n \"$af_id\" ] && af_found=1\n");
+        sh.append("  for prefdir in \"$data/shared_prefs\" \"$user_data/shared_prefs\"; do\n");
+        sh.append("    [ -d \"$prefdir\" ] || continue\n");
+        sh.append("    for af in \"$prefdir\"/*.xml; do\n");
+        sh.append("      [ -f \"$af\" ] || continue\n");
+        sh.append("      case \"$af\" in *appsflyer*|*AppsFlyer*) af_found=1 ;; esac\n");
+        sh.append("      [ -n \"$af_id\" ] || af_id=$(first_value \"$af\" AF_INSTALLATION uid appsflyer_id appsFlyerId af_uid)\n");
+        sh.append("      [ -n \"$af_cached\" ] || af_cached=$(first_value \"$af\" androidIdCached android_id_cached)\n");
+        sh.append("      [ -n \"$ua\" ] || ua=$(grep -hoE 'Mozilla/5\\.0[^<\"]*' \"$af\" 2>/dev/null | head -n 1)\n");
+        sh.append("      [ -n \"$af_id\" ] && af_found=1\n");
+        sh.append("    done\n");
         sh.append("  done\n");
-        sh.append("  if [ -z \"$af_id\" ]; then af_id=$(file_value \"$data/files/AF_INSTALLATION\"); fi\n");
-        sh.append("  if [ -z \"$af_id\" ]; then af_id=$(file_value \"$user_data/files/AF_INSTALLATION\"); fi\n");
-        sh.append("  if [ -n \"$af_id\" ]; then af_found=1; fi\n");
-
-        // AID priority: per-app SSAID -> AppsFlyer cached AID -> Android secure setting.
-        sh.append("  app_android_id=$(grep \"package=\\\"$pkg\\\"\" \"$SSAID_FILE\" 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1)\n");
-        sh.append("  [ -n \"$app_android_id\" ] || app_android_id=$(clean_value \"$af_cached\")\n");
-        sh.append("  if [ -z \"$app_android_id\" ]; then app_android_id=$(sed -n 's/.*name=\\\"android_id\\\"[^>]*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' \"$SECURE_SETTINGS_FILE\" 2>/dev/null | head -n 1); fi\n");
-        sh.append("  if [ -z \"$app_android_id\" ]; then app_android_id=$(settings get secure android_id 2>/dev/null | tr -d '\\r\\n'); fi\n");
-
-        // User-Agent priority: preference XML -> app WebView/cache -> real device WebView fingerprint.
-        sh.append("  if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/app_webview\"); fi\n");
-        sh.append("  if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/cache\"); fi\n");
-        sh.append("  if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$user_data/app_webview\"); fi\n");
-        sh.append("  if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$user_data/cache\"); fi\n");
-        sh.append("  if [ -z \"$ua\" ]; then ua=$(build_device_ua); fi\n");
-        sh.append("  if [ \"$af_found\" = 1 ] || [ -n \"$af_id\" ]; then printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"; fi\n");
+        sh.append("  for datadir in \"$data/files\" \"$data/databases\" \"$data/no_backup\" \"$user_data/files\" \"$user_data/databases\" \"$user_data/no_backup\"; do\n");
+        sh.append("    if [ -z \"$af_id\" ]; then af_id=$(grep_key_value \"$datadir\" 'AF_INSTALLATION|appsflyer_id|appsFlyerId|af_uid'); fi\n");
+        sh.append("  done\n");
+        sh.append("  if [ \"$af_found\" = 1 ] || [ -n \"$af_id\" ]; then\n");
+        sh.append("    app_android_id=$(grep \"package=\\\"$pkg\\\"\" \"$SSAID_FILE\" 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1)\n");
+        sh.append("    printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"\n");
+        sh.append("  fi\n");
         sh.append("  if [ -n \"$af_id\" ]; then record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
 
-        // Singular exact preference names and key aliases (SDID, Install ID, AIFA).
+        // Singular: check preference XMLs plus bounded app storage for both SDID and Install ID.
         sh.append("  singular_found=0; singular_sdid=''; singular_install=''; singular_gaid=''\n");
-        sh.append("  for sf in \"$data/shared_prefs/pref-singular-id.xml\" \"$data/shared_prefs/singular-pref-session.xml\" \"$data/shared_prefs/singular_install_id.xml\" \"$user_data/shared_prefs/pref-singular-id.xml\" \"$user_data/shared_prefs/singular-pref-session.xml\" \"$user_data/shared_prefs/singular_install_id.xml\" \"$data/shared_prefs/\"*.xml \"$user_data/shared_prefs/\"*.xml; do\n");
-        sh.append("    [ -f \"$sf\" ] || continue\n");
-        sh.append("    case \"$sf\" in *singular*|*Singular*) singular_found=1 ;; esac\n");
-        sh.append("    [ -n \"$singular_sdid\" ] || singular_sdid=$(first_value \"$sf\" sdid singular-id singular_device_id custom_user_id)\n");
-        sh.append("    [ -n \"$singular_install\" ] || singular_install=$(first_value \"$sf\" install_id singular_install_id siid first_install_id)\n");
-        sh.append("    [ -n \"$singular_gaid\" ] || singular_gaid=$(first_value \"$sf\" aifa gaid)\n");
-        sh.append("    if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
+        sh.append("  for prefdir in \"$data/shared_prefs\" \"$user_data/shared_prefs\"; do\n");
+        sh.append("    [ -d \"$prefdir\" ] || continue\n");
+        sh.append("    for sf in \"$prefdir\"/*.xml; do\n");
+        sh.append("      [ -f \"$sf\" ] || continue\n");
+        sh.append("      case \"$sf\" in *singular*|*Singular*) singular_found=1 ;; esac\n");
+        sh.append("      [ -n \"$singular_sdid\" ] || singular_sdid=$(first_value \"$sf\" sdid singular-id singular_device_id singularDeviceId singular_sdid)\n");
+        sh.append("      [ -n \"$singular_install\" ] || singular_install=$(first_value \"$sf\" install_id singular_install_id singularInstallId installId siid)\n");
+        sh.append("      [ -n \"$singular_gaid\" ] || singular_gaid=$(first_value \"$sf\" aifa gaid)\n");
+        sh.append("      if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
+        sh.append("    done\n");
         sh.append("  done\n");
-
-        // Bounded fallback over files, no_backup and Singular event-queue databases.
-        sh.append("  for datadir in \"$data/files\" \"$user_data/files\" \"$data/no_backup\" \"$user_data/no_backup\"; do\n");
-        sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_key_value \"$datadir\" 'sdid|singular-id|singular_device_id|custom_user_id'); fi\n");
-        sh.append("    if [ -z \"$singular_install\" ]; then singular_install=$(grep_key_value \"$datadir\" 'install_id|singular_install_id|siid|first_install_id'); fi\n");
-        sh.append("  done\n");
-        sh.append("  for dbdir in \"$data/databases\" \"$user_data/databases\"; do\n");
-        sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_key_value \"$dbdir\" 'sdid|singular-id|singular_device_id|custom_user_id'); fi\n");
-        sh.append("    if [ -z \"$singular_install\" ]; then singular_install=$(grep_key_value \"$dbdir\" 'install_id|singular_install_id|siid|first_install_id'); fi\n");
-        sh.append("  done\n");
-        sh.append("  if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
-        sh.append("  if [ \"$singular_found\" = 1 ]; then printf 'RENZO_PROVIDER\\t%s\\tsingular\\n' \"$pkg\"; fi\n");
-        sh.append("  if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then record=\"$(clean_value \"$singular_sdid\")|$(clean_value \"$singular_install\")|$(clean_value \"$singular_gaid\")\"; printf 'RENZO_DATA\\t%s\\tsingular\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
-
-ngular_sdid\" ]; then singular_sdid=$(grep_key_value \"$datadir\" 'sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid'); fi\n");
+        sh.append("  for datadir in \"$data/files\" \"$data/databases\" \"$data/no_backup\" \"$data/app_webview\" \"$user_data/files\" \"$user_data/databases\" \"$user_data/no_backup\" \"$user_data/app_webview\"; do\n");
+        sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_key_value \"$datadir\" 'sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid'); fi\n");
         sh.append("    if [ -z \"$singular_install\" ]; then singular_install=$(grep_key_value \"$datadir\" 'singular_install_id|singularInstallId|install_id|installId|siid'); fi\n");
         sh.append("  done\n");
         sh.append("  if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
@@ -261,20 +231,12 @@ ngular_sdid\" ]; then singular_sdid=$(grep_key_value \"$datadir\" 'sdid|singular
         boolean root = false;
         int scanned = 0;
         String diagnostic = "";
-        String deviceGaid = null;
 
         if (output != null) {
             for (String line : output.split("\\r?\\n")) {
                 if (ROOT_MARKER.equals(line)) { root = true; continue; }
                 if (line.startsWith("RENZO_ROOT_DENIED")) {
                     diagnostic = "Root permission denied";
-                    continue;
-                }
-                if (line.startsWith("RENZO_DEVICE_GAID\t")) {
-                    String[] gaidFields = line.split("\t", 2);
-                    if (gaidFields.length == 2 && !gaidFields[1].isEmpty()) {
-                        deviceGaid = gaidFields[1];
-                    }
                     continue;
                 }
                 String[] fields = line.split("\\t", 4);
@@ -294,6 +256,6 @@ ngular_sdid\" ]; then singular_sdid=$(grep_key_value \"$datadir\" 'sdid|singular
         if (!root && diagnostic.isEmpty()) {
             diagnostic = exitCode == 0 ? "Root shell did not confirm UID 0" : "Root command failed";
         }
-        return new Report(root && exitCode == 0, providers, records, scanned, diagnostic, deviceGaid);
+        return new Report(root && exitCode == 0, providers, records, scanned, diagnostic);
     }
 }
