@@ -1360,12 +1360,26 @@ public class MainActivity extends Activity {
     private String categoryAndProvider(Item item) {
         List<String> providers = availableProviders(item);
         if (providers.isEmpty()) return "";
-        String primary = preferredProvider(item);
-        // Always show the provider name itself (e.g. SINGULAR), not "MULTI SDK".
-        if (primary != null) return Provider.displayName(primary);
-        if (providers.size() == 1) return Provider.displayName(providers.get(0));
-        StringBuilder labels = new StringBuilder();
+
+        // If the user explicitly chose an SDK for this selected game, show that SDK
+        // first on its tile too. Otherwise prefer the provider with readable IDs/root evidence.
+        String primary = null;
+        if (selectedItem != null && selectedItem.pkg.equals(item.pkg)
+                && selectedProviderManuallyChosen
+                && providers.contains(selectedProvider)) {
+            primary = selectedProvider;
+        } else {
+            primary = preferredProvider(item);
+        }
+
+        List<String> ordered = new ArrayList<>();
+        if (primary != null && providers.contains(primary)) ordered.add(primary);
         for (String provider : providers) {
+            if (!ordered.contains(provider)) ordered.add(provider);
+        }
+
+        StringBuilder labels = new StringBuilder();
+        for (String provider : ordered) {
             if (labels.length() > 0) labels.append(" + ");
             labels.append(Provider.displayName(provider));
         }
@@ -1460,6 +1474,14 @@ public class MainActivity extends Activity {
                 selectedProviderManuallyChosen = true;
                 renderSelection();
                 updateTileVisuals();
+
+                // Choosing an SDK is also an extraction action: run that provider now,
+                // rather than merely changing the visible card and leaving stale IDs.
+                if (selectedItem != null) {
+                    long requestId = ++selectionGeneration;
+                    renderSelectionLoading();
+                    startSelectedAppScan(selectedItem, requestId);
+                }
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
@@ -1470,6 +1492,13 @@ public class MainActivity extends Activity {
 
     private void renderSelection() {
         if (providerCard == null || selectedAppText == null) return;
+
+        // Reset all provider layouts before rendering the newly selected provider.
+        // Without this, Adjust's one-card layout remains visible after switching back.
+        metricsRow.setVisibility(View.VISIBLE);
+        adjustGaidCard.root.setVisibility(View.GONE);
+        singularPanel.setVisibility(View.GONE);
+
         selectedProviderId = null;
         selectedFullExport = null;
         selectedSingularInstallId = null;
