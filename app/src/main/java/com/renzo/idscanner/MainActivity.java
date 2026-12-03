@@ -1054,6 +1054,7 @@ public class MainActivity extends Activity {
         final String[] splitDirs = item.splitSourceDirs == null
                 ? null : item.splitSourceDirs.clone();
         final boolean rootWasVerified = state.getBoolean(ROOT_VERIFIED, false);
+        final String providerForRootScan = selectedProvider;
         final boolean dexAlreadyScanned = item.scanComplete;
         final List<String> cachedDetection = new ArrayList<>(item.detectedProviders);
 
@@ -1098,9 +1099,10 @@ public class MainActivity extends Activity {
                 rootScanAttempted = true;
                 Item scanTarget = new Item();
                 scanTarget.pkg = packageName;
+                List<String> packagesToRead = Provider.ADJUST.equals(providerForRootScan)
+                        ? Collections.emptyList() : Collections.singletonList(packageName);
                 rootScanSucceeded = runRootExtraction(
-                        Collections.singletonList(scanTarget),
-                        Collections.singletonList(packageName));
+                        Collections.singletonList(scanTarget), packagesToRead, providerForRootScan);
             }
 
             final List<String> detectedResult = detected;
@@ -1172,8 +1174,13 @@ public class MainActivity extends Activity {
     }
 
     private boolean runRootExtraction(List<Item> loaded, List<String> packages) {
+        return runRootExtraction(loaded, packages, "all");
+    }
+
+    private boolean runRootExtraction(List<Item> loaded, List<String> packages,
+                                      String onlyProvider) {
         try {
-            RootAttributionScanner.Report report = RootAttributionScanner.scan(packages);
+            RootAttributionScanner.Report report = RootAttributionScanner.scan(packages, onlyProvider);
             lastRootScannedPackages = report.scannedPackages;
             lastRootRecordCount = 0;
             for (Map<String, String> records : report.recordsByPackage.values()) {
