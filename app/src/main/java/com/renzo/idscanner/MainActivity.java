@@ -713,7 +713,31 @@ public class MainActivity extends Activity {
                     refreshInstalledApps();
                 }
             });
+            if (result != null) loadAppIconsInBackground(result);
         });
+    }
+
+    private void loadAppIconsInBackground(List<Item> snapshot) {
+        PackageManager pm = getPackageManager();
+        for (Item item : snapshot) {
+            if (Thread.currentThread().isInterrupted()) return;
+            final Drawable icon;
+            try {
+                icon = pm.getApplicationIcon(item.pkg);
+            } catch (PackageManager.NameNotFoundException | RuntimeException error) {
+                continue;
+            }
+            runOnUiThread(() -> {
+                if (!appScreenVisible || isFinishing() || isDestroyed()) return;
+                Item current = findItem(item.pkg);
+                AppTile tile = appTiles.get(item.pkg);
+                if (current == null || tile == null) return;
+                current.icon = icon;
+                tile.icon.setImageDrawable(icon);
+                tile.icon.setAlpha(selectedItem != null && item.pkg.equals(selectedItem.pkg)
+                        || !TextUtils.isEmpty(categoryAndProvider(current)) ? 1f : 0.72f);
+            });
+        }
     }
 
     private void checkRootAccess() {
@@ -773,13 +797,14 @@ public class MainActivity extends Activity {
                 if (old != null && old.lastUpdateTime == packageUpdateTime) {
                     // Reuse stable data so a simple refresh does not reload every icon or re-scan APKs.
                     item.label = old.label;
-                    item.icon = old.icon;
+                    item.icon = old.icon != null ? old.icon : pm.getDefaultActivityIcon();
                     item.detectedProviders = old.detectedProviders;
                     item.rootProviders = old.rootProviders;
                     item.scanComplete = old.scanComplete;
                 } else {
                     item.label = String.valueOf(ri.loadLabel(pm));
-                    item.icon = ri.loadIcon(pm);
+                    // Defer potentially slow icon decoding until after app names render.
+                    item.icon = pm.getDefaultActivityIcon();
                     // A changed APK can ship a different attribution SDK. Discard cached
                     // provider records from the previous installation version so the UI
                     // cannot keep showing the old SDK after UPDATE APPS.
@@ -869,6 +894,21 @@ public class MainActivity extends Activity {
                 detected = Collections.emptyList();
             }
             if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
+
+            // Publish provider detection as soon as the APK scan finishes. Do not make
+            // the user wait for the slower private-data/root read just to switch layouts.
+            final List<String> detectedNow = new ArrayList<>(detected);
+            runOnUiThread(() -> {
+                if (requestId != selectionGeneration || !appScreenVisible
+                        || isFinishing() || isDestroyed()) return;
+                Item current = findItem(packageName);
+                if (current == null) return;
+                current.detectedProviders = detectedNow;
+                current.scanComplete = true;
+                if (!selectedProviderManuallyChosen) selectedProvider = preferredProvider(current);
+                renderSelection();
+                updateTileVisuals();
+            });
 
             boolean rootScanSucceeded = false;
             boolean rootScanAttempted = false;
