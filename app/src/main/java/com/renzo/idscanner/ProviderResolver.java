@@ -25,14 +25,21 @@ final class ProviderResolver {
         // If more than one provider has a readable record, follow the SDK actually found
         // in the APK, then the provider reported by the most recent root scan.
         if (!readableRecords.isEmpty()) {
+            // When only one root provider was reported, it is stronger evidence than
+            // a DEX scan that happens to include multiple bundled SDKs.
+            if (rootProviders != null && rootProviders.size() == 1
+                    && readableRecords.contains(rootProviders.get(0))) {
+                return rootProviders.get(0);
+            }
+            // Preserve the detected order when the APK includes multiple SDKs.
             if (detected != null) {
-                for (String provider : Provider.ORDERED) {
-                    if (readableRecords.contains(provider) && detected.contains(provider)) return provider;
+                for (String provider : detected) {
+                    if (readableRecords.contains(provider)) return provider;
                 }
             }
             if (rootProviders != null) {
-                for (String provider : Provider.ORDERED) {
-                    if (readableRecords.contains(provider) && rootProviders.contains(provider)) return provider;
+                for (String provider : rootProviders) {
+                    if (readableRecords.contains(provider)) return provider;
                 }
             }
             return readableRecords.get(0);
