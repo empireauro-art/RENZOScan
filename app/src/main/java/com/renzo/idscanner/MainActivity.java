@@ -1079,10 +1079,18 @@ public class MainActivity extends Activity {
 
     private void onAppTap(Item item) {
         if (item == null || !appScreenVisible) return;
+        String previousPackage = selectedItem == null ? null : selectedItem.pkg;
+        String previousProvider = selectedProvider;
+        boolean previousManualChoice = selectedProviderManuallyChosen;
         Item current = findItem(item.pkg);
         selectedItem = current == null ? item : current;
-        selectedProviderManuallyChosen = false;
-        selectedProvider = preferredProvider(selectedItem);
+
+        // Re-tapping the same app is a fresh ID read, not a request to reset the
+        // provider the user explicitly chose for an app that bundles multiple SDKs.
+        boolean keepManualChoice = item.pkg.equals(previousPackage) && previousManualChoice
+                && availableProviders(selectedItem).contains(previousProvider);
+        selectedProviderManuallyChosen = keepManualChoice;
+        selectedProvider = keepManualChoice ? previousProvider : preferredProvider(selectedItem);
         long requestId = ++selectionGeneration;
 
         // Switch provider layout and clear old IDs immediately in the same UI frame.
