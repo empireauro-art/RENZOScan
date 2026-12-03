@@ -80,6 +80,7 @@ javac -d /tmp/renzo-tests \
   app/src/main/java/com/renzo/idscanner/SdkScanner.java \
   app/src/main/java/com/renzo/idscanner/RootAttributionScanner.java \
   app/src/main/java/com/renzo/idscanner/SelectionExport.java \
+  app/src/main/java/com/renzo/idscanner/ProviderResolver.java \
   tools/test/RecordFormatTest.java \
   tools/test/ProviderSignatureDetectorTest.java \
   tools/test/SdkScannerTest.java \
