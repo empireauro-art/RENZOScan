@@ -14,6 +14,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
+import android.graphics.LinearGradient;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -964,44 +965,18 @@ public class MainActivity extends Activity {
 
     private void renderSelectionLoading() {
         if (providerCard == null || selectedAppText == null) return;
-        selectedProviderId = null;
-        selectedFullExport = null;
-        selectedSingularInstallId = null;
-        selectedSingularSdid = null;
-        selectedGaidValue = gaidValue;
 
-        gaidCard.value.setText(gaidValue == null ? "NOT AVAILABLE" : gaidValue);
-        gaidCard.value.setTextColor(gaidValue == null ? MUTED : WHITE);
+        // Show this app's last known IDs immediately, then replace them with the fresh root read.
+        renderSelection();
+        if (selectedItem == null) return;
 
-        if (selectedItem == null) {
-            singularPanel.setVisibility(View.GONE);
-            providerCard.heading.setText("02  APPS ID ****");
-            providerCard.value.setText("SELECT AN APP");
-            fullExportCard.value.setText("SELECT AN APP");
-            selectedAppText.setText("TAP AN APP TO VIEW ITS ATTRIBUTION ID");
-            selectedAppText.setTextColor(MUTED);
-            return;
-        }
-
-        String providerName = selectedProvider == null ? null
-                : Provider.displayName(selectedProvider);
-        providerCard.heading.setText(providerName == null
-                ? "02  APPS ID ****" : "02  " + providerName.toUpperCase() + " ID");
-        providerCard.value.setText("UPDATING…");
-        providerCard.value.setTextColor(0xFFFFD86B);
-        fullExportCard.value.setText("UPDATING…");
-        fullExportCard.value.setTextColor(0xFFFFD86B);
-
-        boolean singular = Provider.SINGULAR.equals(selectedProvider);
-        singularPanel.setVisibility(singular ? View.VISIBLE : View.GONE);
-        if (singular) {
-            singularInstallValue.setText("UPDATING…");
-            singularSdidValue.setText("UPDATING…");
-        }
-        selectedAppText.setText(selectedItem.label + "  •  "
-                + (providerName == null ? "SCANNING SDK" : providerName.toUpperCase() + " • REFRESHING"));
+        String providerName = selectedProvider == null ? "SCANNING SDK"
+                : Provider.displayName(selectedProvider).toUpperCase() + " • UPDATING IDs";
+        selectedAppText.setText(selectedItem.label + "  •  " + providerName);
         selectedAppText.setTextColor(0xFFFFD86B);
-        if (scanStatus != null) scanStatus.setText("REFRESHING IDs  •  " + selectedItem.label);
+        if (scanStatus != null) {
+            scanStatus.setText("REFRESHING IDs  •  " + selectedItem.label);
+        }
     }
 
     private void renderSelection() {
@@ -1196,7 +1171,7 @@ public class MainActivity extends Activity {
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
-            baseShader = new Shader.LinearGradient(0, 0, w, h,
+            baseShader = new LinearGradient(0, 0, w, h,
                     new int[]{0xFF090A0D, 0xFF101116, 0xFF050608},
                     null, Shader.TileMode.CLAMP);
             goldGlow = new RadialGradient(w * 0.88f, h * 0.12f,
