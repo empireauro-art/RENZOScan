@@ -856,11 +856,20 @@ public class MainActivity extends Activity {
 
     private String preferredProvider(Item item) {
         if (item == null) return null;
+
+        // Prefer the SDK confirmed in this installed APK / latest root scan.
+        // Old stored records must never force the wrong provider layout when
+        // switching from a Singular app to an AppsFlyer app (or vice versa).
+        for (String provider : Provider.ORDERED) {
+            if (item.detectedProviders.contains(provider)) return provider;
+        }
+        for (String provider : Provider.ORDERED) {
+            if (item.rootProviders.contains(provider)) return provider;
+        }
         for (String provider : Provider.ORDERED) {
             if (store.get(item.pkg, provider) != null) return provider;
         }
-        List<String> available = availableProviders(item);
-        return available.isEmpty() ? null : available.get(0);
+        return null;
     }
 
     private boolean runRootExtraction(List<Item> loaded, List<String> packages) {
@@ -1035,18 +1044,37 @@ public class MainActivity extends Activity {
     }
 
     private void renderSelectionLoading() {
-        if (providerCard == null || selectedAppText == null) return;
+        if (providerCard == null || selectedAppText == null || selectedItem == null) return;
 
-        // Show this app's last known IDs immediately, then replace them with the fresh root read.
-        renderSelection();
-        if (selectedItem == null) return;
+        // Clear the previous app's identifiers immediately on every tap, including
+        // repeated taps on the same tile. Fresh values are rendered after this app's
+        // APK/provider check and root-backed private-data read finish.
+        selectedProviderId = null;
+        selectedFullExport = null;
+        selectedSingularInstallId = null;
+        selectedSingularSdid = null;
 
-        String providerName = selectedProvider == null ? "SCANNING SDK"
-                : Provider.displayName(selectedProvider).toUpperCase() + " • UPDATING IDs";
-        selectedAppText.setText(selectedItem.label + "  •  " + providerName);
+        providerCard.heading.setText(selectedProvider == null
+                ? "02  APPS ID ****"
+                : "02  " + Provider.displayName(selectedProvider).toUpperCase() + " ID");
+        providerCard.value.setText("REFRESHING…");
+        providerCard.value.setTextColor(0xFFFFD86B);
+        fullExportCard.value.setText("REFRESHING…");
+        fullExportCard.value.setTextColor(0xFFFFD86B);
+
+        boolean singular = Provider.SINGULAR.equals(selectedProvider);
+        singularPanel.setVisibility(singular ? View.VISIBLE : View.GONE);
+        if (singular) {
+            singularInstallValue.setText("REFRESHING…");
+            singularSdidValue.setText("REFRESHING…");
+        }
+
+        selectedAppText.setText(selectedItem.label + "  •  "
+                + (selectedProvider == null ? "SCANNING SDK" :
+                Provider.displayName(selectedProvider).toUpperCase() + " • UPDATING"));
         selectedAppText.setTextColor(0xFFFFD86B);
         if (scanStatus != null) {
-            scanStatus.setText("REFRESHING IDs  •  " + selectedItem.label);
+            scanStatus.setText("REFRESHING IDS  •  " + selectedItem.label);
         }
     }
 
