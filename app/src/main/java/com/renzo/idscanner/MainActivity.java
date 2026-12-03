@@ -699,7 +699,10 @@ public class MainActivity extends Activity {
                     appCount.setText(items.size() + " APPS");
                     rebuildGrid();
                     renderSelection();
-                    if (scanStatus != null) scanStatus.setText("APP LIST UPDATED  •  " + items.size() + " APPS");
+                    // Classify every launcher app in the background immediately after the
+                    // list appears; users should not have to tap each tile to discover its SDK.
+                    scanProvidersForAllApps(new ArrayList<>(items));
+                    if (scanStatus != null) scanStatus.setText("APP LIST READY  •  DETECTING SDKs");
                 } else if (scanStatus != null) {
                     scanStatus.setText("APP LIST UPDATE FAILED  •  TRY AGAIN");
                 }
@@ -802,6 +805,39 @@ public class MainActivity extends Activity {
                     : left.label.compareToIgnoreCase(right.label);
         });
         return loaded;
+    }
+
+    private void scanProvidersForAllApps(List<Item> snapshot) {
+        workers.execute(() -> {
+            for (Item item : snapshot) {
+                if (Thread.currentThread().isInterrupted()) return;
+                final List<String> found;
+                try {
+                    found = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
+                } catch (RuntimeException error) {
+                    continue;
+                }
+                runOnUiThread(() -> {
+                    if (!appScreenVisible || isFinishing() || isDestroyed()) return;
+                    Item current = findItem(item.pkg);
+                    if (current == null || current.lastUpdateTime != item.lastUpdateTime) return;
+                    current.detectedProviders = new ArrayList<>(found);
+                    current.scanComplete = true;
+                    applyTileVisual(item.pkg, selectedItem != null
+                            && item.pkg.equals(selectedItem.pkg));
+                    if (selectedItem != null && item.pkg.equals(selectedItem.pkg)
+                            && !selectedProviderManuallyChosen) {
+                        selectedProvider = preferredProvider(current);
+                        renderSelection();
+                    }
+                });
+            }
+            runOnUiThread(() -> {
+                if (appScreenVisible && scanStatus != null && selectedItem == null) {
+                    scanStatus.setText("APP LIST READY  •  SDK DETECTION COMPLETE");
+                }
+            });
+        });
     }
 
     /** A list refresh never calls this method. Every app tap requests a fresh ID read. */
@@ -1063,8 +1099,14 @@ public class MainActivity extends Activity {
         if (providers.isEmpty()) return "";
         String primary = preferredProvider(item);
         // Always show the provider name itself (e.g. SINGULAR), not "MULTI SDK".
-        return primary == null ? Provider.displayName(providers.get(0))
-                : Provider.displayName(primary);
+        if (primary != null) return Provider.displayName(primary);
+        if (providers.size() == 1) return Provider.displayName(providers.get(0));
+        StringBuilder labels = new StringBuilder();
+        for (String provider : providers) {
+            if (labels.length() > 0) labels.append(" + ");
+            labels.append(Provider.displayName(provider));
+        }
+        return labels.toString();
     }
 
     private List<String> availableProviders(Item item) {
@@ -1103,29 +1145,16 @@ public class MainActivity extends Activity {
     private void renderSelectionLoading() {
         if (providerCard == null || selectedAppText == null || selectedItem == null) return;
 
-        // Clear the previous app's identifiers immediately on every tap, including
-        // repeated taps on the same tile. Fresh values are rendered after this app's
-        // APK/provider check and root-backed private-data read finish.
-        selectedProviderId = null;
-        selectedFullExport = null;
-        selectedSingularInstallId = null;
-        selectedSingularSdid = null;
-
-        providerCard.heading.setText(selectedProvider == null
-                ? "02  APPS ID ****"
-                : "02  " + Provider.displayName(selectedProvider).toUpperCase() + " ID");
-        providerCard.value.setText("REFRESHING…");
-        providerCard.value.setTextColor(0xFFFFD86B);
-        fullExportCard.value.setText("REFRESHING…");
-        fullExportCard.value.setTextColor(0xFFFFD86B);
-
-        List<String> available = availableProviders(selectedItem);
-        renderProviderSelector(available);
-        boolean singular = Provider.SINGULAR.equals(selectedProvider);
-        singularPanel.setVisibility(singular ? View.VISIBLE : View.GONE);
-        if (singular) {
-            singularInstallValue.setText("REFRESHING…");
-            singularSdidValue.setText("REFRESHING…");
+        // Keep any already-known IDs visible immediately. A fresh read runs in the
+        // background and replaces these values only when newer data is actually found.
+        renderSelection();
+        if (selectedProvider != null) {
+            providerCard.value.setTextColor(0xFFFFD86B);
+            fullExportCard.value.setTextColor(0xFFFFD86B);
+            if (Provider.SINGULAR.equals(selectedProvider)) {
+                if (TextUtils.isEmpty(selectedSingularInstallId)) singularInstallValue.setText("REFRESHING…");
+                if (TextUtils.isEmpty(selectedSingularSdid)) singularSdidValue.setText("REFRESHING…");
+            }
         }
 
         selectedAppText.setText(selectedItem.label + "  •  "
