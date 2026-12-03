@@ -1095,24 +1095,51 @@ public class MainActivity extends Activity {
 
             boolean rootScanSucceeded = false;
             boolean rootScanAttempted = false;
+            boolean providerChoiceRequired = false;
             String providerToRead = providerForRootScan;
             if (TextUtils.isEmpty(providerToRead)) {
                 providerToRead = ProviderResolver.preferred(detected,
                         store.getRootProviders(packageName), store.getForPackage(packageName));
             }
-            if (rootWasVerified) {
+            // Do not launch an expensive "scan every SDK" pass when APK detection has
+            // already shown multiple providers. Let the user choose one; the chip click
+            // starts a targeted scan for that provider.
+            providerChoiceRequired = TextUtils.isEmpty(providerToRead) && detected.size() > 1;
+
+            if (rootWasVerified && !providerChoiceRequired) {
                 rootScanAttempted = true;
                 Item scanTarget = new Item();
                 scanTarget.pkg = packageName;
                 List<String> packagesToRead = Provider.ADJUST.equals(providerToRead)
                         ? Collections.emptyList() : Collections.singletonList(packageName);
+                String scanProvider = TextUtils.isEmpty(providerToRead) ? "all" : providerToRead;
+
+                // Pass 1: exact SDK preference paths only. This should be the normal fast path.
                 rootScanSucceeded = runRootExtraction(
-                        Collections.singletonList(scanTarget), packagesToRead, providerToRead);
+                        Collections.singletonList(scanTarget), packagesToRead, scanProvider, false);
+
+                // Pass 2: only search files/, no_backup/, Singular event DBs and WebView/cache
+                // when the exact preference paths did not provide every required field.
+                if (rootScanSucceeded && needsDeepProviderFallback(packageName, scanProvider)) {
+                    runOnUiThread(() -> {
+                        if (requestId == selectionGeneration && scanStatus != null) {
+                            scanStatus.setText("DIRECT PATHS CHECKED  •  SEARCHING FALLBACK FILES");
+                        }
+                    });
+                    boolean quickSucceeded = rootScanSucceeded;
+                    boolean deepSucceeded = runRootExtraction(
+                            Collections.singletonList(scanTarget), packagesToRead, scanProvider, true);
+                    rootScanSucceeded = deepSucceeded || quickSucceeded;
+                    if (!deepSucceeded && quickSucceeded) {
+                        lastRootDiagnostic = "QUICK IDS KEPT  •  DEEP FALLBACK TIMED OUT";
+                    }
+                }
             }
 
             final List<String> detectedResult = detected;
             final boolean rootAttemptedResult = rootScanAttempted;
             final boolean rootSucceededResult = rootScanSucceeded;
+            final boolean providerChoiceRequiredResult = providerChoiceRequired;
             runOnUiThread(() -> {
                 if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()
                         || !appScreenVisible || isFinishing() || isDestroyed()) return;
@@ -1136,7 +1163,9 @@ public class MainActivity extends Activity {
                     renderSelection();
                 }
 
-                if (!rootAttemptedResult) {
+                if (!rootAttemptedResult && providerChoiceRequiredResult) {
+                    scanStatus.setText("MULTIPLE SDKs DETECTED  •  CHOOSE A PROVIDER TO SCAN");
+                } else if (!rootAttemptedResult) {
                     scanStatus.setText("ROOT NOT VERIFIED  •  TAP CHECK AGAIN TO READ APP DATA");
                 } else if (!rootSucceededResult) {
                     scanStatus.setText("ROOT READ FAILED  •  " + lastRootDiagnostic);
@@ -1156,6 +1185,21 @@ public class MainActivity extends Activity {
                 }
             });
         });
+    }
+
+    private boolean needsDeepProviderFallback(String packageName, String provider) {
+        if (Provider.APPSFLYER.equals(provider)) {
+            String record = store.get(packageName, Provider.APPSFLYER);
+            return SelectionExport.appsFlyerId(record) == null
+                    || SelectionExport.androidId(record) == null
+                    || SelectionExport.userAgent(record) == null;
+        }
+        if (Provider.SINGULAR.equals(provider)) {
+            String record = store.get(packageName, Provider.SINGULAR);
+            return SelectionExport.singularSdid(record) == null
+                    || SelectionExport.singularInstallId(record) == null;
+        }
+        return false;
     }
 
     private boolean hasExtractedIdentifier(String provider, String record) {
@@ -1179,13 +1223,19 @@ public class MainActivity extends Activity {
     }
 
     private boolean runRootExtraction(List<Item> loaded, List<String> packages) {
-        return runRootExtraction(loaded, packages, "all");
+        return runRootExtraction(loaded, packages, "all", false);
     }
 
     private boolean runRootExtraction(List<Item> loaded, List<String> packages,
                                       String onlyProvider) {
+        return runRootExtraction(loaded, packages, onlyProvider, false);
+    }
+
+    private boolean runRootExtraction(List<Item> loaded, List<String> packages,
+                                      String onlyProvider, boolean deepScan) {
         try {
-            RootAttributionScanner.Report report = RootAttributionScanner.scan(packages, onlyProvider);
+            RootAttributionScanner.Report report =
+                    RootAttributionScanner.scan(packages, onlyProvider, deepScan);
             lastRootScannedPackages = report.scannedPackages;
             lastRootRecordCount = 0;
             for (Map<String, String> records : report.recordsByPackage.values()) {
@@ -1428,9 +1478,15 @@ public class MainActivity extends Activity {
         if (selectedProvider != null) {
             providerCard.value.setTextColor(0xFFFFD86B);
             fullExportCard.value.setTextColor(0xFFFFD86B);
-            if (Provider.SINGULAR.equals(selectedProvider)) {
+            if (Provider.APPSFLYER.equals(selectedProvider)) {
+                if (TextUtils.isEmpty(selectedProviderId)) providerCard.value.setText("REFRESHING…");
+                if (TextUtils.isEmpty(selectedFullExport)) fullExportCard.value.setText("CHECKING FULL EXPORT…");
+            } else if (Provider.SINGULAR.equals(selectedProvider)) {
                 if (TextUtils.isEmpty(selectedSingularInstallId)) singularInstallValue.setText("REFRESHING…");
                 if (TextUtils.isEmpty(selectedSingularSdid)) singularSdidValue.setText("REFRESHING…");
+            } else if (Provider.ADJUST.equals(selectedProvider)
+                    && TextUtils.isEmpty(selectedGaidValue)) {
+                adjustGaidCard.value.setText("READING GAID…");
             }
         }
 
@@ -1618,7 +1674,7 @@ public class MainActivity extends Activity {
         workers.execute(() -> {
             try {
                 RootAttributionScanner.Report report =
-                        RootAttributionScanner.scan(Collections.emptyList());
+                        RootAttributionScanner.scan(Collections.emptyList(), Provider.ADJUST, false);
                 if (!report.rootAvailable || TextUtils.isEmpty(report.deviceGaid)) return;
                 gaidValue = report.deviceGaid;
                 runOnUiThread(() -> {
