@@ -234,6 +234,52 @@ public final class RootAttributionScannerTest {
                             && "deep-sdid-12345678".equals(SelectionExport.singularSdid(deepRecords.get(Provider.SINGULAR)))
                             && "deep-install-12345678".equals(SelectionExport.singularInstallId(deepRecords.get(Provider.SINGULAR))),
                     "Singular fallback should inspect files/ for SDID and Install ID");
+
+            String appsFlyerOnlyCommand = RootAttributionScanner.buildCommandForPaths(
+                    packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
+                    ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
+                    secureSettings.getAbsolutePath(), false, Provider.APPSFLYER);
+            Process appsFlyerOnlyProcess = new ProcessBuilder("sh", "-c", appsFlyerOnlyCommand)
+                    .redirectErrorStream(true).start();
+            String appsFlyerOnlyOutput = new String(
+                    appsFlyerOnlyProcess.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            RootAttributionScanner.Report appsFlyerOnly = RootAttributionScanner.parseOutput(
+                    appsFlyerOnlyOutput, appsFlyerOnlyProcess.waitFor());
+            Map<String, String> appsFlyerOnlyRecords = appsFlyerOnly.recordsByPackage.get(pkg);
+            check(appsFlyerOnlyRecords != null
+                            && appsFlyerOnlyRecords.containsKey(Provider.APPSFLYER)
+                            && !appsFlyerOnlyRecords.containsKey(Provider.SINGULAR),
+                    "AppsFlyer selection must not scan or return Singular data");
+
+            String singularOnlyCommand = RootAttributionScanner.buildCommandForPaths(
+                    packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
+                    ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
+                    secureSettings.getAbsolutePath(), false, Provider.SINGULAR);
+            Process singularOnlyProcess = new ProcessBuilder("sh", "-c", singularOnlyCommand)
+                    .redirectErrorStream(true).start();
+            String singularOnlyOutput = new String(
+                    singularOnlyProcess.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            RootAttributionScanner.Report singularOnly = RootAttributionScanner.parseOutput(
+                    singularOnlyOutput, singularOnlyProcess.waitFor());
+            Map<String, String> singularOnlyRecords = singularOnly.recordsByPackage.get(pkg);
+            check(singularOnlyRecords != null
+                            && singularOnlyRecords.containsKey(Provider.SINGULAR)
+                            && !singularOnlyRecords.containsKey(Provider.APPSFLYER),
+                    "Singular selection must not scan or return AppsFlyer data");
+
+            String gaidOnlyCommand = RootAttributionScanner.buildCommandForPaths(
+                    java.util.Collections.emptyList(), dataRoot.getAbsolutePath(),
+                    userRoot.getAbsolutePath(), ssaid.getAbsolutePath(),
+                    gmsRoot.getAbsolutePath(), secureSettings.getAbsolutePath(),
+                    false, Provider.ADJUST);
+            Process gaidOnlyProcess = new ProcessBuilder("sh", "-c", gaidOnlyCommand)
+                    .redirectErrorStream(true).start();
+            String gaidOnlyOutput = new String(
+                    gaidOnlyProcess.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            RootAttributionScanner.Report gaidOnly = RootAttributionScanner.parseOutput(
+                    gaidOnlyOutput, gaidOnlyProcess.waitFor());
+            check(gaid.equals(gaidOnly.deviceGaid) && gaidOnly.recordsByPackage.isEmpty(),
+                    "Adjust selection must read only the device GAID and skip app-private provider scans");
         } finally {
             deleteTree(root);
         }
