@@ -898,13 +898,15 @@ public class MainActivity extends Activity {
         });
     }
 
-    private List<String> readSdkScanCache(String packageName, long updateTime) {
+    private List<String> readSdkScanCache(String packageName, long firstInstallTime, long updateTime) {
         String encoded = state.getString(SDK_CACHE_PREFIX + packageName, null);
         if (encoded == null) return null;
         int separator = encoded.indexOf('|');
         if (separator <= 0) return null;
         try {
-            if (Long.parseLong(encoded.substring(0, separator)) != updateTime) return null;
+            String[] stamps = encoded.substring(0, separator).split(":", -1);
+            if (stamps.length != 2 || Long.parseLong(stamps[0]) != firstInstallTime
+                    || Long.parseLong(stamps[1]) != updateTime) return null;
         } catch (NumberFormatException ignored) {
             return null;
         }
@@ -920,8 +922,9 @@ public class MainActivity extends Activity {
         return providers;
     }
 
-    private void writeSdkScanCache(String packageName, long updateTime, List<String> providers) {
-        StringBuilder encoded = new StringBuilder().append(updateTime).append('|');
+    private void writeSdkScanCache(String packageName, long firstInstallTime, long updateTime, List<String> providers) {
+        StringBuilder encoded = new StringBuilder().append(firstInstallTime).append(':')
+                .append(updateTime).append('|');
         if (providers != null) {
             for (String provider : Provider.ORDERED) {
                 if (!providers.contains(provider)) continue;
@@ -970,7 +973,7 @@ public class MainActivity extends Activity {
                         store.clearRootProviders(pkg);
                         store.clearProviderRecords(pkg);
                     }
-                    List<String> cachedProviders = readSdkScanCache(pkg, packageUpdateTime);
+                    List<String> cachedProviders = readSdkScanCache(pkg, item.firstInstallTime, packageUpdateTime);
                     item.detectedProviders = cachedProviders == null
                             ? Collections.emptyList() : cachedProviders;
                     item.scanComplete = cachedProviders != null;
@@ -1006,7 +1009,7 @@ public class MainActivity extends Activity {
                 } catch (RuntimeException error) {
                     found = Collections.emptyList();
                 }
-                writeSdkScanCache(item.pkg, item.lastUpdateTime, found);
+                writeSdkScanCache(item.pkg, item.firstInstallTime, item.lastUpdateTime, found);
                 runOnUiThread(() -> {
                     if (!appScreenVisible || isFinishing() || isDestroyed()) return;
                     Item current = findItem(item.pkg);
@@ -1059,7 +1062,7 @@ public class MainActivity extends Activity {
                 detected = Collections.emptyList();
             }
             if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
-            writeSdkScanCache(packageName, item.lastUpdateTime, detected);
+            writeSdkScanCache(packageName, item.firstInstallTime, item.lastUpdateTime, detected);
 
             // Publish provider detection as soon as the APK scan finishes. Do not make
             // the user wait for the slower private-data/root read just to switch layouts.
