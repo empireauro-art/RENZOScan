@@ -312,16 +312,9 @@ public class MainActivity extends Activity {
         brand.setGravity(Gravity.CENTER);
         brand.setPadding(0, dp(4), 0, dp(8));
 
-        TextView crown = new TextView(this);
-        crown.setText("♛");
-        crown.setTextColor(0xFFE0BD4F);
-        crown.setTextSize(19);
-        crown.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        crown.setGravity(Gravity.CENTER);
-        crown.setShadowLayer(dp(7), 0, 0, 0x66E0BD4F);
-        LinearLayout.LayoutParams crownLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(22));
-        crownLp.bottomMargin = dp(-2);
+        CrownMarkView crown = new CrownMarkView(this);
+        LinearLayout.LayoutParams crownLp = new LinearLayout.LayoutParams(dp(48), dp(25));
+        crownLp.bottomMargin = dp(-1);
         brand.addView(crown, crownLp);
 
         TextView title = new TextView(this);
@@ -1421,6 +1414,41 @@ public class MainActivity extends Activity {
     }
 
     /** Lightweight premium black/gold background painted in Canvas, with no bitmap asset. */
+    private final class CrownMarkView extends View {
+        private final Paint metal = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint jewel = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path crownPath = new Path();
+
+        CrownMarkView(Context context) {
+            super(context);
+            metal.setStyle(Paint.Style.FILL);
+            metal.setShader(new LinearGradient(0, 0, 0, dp(24),
+                    new int[]{0xFFFFF0B2, 0xFFE0BD4F, 0xFF9A7424},
+                    null, Shader.TileMode.CLAMP));
+            metal.setShadowLayer(dp(5), 0, dp(1), 0x887A5A19);
+            jewel.setColor(0xFFFFF8DE);
+            jewel.setStyle(Paint.Style.FILL);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth(), h = getHeight();
+            crownPath.reset();
+            crownPath.moveTo(w * .12f, h * .28f);
+            crownPath.lineTo(w * .32f, h * .48f);
+            crownPath.lineTo(w * .43f, h * .10f);
+            crownPath.lineTo(w * .57f, h * .48f);
+            crownPath.lineTo(w * .78f, h * .25f);
+            crownPath.lineTo(w * .72f, h * .78f);
+            crownPath.lineTo(w * .20f, h * .78f);
+            crownPath.close();
+            canvas.drawPath(crownPath, metal);
+            canvas.drawRect(w * .20f, h * .82f, w * .73f, h * .94f, metal);
+            canvas.drawCircle(w * .43f, h * .34f, dp(1.3f), jewel);
+            canvas.drawCircle(w * .57f, h * .34f, dp(1.3f), jewel);
+        }
+    }
+
     private final class RenzoBackgroundView extends View {
         private final Paint base = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1431,8 +1459,8 @@ public class MainActivity extends Activity {
 
         RenzoBackgroundView(Context context) {
             super(context);
-            watermark.setColor(0x12FFFFFF);
-            watermark.setTextSize(dp(28));
+            watermark.setColor(0x16FFFFFF);
+            watermark.setTextSize(dp(25));
             watermark.setTypeface(Typeface.create("sans-serif-black", Typeface.ITALIC));
             accents.setColor(0x1FC5A64B);
             accents.setStrokeWidth(dp(1));
@@ -1466,8 +1494,8 @@ public class MainActivity extends Activity {
 
             canvas.save();
             canvas.rotate(-24, getWidth() / 2f, getHeight() / 2f);
-            float stepX = dp(245);
-            float stepY = dp(190);
+            float stepX = dp(205);
+            float stepY = dp(155);
             for (float y = -getHeight(); y < getHeight() * 2f; y += stepY) {
                 for (float x = -getWidth(); x < getWidth() * 2f; x += stepX) {
                     canvas.drawText("RENZO", x, y, watermark);
