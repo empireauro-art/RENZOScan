@@ -1,6 +1,7 @@
 package com.renzo.idscanner;
 
 import android.app.Activity;
+import android.animation.ValueAnimator;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -54,6 +55,8 @@ public class MainActivity extends Activity {
     private static final int PANEL_TEXT = Color.rgb(238, 241, 247);
     private static final String STATE_PREFS = "renzo_state";
     private static final String ROOT_VERIFIED = "root_verified";
+    private static final String INTRO_SHOWN = "team_cashauro_intro_shown";
+    private static final String SDK_CACHE_PREFIX = "sdk_scan::";
 
     private static final class Item {
         String label;
@@ -136,6 +139,9 @@ public class MainActivity extends Activity {
     private boolean appListRefreshQueued;
     private volatile long selectionGeneration;
     private volatile boolean rootCheckInProgress;
+    private volatile String lastRootDiagnostic = "ROOT NOT CHECKED";
+    private volatile int lastRootScannedPackages;
+    private volatile int lastRootRecordCount;
     private boolean rootGateVisible;
     private TextView gateStatus;
     private TextView gateCheckButton;
@@ -154,10 +160,135 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(host);
 
-        // Every launch starts with an immediate root check. The user may continue in
-        // limited mode if root is unavailable, and can retry later from the main screen.
-        showRootGate();
-        checkRootFromGate();
+        // A short branded signature intro plays only once after installation.
+        // Root verification and the scanner open normally on every later launch.
+        if (state.getBoolean(INTRO_SHOWN, false)) {
+            showRootGate();
+            checkRootFromGate();
+        } else {
+            state.edit().putBoolean(INTRO_SHOWN, true).apply();
+            showBrandIntro();
+        }
+    }
+
+    private void showBrandIntro() {
+        FrameLayout intro = new FrameLayout(this);
+        intro.setBackgroundColor(Color.TRANSPARENT);
+        host.addView(intro, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.VERTICAL);
+        brand.setGravity(Gravity.CENTER);
+        brand.setPadding(dp(18), dp(18), dp(18), dp(18));
+        intro.addView(brand, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_launcher);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(104), dp(104));
+        logoLp.bottomMargin = dp(12);
+        brand.addView(logo, logoLp);
+
+        TextView heading = new TextView(this);
+        heading.setText("RENZO ID");
+        heading.setTextColor(WHITE);
+        heading.setTextSize(25);
+        heading.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        heading.setLetterSpacing(0.15f);
+        heading.setGravity(Gravity.CENTER);
+        brand.addView(heading);
+
+        TextView sub = new TextView(this);
+        sub.setText("IDENTIFIER SCANNER");
+        sub.setTextColor(0xFFE0BD4F);
+        sub.setTextSize(8.5f);
+        sub.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        sub.setLetterSpacing(0.30f);
+        sub.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(25));
+        brand.addView(sub, subLp);
+
+        View divider = new View(this);
+        divider.setBackground(rounded(0x99D4AF37, Color.TRANSPARENT, dp(1)));
+        LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(dp(190), dp(1));
+        lineLp.topMargin = dp(12);
+        brand.addView(divider, lineLp);
+
+        SignatureRevealView signature = new SignatureRevealView(this);
+        LinearLayout.LayoutParams signatureLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(76));
+        signatureLp.topMargin = dp(10);
+        brand.addView(signature, signatureLp);
+
+        intro.setAlpha(0f);
+        intro.animate().alpha(1f).setDuration(480).start();
+        intro.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            intro.animate().alpha(0f).setDuration(360).withEndAction(() -> {
+                host.removeView(intro);
+                showRootGate();
+                checkRootFromGate();
+            }).start();
+        }, 2550);
+    }
+
+    private final class SignatureRevealView extends View {
+        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint underlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path flourish = new Path();
+        private final String signature = "Team_Cashauro#";
+        private float reveal;
+
+        SignatureRevealView(Context context) {
+            super(context);
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setTypeface(Typeface.create("cursive", Typeface.BOLD_ITALIC));
+            textPaint.setTextSize(dp(30));
+            textPaint.setShader(new LinearGradient(0, 0, 0, dp(46),
+                    new int[]{0xFFFFF4C2, 0xFFE4BC4B, 0xFF9A7023},
+                    null, Shader.TileMode.CLAMP));
+            textPaint.setShadowLayer(dp(7), 0, dp(2), 0x887A5718);
+            underlinePaint.setStyle(Paint.Style.STROKE);
+            underlinePaint.setStrokeCap(Paint.Cap.ROUND);
+            underlinePaint.setStrokeJoin(Paint.Join.ROUND);
+            underlinePaint.setStrokeWidth(dp(1.7f));
+            underlinePaint.setShader(new LinearGradient(0, 0, getResources().getDisplayMetrics().widthPixels,
+                    0, new int[]{0xFF9A7023, 0xFFFFE9A0, 0xFFD4AF37},
+                    null, Shader.TileMode.CLAMP));
+            ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+            animator.setDuration(1850);
+            animator.addUpdateListener(value -> {
+                reveal = (Float) value.getAnimatedValue();
+                invalidate();
+            });
+            animator.start();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float width = textPaint.measureText(signature);
+            float x = (getWidth() - width) / 2f;
+            float baseline = getHeight() * 0.56f;
+            canvas.save();
+            canvas.clipRect(x, 0, x + width * reveal, getHeight());
+            canvas.drawText(signature, x, baseline, textPaint);
+            canvas.restore();
+
+            if (reveal > 0.70f) {
+                float tail = Math.min(1f, (reveal - 0.70f) / 0.30f);
+                float end = x + width * tail;
+                flourish.reset();
+                flourish.moveTo(x + dp(3), baseline + dp(6));
+                flourish.cubicTo(x + width * 0.18f, baseline + dp(22),
+                        x + width * 0.60f, baseline + dp(16),
+                        end, baseline + dp(9));
+                canvas.drawPath(flourish, underlinePaint);
+            }
+        }
     }
 
     private void showRootGate() {
