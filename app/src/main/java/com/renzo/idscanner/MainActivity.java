@@ -653,7 +653,11 @@ public class MainActivity extends Activity {
                     state.edit().putBoolean(ROOT_VERIFIED, true).apply();
                     checkRootButton.setVisibility(View.GONE);
                     scanStatus.setText("ROOT READY  •  SELECT AN APP TO SCAN");
-                    if (selectedItem != null) startSelectedAppScan(selectedItem);
+                    if (selectedItem != null) {
+                        long requestId = ++selectionGeneration;
+                        renderSelectionLoading();
+                        startSelectedAppScan(selectedItem, requestId);
+                    }
                 } else {
                     state.edit().putBoolean(ROOT_VERIFIED, false).apply();
                     checkRootButton.setVisibility(View.VISIBLE);
