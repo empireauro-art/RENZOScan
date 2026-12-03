@@ -14,6 +14,7 @@ public final class RootAttributionScannerTest {
                 + "RENZO_DATA\tcom.example.game\tappsflyer\t"
                 + "71e61cb2-62e4-41e4-aa61-d7a7fd6a448a|1793978238557-546449225177703739"
                 + "|fa8b84cc484bcd0d|Mozilla/5.0 (Linux; Android 13)\n"
+                + "RENZO_DEVICE_GAID\t3caf7b4b-e84b-4c2a-911a-26a1fdc192dc\n"
                 + "RENZO_PROVIDER\tcom.example.game\tadjust\n"
                 + "RENZO_PROVIDER\tcom.example.game\tsingular\n"
                 + "RENZO_DATA\tcom.example.game\tsingular\tdevice-sdid-001|install-id-002|gaid-003\n"
