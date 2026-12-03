@@ -210,20 +210,23 @@ final class RootAttributionScanner {
         sh.append("  if [ -z \"$af_id\" ]; then af_id=$(file_value \"$user_data/files/AF_INSTALLATION\"); fi\n");
         sh.append("  if [ -n \"$af_id\" ]; then af_found=1; fi\n");
 
+        // Only collect AID and WebView fingerprint after an AppsFlyer ID is actually found.
+        sh.append("  if [ \"$af_found\" = 1 ] || [ -n \"$af_id\" ]; then printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"; fi\n");
+        sh.append("  if [ -n \"$af_id\" ]; then\n");
         // FULL EXPORT AID: per-app SSAID -> androidIdCached -> secure Android ID fallback.
-        sh.append("  app_android_id=$(grep -F \"package=\\\"$pkg\\\"\" \"$SSAID_FILE\" 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1)\n");
-        sh.append("  [ -n \"$app_android_id\" ] || app_android_id=$(clean_value \"$af_cached\")\n");
-        sh.append("  if [ -z \"$app_android_id\" ]; then app_android_id=$(grep 'name=\\\"android_id\\\"' \"$SECURE_SETTINGS_FILE\" 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1); fi\n");
-        sh.append("  if [ -z \"$app_android_id\" ]; then app_android_id=$(settings get secure android_id 2>/dev/null | tr -d '\\r\\n'); fi\n");
+        sh.append("    app_android_id=$(grep -F \"package=\\\"$pkg\\\"\" \"$SSAID_FILE\" 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1)\n");
+        sh.append("    [ -n \"$app_android_id\" ] || app_android_id=$(clean_value \"$af_cached\")\n");
+        sh.append("    if [ -z \"$app_android_id\" ]; then app_android_id=$(grep 'name=\\\"android_id\\\"' \"$SECURE_SETTINGS_FILE\" 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1); fi\n");
+        sh.append("    if [ -z \"$app_android_id\" ]; then app_android_id=$(settings get secure android_id 2>/dev/null | tr -d '\\r\\n'); fi\n");
 
         // UA priority: SharedPreferences -> app_webview/cache -> genuine device/WebView properties.
-        sh.append("  if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/app_webview\"); fi\n");
-        sh.append("  if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/cache\"); fi\n");
-        sh.append("  if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$user_data/app_webview\"); fi\n");
-        sh.append("  if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$user_data/cache\"); fi\n");
-        sh.append("  if [ -z \"$ua\" ]; then ua=$(build_device_ua); fi\n");
-        sh.append("  if [ \"$af_found\" = 1 ] || [ -n \"$af_id\" ]; then printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"; fi\n");
-        sh.append("  if [ -n \"$af_id\" ]; then record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
+        sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/app_webview\"); fi\n");
+        sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/cache\"); fi\n");
+        sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$user_data/app_webview\"); fi\n");
+        sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$user_data/cache\"); fi\n");
+        sh.append("    if [ -z \"$ua\" ]; then ua=$(build_device_ua); fi\n");
+        sh.append("    record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"\n");
+        sh.append("  fi\n");
 
         sh.append("fi\n");
 
