@@ -74,6 +74,15 @@ public final class RootAttributionScannerTest {
         check(!command.contains("touch /tmp/owned"),
                 "invalid package names must not enter the root shell command");
 
+        try {
+            Process shellCheck = new ProcessBuilder("sh", "-n", "-c", command)
+                    .redirectErrorStream(true).start();
+            int shellExit = shellCheck.waitFor();
+            check(shellExit == 0, "generated root shell command must pass sh -n syntax validation");
+        } catch (Exception error) {
+            throw new AssertionError("generated root shell command syntax check failed", error);
+        }
+
         System.out.println("RootAttributionScannerTest: OK");
     }
 
