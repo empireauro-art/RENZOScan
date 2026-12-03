@@ -48,8 +48,11 @@ public final class RootAttributionScannerTest {
                 "scanner must check the primary app shared-preferences path");
         check(command.contains("USER_DATA_ROOT='/data/user/0'") && command.contains("$user_data/shared_prefs"),
                 "scanner must check the Android user-zero fallback path");
-        check(command.contains("\"$prefdir\"/*.xml"),
-                "Singular scanning must inspect every XML preference file");
+        check(command.contains("pref-singular-id.xml")
+                        && command.contains("singular-pref-session.xml")
+                        && command.contains("$data/shared_prefs/\"*.xml")
+                        && command.contains("$user_data/shared_prefs/\"*.xml"),
+                "Singular scanning must inspect exact preference files and all XML preference fallbacks");
         check(command.contains("AF_INSTALLATION") && command.contains("androidIdCached"),
                 "AppsFlyer keys must be checked");
         check(command.contains("appsflyer-data.xml")
