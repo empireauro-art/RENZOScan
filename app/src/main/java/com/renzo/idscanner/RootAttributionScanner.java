@@ -72,7 +72,12 @@ final class RootAttributionScanner {
     }
 
     static Report scan(List<String> packageNames) throws IOException, InterruptedException {
-        Process process = new ProcessBuilder("su", "-c", buildCommand(packageNames))
+        return scan(packageNames, "all");
+    }
+
+    static Report scan(List<String> packageNames, String onlyProvider)
+            throws IOException, InterruptedException {
+        Process process = new ProcessBuilder("su", "-c", buildCommand(packageNames, onlyProvider))
                 .redirectErrorStream(true).start();
         StringBuilder output = new StringBuilder();
         Thread reader = new Thread(() -> {
@@ -119,10 +124,14 @@ final class RootAttributionScanner {
     }
 
     static String buildCommand(List<String> packageNames) {
+        return buildCommand(packageNames, "all");
+    }
+
+    static String buildCommand(List<String> packageNames, String onlyProvider) {
         return buildCommandForPaths(packageNames, "/data/data", "/data/user/0",
                 "/data/system/users/0/settings_ssaid.xml",
                 "/data/data/com.google.android.gms",
-                "/data/system/users/0/settings_secure.xml", true);
+                "/data/system/users/0/settings_secure.xml", true, onlyProvider);
     }
 
     /** Path-injectable command builder used by CI fixtures; production enforces UID 0. */
@@ -138,6 +147,14 @@ final class RootAttributionScanner {
                                        String userDataRoot, String ssaidFile,
                                        String gmsDataRoot, String secureSettingsFile,
                                        boolean enforceRoot) {
+        return buildCommandForPaths(packageNames, dataRoot, userDataRoot, ssaidFile,
+                gmsDataRoot, secureSettingsFile, enforceRoot, "all");
+    }
+
+    static String buildCommandForPaths(List<String> packageNames, String dataRoot,
+                                       String userDataRoot, String ssaidFile,
+                                       String gmsDataRoot, String secureSettingsFile,
+                                       boolean enforceRoot, String onlyProvider) {
         StringBuilder safePackages = new StringBuilder();
         if (packageNames != null) {
             for (String pkg : packageNames) {
@@ -161,6 +178,8 @@ final class RootAttributionScanner {
         sh.append("GMS_DATA_ROOT=").append(shellQuote(gmsDataRoot)).append('\n');
         sh.append("SECURE_SETTINGS_FILE=").append(shellQuote(secureSettingsFile)).append('\n');
         sh.append("PACKAGES='").append(safePackages).append("'\n");
+        String providerFilter = Provider.isSupported(onlyProvider) ? onlyProvider : "all";
+        sh.append("ONLY_PROVIDER='").append(providerFilter).append("'\\n");
         sh.append("clean_value() { printf '%s' \"$1\" | tr '\\t\\r\\n|' '    '; }\n");
         sh.append("xml_value() { f=\"$1\"; k=\"$2\"; [ -f \"$f\" ] || return; sed -n \"s/.*name=\\\"$k\\\">\\\\([^<]*\\\\)<.*/\\\\1/p\" \"$f\" 2>/dev/null | head -n 1; }\n");
         sh.append("first_value() { f=\"$1\"; shift; v=''; for k in \"$@\"; do v=$(xml_value \"$f\" \"$k\"); [ -n \"$v\" ] && break; done; printf '%s' \"$v\"; }\n");
@@ -176,6 +195,7 @@ final class RootAttributionScanner {
         sh.append("  data=\"$DATA_ROOT/$pkg\"; user_data=\"$USER_DATA_ROOT/$pkg\"\n");
         sh.append("  if [ -d \"$data\" ] || [ -d \"$user_data\" ]; then scanned=$((scanned+1)); fi\n");
 
+        sh.append("if [ \\"$ONLY_PROVIDER\\" = 'all' ] || [ \\"$ONLY_PROVIDER\\" = 'appsflyer' ]; then\\n");
         // AppsFlyer: exact XML paths, raw AF_INSTALLATION files, and requested fallbacks.
         sh.append("  af_found=0; af_id=''; af_cached=''; app_android_id=''; ua=''\n");
         sh.append("  for af in \"$data/shared_prefs/appsflyer-data.xml\" \"$user_data/shared_prefs/appsflyer-data.xml\" \"$data/no_backup/appsflyer-data.xml\" \"$user_data/no_backup/appsflyer-data.xml\" \"$data/shared_prefs/\"*.xml \"$user_data/shared_prefs/\"*.xml \"$data/no_backup/\"*.xml \"$user_data/no_backup/\"*.xml; do\n");
@@ -205,6 +225,9 @@ final class RootAttributionScanner {
         sh.append("  if [ \"$af_found\" = 1 ] || [ -n \"$af_id\" ]; then printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"; fi\n");
         sh.append("  if [ -n \"$af_id\" ]; then record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
 
+        sh.append("fi\\n");
+
+        sh.append("if [ \\"$ONLY_PROVIDER\\" = 'all' ] || [ \\"$ONLY_PROVIDER\\" = 'singular' ]; then\\n");
         // Singular: exact preference filenames first, then all preference XMLs and fallback stores.
         sh.append("  singular_found=0; singular_sdid=''; singular_install=''; singular_gaid=''\n");
         sh.append("  for sf in \"$data/shared_prefs/pref-singular-id.xml\" \"$data/shared_prefs/singular-pref-session.xml\" \"$data/shared_prefs/singular_install_id.xml\" \"$user_data/shared_prefs/pref-singular-id.xml\" \"$user_data/shared_prefs/singular-pref-session.xml\" \"$user_data/shared_prefs/singular_install_id.xml\" \"$data/shared_prefs/\"*.xml \"$user_data/shared_prefs/\"*.xml; do\n");
@@ -230,6 +253,8 @@ final class RootAttributionScanner {
         sh.append("  if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
         sh.append("  if [ \"$singular_found\" = 1 ]; then printf 'RENZO_PROVIDER\\t%s\\tsingular\\n' \"$pkg\"; fi\n");
         sh.append("  if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then record=\"$(clean_value \"$singular_sdid\")|$(clean_value \"$singular_install\")|$(clean_value \"$singular_gaid\")\"; printf 'RENZO_DATA\\t%s\\tsingular\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
+
+        sh.append("fi\\n");
 
         sh.append("done\n");
         sh.append("printf 'RENZO_SCANNED\\t%s\\n' \"$scanned\"\n");
