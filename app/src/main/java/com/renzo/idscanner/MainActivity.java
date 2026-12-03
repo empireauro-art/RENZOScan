@@ -431,6 +431,7 @@ public class MainActivity extends Activity {
 
         fetchGaid();
         refreshInstalledApps();
+        if (state.getBoolean(ROOT_VERIFIED, false)) fetchGaidFromRoot();
     }
 
     private void buildHeader() {
@@ -781,9 +782,10 @@ public class MainActivity extends Activity {
             final String result = id;
             runOnUiThread(() -> {
                 if (!appScreenVisible || isFinishing() || isDestroyed()) return;
-                gaidValue = result;
-                gaidCard.value.setText(result == null ? "NOT AVAILABLE" : result);
-                gaidCard.value.setTextColor(result == null ? MUTED : 0xFFD4AF37);
+                // A failed Play Services read must not erase a GAID already recovered via Root.
+                if (!TextUtils.isEmpty(result)) gaidValue = result;
+                gaidCard.value.setText(gaidValue == null ? "NOT AVAILABLE" : gaidValue);
+                gaidCard.value.setTextColor(gaidValue == null ? MUTED : 0xFFD4AF37);
                 renderSelection();
             });
         });
@@ -893,6 +895,8 @@ public class MainActivity extends Activity {
                         long requestId = ++selectionGeneration;
                         renderSelectionLoading();
                         startSelectedAppScan(selectedItem, requestId);
+                    } else {
+                        fetchGaidFromRoot();
                     }
                 } else {
                     state.edit().putBoolean(ROOT_VERIFIED, false).apply();
@@ -1566,6 +1570,29 @@ public class MainActivity extends Activity {
     private String compact(String text, int max) {
         if (text == null || text.length() <= max) return text;
         return text.substring(0, max - 1) + "…";
+    }
+
+    private void fetchGaidFromRoot() {
+        if (!state.getBoolean(ROOT_VERIFIED, false)) return;
+        workers.execute(() -> {
+            try {
+                RootAttributionScanner.Report report =
+                        RootAttributionScanner.scan(Collections.emptyList());
+                if (!report.rootAvailable || TextUtils.isEmpty(report.deviceGaid)) return;
+                gaidValue = report.deviceGaid;
+                runOnUiThread(() -> {
+                    if (!appScreenVisible || isFinishing() || isDestroyed()) return;
+                    gaidCard.value.setText(gaidValue);
+                    gaidCard.value.setTextColor(0xFFD4AF37);
+                    renderSelection();
+                    if (scanStatus != null && selectedItem == null) {
+                        scanStatus.setText("ROOT READY  •  DEVICE GAID READ");
+                    }
+                });
+            } catch (IOException | InterruptedException error) {
+                if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+            }
+        });
     }
 
     private void copyGaid() {
