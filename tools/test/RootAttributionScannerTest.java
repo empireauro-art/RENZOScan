@@ -239,7 +239,7 @@ public final class RootAttributionScannerTest {
                     packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
                     ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
                     secureSettings.getAbsolutePath(), false, Provider.SINGULAR, false);
-            check(!fastSingularCommand.contains("grep_key_value \\"$datadir\\""),
+            check(!fastSingularCommand.contains("grep_key_value \"$datadir\""),
                     "fast Singular scan must not walk files/no_backup/database fallback trees");
             Process fastSingularProcess = new ProcessBuilder("sh", "-c", fastSingularCommand)
                     .redirectErrorStream(true).start();
