@@ -17,7 +17,6 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -33,6 +32,8 @@ import android.widget.Toast;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,12 +54,27 @@ public class MainActivity extends Activity {
     private static final class Item {
         String label;
         String pkg;
-        String category;
         String sourceDir;
         String[] splitSourceDirs;
+        long lastUpdateTime;
+        boolean scanComplete;
         Drawable icon;
         List<String> detectedProviders = Collections.emptyList();
         List<String> rootProviders = Collections.emptyList();
+    }
+
+    private static final class AppTile {
+        final LinearLayout root;
+        final TextView name;
+        final TextView provider;
+        final TextView selectedMark;
+
+        AppTile(LinearLayout root, TextView name, TextView provider, TextView selectedMark) {
+            this.root = root;
+            this.name = name;
+            this.provider = provider;
+            this.selectedMark = selectedMark;
+        }
     }
 
     private static final class MetricCard {
@@ -73,7 +89,12 @@ public class MainActivity extends Activity {
     }
 
     private final ExecutorService workers = Executors.newFixedThreadPool(2);
+    // Keep package-manager refreshes isolated from root/DEX scans so UPDATE APPS stays responsive.
+    private final ExecutorService appListWorker = Executors.newSingleThreadExecutor();
     private final List<Item> items = new ArrayList<>();
+    private final Map<String, AppTile> appTiles = new HashMap<>();
+    private final Set<String> appScansInProgress = new HashSet<>();
+    private String lastVisualSelectionPackage;
     private RecordStore store;
     private SharedPreferences state;
     private FrameLayout host;
@@ -99,8 +120,8 @@ public class MainActivity extends Activity {
     private String selectedSingularInstallId;
     private String selectedSingularSdid;
     private boolean appScreenVisible;
-    private boolean loadingApps;
-    private volatile boolean identifierScanInProgress;
+    private boolean appListRefreshRunning;
+    private boolean appListRefreshQueued;
     private volatile boolean rootCheckInProgress;
     private boolean rootGateVisible;
     private TextView gateStatus;
@@ -183,7 +204,7 @@ public class MainActivity extends Activity {
         gate.addView(gateContinueButton, continueLp);
 
         TextView signature = new TextView(this);
-        signature.setText("@RenzoAura");
+        signature.setText("➤  @RenzoAura");
         signature.setTextColor(MUTED);
         signature.setTextSize(10);
         signature.setGravity(Gravity.CENTER);
@@ -252,7 +273,8 @@ public class MainActivity extends Activity {
 
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(9), dp(7), dp(9), dp(10));
+        // Reserve space for the fixed bottom signature so it never covers the app grid.
+        page.setPadding(dp(9), dp(7), dp(9), dp(70));
         page.setBackgroundColor(Color.TRANSPARENT);
         scroll.addView(page, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -268,7 +290,7 @@ public class MainActivity extends Activity {
         buildFooter();
 
         fetchGaid();
-        refreshInstalledApps(true);
+        refreshInstalledApps();
     }
 
     private void buildHeader() {
@@ -406,10 +428,9 @@ public class MainActivity extends Activity {
         updateAppsButton.setElevation(dp(3));
         updateAppsButton.setClickable(true);
         updateAppsButton.setFocusable(true);
-        updateAppsButton.setOnClickListener(v -> {
-            fetchGaid();
-            refreshInstalledApps(true);
-        });
+        // This control has one job only: refresh the launcher app/game list.
+        // It deliberately never disables, fetches GAID, scans SDKs, or runs root extraction.
+        updateAppsButton.setOnClickListener(v -> refreshInstalledApps());
         row.addView(updateAppsButton, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
         page.addView(row);
@@ -494,17 +515,33 @@ public class MainActivity extends Activity {
 
     private void buildFooter() {
         LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setGravity(Gravity.CENTER);
-        footer.setPadding(0, dp(11), 0, dp(12));
+        footer.setPadding(dp(16), dp(5), dp(16), dp(5));
+        footer.setBackground(glassDrawable(true));
+        footer.setElevation(dp(12));
+
+        TextView telegramMark = new TextView(this);
+        telegramMark.setText("➤");
+        telegramMark.setTextColor(0xFFE0BD4F);
+        telegramMark.setTextSize(16);
+        telegramMark.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        telegramMark.setGravity(Gravity.CENTER);
+        footer.addView(telegramMark, new LinearLayout.LayoutParams(dp(24), dp(28)));
+
         TextView handle = new TextView(this);
-        handle.setText("✦  @RenzoAura  ✦");
+        handle.setText("@RenzoAura");
         handle.setTextColor(WHITE);
-        handle.setTextSize(12);
+        handle.setTextSize(11);
         handle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         handle.setLetterSpacing(0.06f);
         handle.setGravity(Gravity.CENTER);
         footer.addView(handle);
-        page.addView(footer);
+
+        FrameLayout.LayoutParams footerParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        footerParams.bottomMargin = dp(7);
+        host.addView(footer, footerParams);
     }
 
     private void fetchGaid() {
@@ -533,76 +570,59 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void refreshInstalledApps(boolean scanIds) {
-        if (loadingApps || !appScreenVisible) return;
-        loadingApps = true;
-        updateAppsButton.setEnabled(false);
-        updateAppsButton.setAlpha(0.55f);
-        updateAppsButton.setText("⟳  UPDATING…");
-        scanStatus.setText("UPDATING INSTALLED APPS");
+    private void refreshInstalledApps() {
+        if (!appScreenVisible) return;
+        if (appListRefreshRunning) {
+            // Coalesce rapid taps into one more refresh instead of dropping the user's request.
+            appListRefreshQueued = true;
+            return;
+        }
 
-        workers.execute(() -> {
-            List<Item> loaded = queryLauncherApps();
-            final boolean shouldRunRootScan = state.getBoolean(ROOT_VERIFIED, false) && !loaded.isEmpty();
-            runOnUiThread(() -> {
-                if (!appScreenVisible || isFinishing() || isDestroyed()) return;
-                items.clear();
-                items.addAll(loaded);
-                for (Item current : items) current.rootProviders = store.getRootProviders(current.pkg);
-                if (selectedItem != null) {
-                    Item replacement = findItem(selectedItem.pkg);
-                    selectedItem = replacement;
-                    if (replacement == null) selectedProvider = null;
-                }
-                appCount.setText(items.size() + " APPS");
-                rebuildGrid();
-                renderSelection();
-                // Re-enable immediately after the launcher list is refreshed. SDK detection
-                // continues separately; root extraction is only run after user approval.
-                loadingApps = false;
-                updateAppsButton.setEnabled(true);
-                updateAppsButton.setAlpha(1f);
-                updateAppsButton.setText("⟳  UPDATE APPS");
-                scanStatus.setText(scanIds ? "APPS UPDATED  •  CHECKING IDS" : "APPS UPDATED");
-            });
+        appListRefreshRunning = true;
+        if (updateAppsButton != null) {
+            updateAppsButton.setEnabled(true);
+            updateAppsButton.setAlpha(1f);
+            updateAppsButton.setText("⟳  UPDATE APPS");
+        }
+        if (scanStatus != null) scanStatus.setText("REFRESHING APP LIST…");
 
-            if (shouldRunRootScan) {
-                workers.execute(() -> {
-                    List<String> rootPackages = new ArrayList<>();
-                    for (Item item : loaded) rootPackages.add(item.pkg);
-                    runRootExtraction(loaded, rootPackages);
-                    runOnUiThread(() -> {
-                        if (!appScreenVisible || isFinishing() || isDestroyed()) return;
-                        for (Item current : items) current.rootProviders = store.getRootProviders(current.pkg);
-                        rebuildGrid();
-                        renderSelection();
-                    });
-                });
-            }
-            if (scanIds && !loaded.isEmpty()) startIdentifierScan(loaded);
-        });
-    }
+        // Snapshot existing tiles on the UI thread. Existing icons and SDK findings are reused.
+        Map<String, Item> previous = new HashMap<>();
+        for (Item item : items) previous.put(item.pkg, item);
 
-    private void startIdentifierScan(List<Item> loaded) {
-        if (identifierScanInProgress) return;
-        identifierScanInProgress = true;
-        workers.execute(() -> {
+        appListWorker.execute(() -> {
+            List<Item> loaded;
             try {
-                // Reading DEX signatures is independent from root and only identifies the SDK.
-                scanInstalledApks(loaded);
-            } finally {
-                identifierScanInProgress = false;
-                runOnUiThread(() -> {
-                    if (!appScreenVisible || isFinishing() || isDestroyed()) return;
-                    for (Item current : items) {
-                        Item scanned = findInList(loaded, current.pkg);
-                        if (scanned != null) current.detectedProviders = scanned.detectedProviders;
-                    }
-                    scanStatus.setText("SDK DETECTION READY  •  ROOT OPTIONAL");
+                loaded = queryLauncherApps(previous);
+            } catch (RuntimeException error) {
+                loaded = null;
+            }
+            final List<Item> result = loaded;
+            runOnUiThread(() -> {
+                if (!appScreenVisible || isFinishing() || isDestroyed()) {
+                    appListRefreshRunning = false;
+                    return;
+                }
+                if (result != null) {
+                    String selectedPackage = selectedItem == null ? null : selectedItem.pkg;
+                    items.clear();
+                    items.addAll(result);
+                    selectedItem = selectedPackage == null ? null : findItem(selectedPackage);
+                    if (selectedItem == null) selectedProvider = null;
+                    appCount.setText(items.size() + " APPS");
                     rebuildGrid();
                     renderSelection();
-                });
-            }
+                    if (scanStatus != null) scanStatus.setText("APP LIST UPDATED  •  " + items.size() + " APPS");
+                } else if (scanStatus != null) {
+                    scanStatus.setText("APP LIST UPDATE FAILED  •  TRY AGAIN");
+                }
+
+                appListRefreshRunning = false;
+                if (appListRefreshQueued) {
+                    appListRefreshQueued = false;
+                    refreshInstalledApps();
+                }
+            });
         });
     }
 
@@ -613,46 +633,30 @@ public class MainActivity extends Activity {
         checkRootButton.setText("CHECKING…");
         scanStatus.setText("CHECKING ROOT ACCESS");
 
-        List<Item> snapshot = new ArrayList<>(items);
         workers.execute(() -> {
             boolean hasRoot = RootAttributionScanner.checkRoot();
-            boolean extractionSucceeded = false;
-            if (hasRoot) {
-                List<String> packages = new ArrayList<>();
-                for (Item item : snapshot) packages.add(item.pkg);
-                extractionSucceeded = runRootExtraction(snapshot, packages);
-            }
-
-            final boolean rootResult = hasRoot;
-            final boolean extractionResult = extractionSucceeded;
             runOnUiThread(() -> {
                 rootCheckInProgress = false;
                 if (!appScreenVisible || isFinishing() || isDestroyed()) return;
                 checkRootButton.setEnabled(true);
-                if (rootResult) {
+                if (hasRoot) {
                     state.edit().putBoolean(ROOT_VERIFIED, true).apply();
                     checkRootButton.setVisibility(View.GONE);
-                    scanStatus.setText(extractionResult
-                            ? "ROOT READY  •  IDS UPDATED"
-                            : "ROOT APPROVED  •  NO LOCAL IDS FOUND");
+                    scanStatus.setText("ROOT READY  •  SELECT AN APP TO SCAN");
+                    if (selectedItem != null) startSelectedAppScan(selectedItem);
                 } else {
                     state.edit().putBoolean(ROOT_VERIFIED, false).apply();
                     checkRootButton.setVisibility(View.VISIBLE);
                     checkRootButton.setText("CHECK AGAIN");
                     scanStatus.setText("ROOT NOT AVAILABLE  •  SDK MODE ACTIVE");
                     Toast.makeText(this,
-                            "Root unavailable. GAID and SDK detection are still active.",
-                            Toast.LENGTH_LONG).show();
+                            "Root unavailable. SDK detection remains available.", Toast.LENGTH_LONG).show();
                 }
-
-                for (Item current : items) current.rootProviders = store.getRootProviders(current.pkg);
-                rebuildGrid();
-                renderSelection();
             });
         });
     }
 
-    private List<Item> queryLauncherApps() {
+    private List<Item> queryLauncherApps(Map<String, Item> previous) {
         PackageManager pm = getPackageManager();
         Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> results = pm.queryIntentActivities(query, 0);
@@ -663,14 +667,25 @@ public class MainActivity extends Activity {
             if (pkg.equals(getPackageName()) || unique.containsKey(pkg)) continue;
             try {
                 ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                Item old = previous.get(pkg);
                 Item item = new Item();
                 item.pkg = pkg;
-                item.label = String.valueOf(ri.loadLabel(pm));
-                item.icon = ri.loadIcon(pm);
-                item.category = getCategory(ai);
-                item.rootProviders = store.getRootProviders(pkg);
                 item.sourceDir = ai.sourceDir;
                 item.splitSourceDirs = ai.splitSourceDirs;
+                item.lastUpdateTime = ai.lastUpdateTime;
+                if (old != null && old.lastUpdateTime == ai.lastUpdateTime) {
+                    // Reuse stable data so a simple refresh does not reload every icon or re-scan APKs.
+                    item.label = old.label;
+                    item.icon = old.icon;
+                    item.detectedProviders = old.detectedProviders;
+                    item.rootProviders = old.rootProviders;
+                    item.scanComplete = old.scanComplete;
+                } else {
+                    item.label = String.valueOf(ri.loadLabel(pm));
+                    item.icon = ri.loadIcon(pm);
+                    item.detectedProviders = Collections.emptyList();
+                    item.rootProviders = old != null ? old.rootProviders : store.getRootProviders(pkg);
+                }
                 unique.put(pkg, item);
             } catch (PackageManager.NameNotFoundException ignored) {
                 // The package may have been removed during enumeration.
@@ -681,10 +696,75 @@ public class MainActivity extends Activity {
         return loaded;
     }
 
-    private void scanInstalledApks(List<Item> loaded) {
-        for (Item item : loaded) {
-            item.detectedProviders = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
+    /** Scan only the selected app. A list refresh never calls this method. */
+    private void startSelectedAppScan(Item item) {
+        if (item == null || !appScreenVisible || !appScansInProgress.add(item.pkg)) return;
+        final String packageName = item.pkg;
+        final String sourceDir = item.sourceDir;
+        final String[] splitDirs = item.splitSourceDirs == null
+                ? null : item.splitSourceDirs.clone();
+        final boolean rootWasVerified = state.getBoolean(ROOT_VERIFIED, false);
+        scanStatus.setText("SCANNING " + item.label.toUpperCase() + "…");
+        selectedAppText.setText("SCANNING SDK SIGNATURES AND LOCAL IDS…");
+        selectedAppText.setTextColor(0xFFE0BD4F);
+
+        workers.execute(() -> {
+            List<String> detected;
+            try {
+                detected = SdkScanner.scan(sourceDir, splitDirs);
+            } catch (RuntimeException error) {
+                detected = Collections.emptyList();
+            }
+            boolean rootScanSucceeded = false;
+            boolean rootScanAttempted = false;
+            if (rootWasVerified) {
+                rootScanAttempted = true;
+                Item scanTarget = new Item();
+                scanTarget.pkg = packageName;
+                rootScanSucceeded = runRootExtraction(
+                        Collections.singletonList(scanTarget), Collections.singletonList(packageName));
+            }
+
+            final List<String> detectedResult = detected;
+            final boolean rootAttemptedResult = rootScanAttempted;
+            final boolean rootSucceededResult = rootScanSucceeded;
+            runOnUiThread(() -> {
+                appScansInProgress.remove(packageName);
+                if (!appScreenVisible || isFinishing() || isDestroyed()) return;
+
+                Item current = findItem(packageName);
+                if (current != null) {
+                    current.detectedProviders = detectedResult;
+                    current.rootProviders = store.getRootProviders(packageName);
+                    current.scanComplete = true;
+                }
+                updateTileVisuals();
+                if (selectedItem != null && selectedItem.pkg.equals(packageName) && current != null) {
+                    selectedItem = current;
+                    selectedProvider = preferredProvider(current);
+                    renderSelection();
+                }
+
+                if (rootAttemptedResult && !rootSucceededResult) {
+                    scanStatus.setText("SDK SCAN DONE  •  ROOT DATA UNAVAILABLE");
+                } else if (!detectedResult.isEmpty() || (current != null && !availableProviders(current).isEmpty())) {
+                    scanStatus.setText("APP SCAN COMPLETE  •  " + Provider.displayName(
+                            preferredProvider(current) == null ? detectedResult.get(0)
+                                    : preferredProvider(current)) + " FOUND");
+                } else {
+                    scanStatus.setText("APP SCAN COMPLETE  •  NO KNOWN SDK FOUND");
+                }
+            });
+        });
+    }
+
+    private String preferredProvider(Item item) {
+        if (item == null) return null;
+        for (String provider : Provider.ORDERED) {
+            if (store.get(item.pkg, provider) != null) return provider;
         }
+        List<String> available = availableProviders(item);
+        return available.isEmpty() ? null : available.get(0);
     }
 
     private boolean runRootExtraction(List<Item> loaded, List<String> packages) {
@@ -721,14 +801,10 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    private String getCategory(ApplicationInfo info) {
-        if (Build.VERSION.SDK_INT < 26) return "APP";
-        return info.category == ApplicationInfo.CATEGORY_GAME ? "GAME" : "APP";
-    }
-
     private void rebuildGrid() {
         if (appGrid == null) return;
         appGrid.removeAllViews();
+        appTiles.clear();
         for (int index = 0; index < items.size(); index++) {
             Item item = items.get(index);
             LinearLayout tile = new LinearLayout(this);
@@ -736,11 +812,21 @@ public class MainActivity extends Activity {
             tile.setGravity(Gravity.CENTER);
             tile.setPadding(dp(4), dp(6), dp(4), dp(5));
             boolean selected = selectedItem != null && selectedItem.pkg.equals(item.pkg);
-            tile.setBackground(glassDrawable(selected));
-            tile.setElevation(dp(selected ? 5 : 2));
+            tile.setBackground(selected ? selectedTileDrawable() : glassDrawable(false));
+            tile.setElevation(dp(selected ? 10 : 1));
+            tile.setTranslationZ(dp(selected ? 5 : 0));
             tile.setClickable(true);
             tile.setFocusable(true);
             tile.setOnClickListener(v -> onAppTap(item));
+
+            TextView selectionMark = new TextView(this);
+            selectionMark.setText(selected ? "✓ SELECTED" : "");
+            selectionMark.setTextColor(0xFFE0BD4F);
+            selectionMark.setTextSize(7);
+            selectionMark.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            selectionMark.setGravity(Gravity.CENTER);
+            tile.addView(selectionMark, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(11)));
 
             ImageView icon = new ImageView(this);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -752,7 +838,7 @@ public class MainActivity extends Activity {
 
             TextView name = new TextView(this);
             name.setText(item.label);
-            name.setTextColor(WHITE);
+            name.setTextColor(selected ? 0xFFFFD86B : WHITE);
             name.setTextSize(10.5f);
             name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             name.setGravity(Gravity.CENTER);
@@ -763,7 +849,7 @@ public class MainActivity extends Activity {
 
             TextView kind = new TextView(this);
             kind.setText(categoryAndProvider(item));
-            kind.setTextColor(MUTED);
+            kind.setTextColor(selected ? 0xFFE0BD4F : MUTED);
             kind.setTextSize(8.2f);
             kind.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             kind.setGravity(Gravity.CENTER);
@@ -775,15 +861,39 @@ public class MainActivity extends Activity {
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
                     GridLayout.spec(index / 4), GridLayout.spec(index % 4, GridLayout.FILL, 1f));
             lp.width = 0;
-            lp.height = dp(112);
+            lp.height = dp(124);
             lp.setMargins(dp(3), dp(4), dp(3), dp(4));
             appGrid.addView(tile, lp);
+            appTiles.put(item.pkg, new AppTile(tile, name, kind, selectionMark));
         }
+        lastVisualSelectionPackage = selectedItem == null ? null : selectedItem.pkg;
+    }
+
+    private void updateTileVisuals() {
+        if (lastVisualSelectionPackage != null) {
+            applyTileVisual(lastVisualSelectionPackage, false);
+        }
+        String current = selectedItem == null ? null : selectedItem.pkg;
+        if (current != null) applyTileVisual(current, true);
+        lastVisualSelectionPackage = current;
+    }
+
+    private void applyTileVisual(String packageName, boolean selected) {
+        AppTile tile = appTiles.get(packageName);
+        Item item = findItem(packageName);
+        if (tile == null || item == null) return;
+        tile.root.setBackground(selected ? selectedTileDrawable() : glassDrawable(false));
+        tile.root.setElevation(dp(selected ? 10 : 1));
+        tile.root.setTranslationZ(dp(selected ? 5 : 0));
+        tile.selectedMark.setText(selected ? "✓ SELECTED" : "");
+        tile.name.setTextColor(selected ? 0xFFFFD86B : WHITE);
+        tile.provider.setText(categoryAndProvider(item));
+        tile.provider.setTextColor(selected ? 0xFFE0BD4F : MUTED);
     }
 
     private String categoryAndProvider(Item item) {
         List<String> providers = availableProviders(item);
-        if (providers.isEmpty()) return item.category;
+        if (providers.isEmpty()) return item.scanComplete ? "NO SDK FOUND" : "TAP TO SCAN";
         return providers.size() == 1
                 ? Provider.displayName(providers.get(0)) : "MULTI SDK";
     }
@@ -800,22 +910,10 @@ public class MainActivity extends Activity {
 
     private void onAppTap(Item item) {
         selectedItem = item;
-        List<String> available = availableProviders(item);
-        if (selectedProvider == null || !available.contains(selectedProvider)) {
-            selectedProvider = null;
-        }
-        if (selectedProvider == null && !available.isEmpty()) {
-            // Prefer the provider for which the scanner actually found stored identifier data.
-            for (String provider : Provider.ORDERED) {
-                if (store.get(item.pkg, provider) != null) {
-                    selectedProvider = provider;
-                    break;
-                }
-            }
-            if (selectedProvider == null) selectedProvider = available.get(0);
-        }
+        selectedProvider = preferredProvider(item);
         renderSelection();
-        rebuildGrid();
+        updateTileVisuals();
+        startSelectedAppScan(item);
     }
 
     private void renderSelection() {
@@ -850,8 +948,7 @@ public class MainActivity extends Activity {
             providerCard.value.setTextColor(MUTED);
             fullExportCard.value.setText("NO DATA FOUND");
             fullExportCard.value.setTextColor(MUTED);
-            selectedAppText.setText(selectedItem.label + "  •  " + selectedItem.category
-                    + "  •  NO ATTRIBUTION SDK DETECTED");
+            selectedAppText.setText(selectedItem.label + "  •  NO ATTRIBUTION SDK DETECTED");
             selectedAppText.setTextColor(MUTED);
             return;
         }
@@ -863,8 +960,7 @@ public class MainActivity extends Activity {
         if (Provider.APPSFLYER.equals(selectedProvider)) {
             selectedProviderId = SelectionExport.appsFlyerId(raw);
             selectedFullExport = SelectionExport.build(gaidValue, raw);
-            selectedAppText.setText(selectedItem.label + "  •  " + selectedItem.category
-                    + "  •  APPSFLYER");
+            selectedAppText.setText(selectedItem.label + "  •  APPSFLYER");
         } else if (Provider.SINGULAR.equals(selectedProvider)) {
             selectedSingularSdid = SelectionExport.singularSdid(raw);
             selectedSingularInstallId = SelectionExport.singularInstallId(raw);
@@ -881,15 +977,13 @@ public class MainActivity extends Activity {
                     ? "NOT FOUND" : selectedSingularInstallId);
             singularSdidValue.setText(TextUtils.isEmpty(selectedSingularSdid)
                     ? "NOT FOUND" : selectedSingularSdid);
-            selectedAppText.setText(selectedItem.label + "  •  " + selectedItem.category
-                    + "  •  SINGULAR");
+            selectedAppText.setText(selectedItem.label + "  •  SINGULAR");
         } else if (Provider.ADJUST.equals(selectedProvider)) {
             selectedProviderId = SelectionExport.adjustId(raw);
             selectedFullExport = SelectionExport.buildAdjust(gaidValue, raw);
-            selectedAppText.setText(selectedItem.label + "  •  " + selectedItem.category
-                    + "  •  ADJUST");
+            selectedAppText.setText(selectedItem.label + "  •  ADJUST");
         } else {
-            selectedAppText.setText(selectedItem.label + "  •  " + selectedItem.category);
+            selectedAppText.setText(selectedItem.label);
         }
 
         if (!TextUtils.isEmpty(selectedProviderId)) {
@@ -954,6 +1048,15 @@ public class MainActivity extends Activity {
         return new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), surface, null);
     }
 
+    private Drawable selectedTileDrawable() {
+        GradientDrawable surface = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF3A3018, 0xFF1C180D, 0xFF30240E});
+        surface.setCornerRadius(dp(13));
+        surface.setStroke(dp(2), 0xFFE0BD4F);
+        return new RippleDrawable(ColorStateList.valueOf(0x44E0BD4F), surface, null);
+    }
+
     private Drawable rounded(int color, int strokeColor, float radiusPx) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
@@ -970,6 +1073,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         workers.shutdownNow();
+        appListWorker.shutdownNow();
     }
 
     /** Subtle diagonal RENZO watermark painted behind the content. */
@@ -979,7 +1083,6 @@ public class MainActivity extends Activity {
 
         RenzoBackgroundView(Context context) {
             super(context);
-            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
             watermark.setColor(0x1BFFFFFF);
             watermark.setTextSize(dp(25));
             watermark.setTypeface(Typeface.create("sans-serif-black", Typeface.ITALIC));

@@ -7,8 +7,8 @@ Native Android ID scanner built with Java. The app uses a black-and-white glass-
 - RENZO opens the main screen whether or not the device is rooted. **GAID** retrieval and APK-based SDK detection do not require root.
 - **CHECK ROOT** is optional. It runs `su -c "id -u"`; only a confirmed UID `0` starts the private-data extraction. If root is unavailable or permission is denied, the main screen remains open and the button stays available for another attempt.
 - The main screen contains a repeated diagonal RENZO watermark, bright white branding, three copy cards (**GAID**, dynamic provider ID, **FULL EXPORT**), **UPDATE APPS**, a four-column grid of app icons and names, and the `@RenzoAura` signature.
-- **UPDATE APPS** refreshes the launcher app list first. The button becomes available as soon as that list is refreshed; APK SDK signature detection continues separately in the background. Root preference extraction only runs after the user taps **CHECK ROOT** and approves access.
-- Tapping an app selects its provider data. When the APK or root preference scan detects AppsFlyer, Singular, or Adjust, the provider name appears below the app name. If more than one provider is found, the tile shows **MULTI SDK**.
+- **UPDATE APPS** has one job: refresh the launcher app/game list. It never fetches GAID, scans APKs, starts root extraction, or changes the copy cards. The button stays enabled during refresh; repeated taps are coalesced instead of ignored. Existing app icons and SDK findings are reused when the installed package has not changed.
+- Selecting an app immediately highlights its tile, then scans only that app's DEX files for AppsFlyer, Singular, and Adjust. If root access was confirmed, RENZO also scans only that selected app's private preference/data paths. The ID cards update when that scan completes.
 - Tapping the GAID card copies this device/profile's GAID. Tapping the provider card copies the selected app's primary extracted provider ID. Tapping **FULL EXPORT** copies the supported provider-specific export.
 - Singular selection reveals two separate copy targets: **Install ID** and **SDID**. Each value copies independently.
 
@@ -40,8 +40,8 @@ RENZO checks both `adjust_preferences.xml` and `AdjustIoPreferences.xml` in both
 
 ## Detection limits
 
-- SDK signature detection reads public DEX files inside launcher app APKs and split APKs. It detects bundled SDK code; it does not prove that the SDK is initialized or currently active.
-- Root extraction scans only launcher apps displayed in the grid. Singular checks every shared-preferences XML plus bounded files/database fallback paths; Adjust checks the two named preference files. Apps without launcher activities are not included.
+- SDK signature detection reads DEX files only for the selected launcher app and its split APKs. It detects bundled SDK code; it does not prove that the SDK is initialized or currently active.
+- Root extraction scans only the currently selected launcher app. Singular checks every shared-preferences XML plus a bounded files/database fallback (up to depth 4 and files smaller than 8 MiB); Adjust checks the two named preference files. Apps without launcher activities are not included.
 - Root is required to read another app's private data. Root permission must be granted by the device's root manager; without it, APK SDK detection and GAID remain available.
 - Not every app stores attribution identifiers in XML preferences. Values held in encrypted storage, databases, native storage, or runtime memory may not be found by this scanner.
 - The device GAID is returned by Google Play services. It may be unavailable when Play services are missing or the user/device has disabled or reset advertising-ID access.

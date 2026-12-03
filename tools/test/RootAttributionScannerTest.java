@@ -46,9 +46,12 @@ public final class RootAttributionScannerTest {
                 "AppsFlyer keys must be checked");
         check(command.contains("sdid") && command.contains("singular-id")
                         && command.contains("singular_device_id")
+                        && command.contains("singularDeviceId")
                         && command.contains("install_id") && command.contains("singular_install_id")
                         && command.contains("siid") && command.contains("aifa"),
                 "all requested Singular SDID/install ID/GAID keys must be checked");
+        check(command.contains("-maxdepth 4") && command.contains("-size -8M"),
+                "Singular fallback scan must be bounded for responsiveness");
         check(command.contains("$data/files") && command.contains("$data/databases")
                         && command.contains("$user_data/files") && command.contains("$user_data/databases")
                         && command.contains("grep_key_value"),

@@ -9,6 +9,7 @@ public final class ProviderSignatureDetectorTest {
     public static void main(String[] args) throws Exception {
         detectsAllSupportedProviders();
         detectsSignatureAcrossReadBoundary();
+        detectsSingularInternalPackage();
         ignoresUnrelatedText();
         System.out.println("ProviderSignatureDetectorTest: OK");
     }
@@ -31,6 +32,13 @@ public final class ProviderSignatureDetectorTest {
         List<String> found = ProviderSignatureDetector.detect(
                 new ByteArrayInputStream(data.toByteArray()));
         assertEquals(List.of(Provider.APPSFLYER), found, "signature split across chunks");
+    }
+
+    private static void detectsSingularInternalPackage() throws Exception {
+        String dexText = "prefix Lcom/singular/sdk/internal/DeviceInfo; suffix";
+        List<String> found = ProviderSignatureDetector.detect(
+                new ByteArrayInputStream(dexText.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(List.of(Provider.SINGULAR), found, "Singular internal package");
     }
 
     private static void ignoresUnrelatedText() throws Exception {

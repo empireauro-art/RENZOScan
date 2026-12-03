@@ -23,14 +23,17 @@ final class ProviderSignatureDetector {
     static {
         Map<String, String[]> markers = new LinkedHashMap<>();
         markers.put(Provider.APPSFLYER, new String[]{
+                "Lcom/appsflyer/",
                 "Lcom/appsflyer/AppsFlyerLib;",
-                "Lcom/appsflyer/AppsFlyerLibCore;"
+                "Lcom/appsflyer/internal/"
         });
         markers.put(Provider.ADJUST, new String[]{
+                "Lcom/adjust/sdk/",
                 "Lcom/adjust/sdk/Adjust;",
                 "Lcom/adjust/sdk/AdjustConfig;"
         });
         markers.put(Provider.SINGULAR, new String[]{
+                "Lcom/singular/sdk/",
                 "Lcom/singular/sdk/Singular;",
                 "Lcom/singular/sdk/SingularConfig;"
         });
