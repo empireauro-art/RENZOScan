@@ -1095,14 +1095,19 @@ public class MainActivity extends Activity {
 
             boolean rootScanSucceeded = false;
             boolean rootScanAttempted = false;
+            String providerToRead = providerForRootScan;
+            if (TextUtils.isEmpty(providerToRead)) {
+                providerToRead = ProviderResolver.preferred(detected,
+                        store.getRootProviders(packageName), store.getForPackage(packageName));
+            }
             if (rootWasVerified) {
                 rootScanAttempted = true;
                 Item scanTarget = new Item();
                 scanTarget.pkg = packageName;
-                List<String> packagesToRead = Provider.ADJUST.equals(providerForRootScan)
+                List<String> packagesToRead = Provider.ADJUST.equals(providerToRead)
                         ? Collections.emptyList() : Collections.singletonList(packageName);
                 rootScanSucceeded = runRootExtraction(
-                        Collections.singletonList(scanTarget), packagesToRead, providerForRootScan);
+                        Collections.singletonList(scanTarget), packagesToRead, providerToRead);
             }
 
             final List<String> detectedResult = detected;
