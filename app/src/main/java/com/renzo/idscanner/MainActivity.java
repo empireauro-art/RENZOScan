@@ -328,7 +328,7 @@ public class MainActivity extends Activity {
         brand.addView(sub);
 
         View line = new View(this);
-        line.setBackground(rounded(Color.rgb(210, 212, 218), Color.TRANSPARENT, dp(1)));
+        line.setBackground(rounded(0x887A622D, Color.TRANSPARENT, dp(1)));
         LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
         lineLp.leftMargin = dp(34);
@@ -368,7 +368,7 @@ public class MainActivity extends Activity {
         TextView heading = new TextView(this);
         heading.setText(headingText);
         heading.setTextColor(WHITE);
-        heading.setTextSize(8.5f);
+        heading.setTextSize(9.5f);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         heading.setSingleLine(true);
         heading.setEllipsize(TextUtils.TruncateAt.END);
@@ -413,7 +413,7 @@ public class MainActivity extends Activity {
         checkRootButton.setText(rootVerified ? "RECHECK ROOT" : "CHECK AGAIN");
         checkRootButton.setVisibility(rootVerified ? View.GONE : View.VISIBLE);
         checkRootButton.setTextColor(WHITE);
-        checkRootButton.setTextSize(9);
+        checkRootButton.setTextSize(10);
         checkRootButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         checkRootButton.setGravity(Gravity.CENTER);
         checkRootButton.setPadding(dp(8), 0, dp(8), 0);
@@ -430,7 +430,7 @@ public class MainActivity extends Activity {
         updateAppsButton = new TextView(this);
         updateAppsButton.setText("⟳  UPDATE APPS");
         updateAppsButton.setTextColor(WHITE);
-        updateAppsButton.setTextSize(10);
+        updateAppsButton.setTextSize(10.5f);
         updateAppsButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         updateAppsButton.setGravity(Gravity.CENTER);
         updateAppsButton.setPadding(dp(12), 0, dp(12), 0);
@@ -497,13 +497,13 @@ public class MainActivity extends Activity {
         TextView label = new TextView(this);
         label.setText(title);
         label.setTextColor(WHITE);
-        label.setTextSize(8);
+        label.setTextSize(9.5f);
         label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         box.addView(label);
         TextView value = new TextView(this);
         value.setText(initial);
         value.setTextColor(PANEL_TEXT);
-        value.setTextSize(9);
+        value.setTextSize(10.5f);
         value.setMaxLines(2);
         value.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         value.setPadding(0, dp(4), 0, 0);
@@ -852,11 +852,11 @@ public class MainActivity extends Activity {
             TextView selectionMark = new TextView(this);
             selectionMark.setText(selected ? "✓ SELECTED" : "");
             selectionMark.setTextColor(0xFFE0BD4F);
-            selectionMark.setTextSize(7);
+            selectionMark.setTextSize(8.5f);
             selectionMark.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             selectionMark.setGravity(Gravity.CENTER);
             tile.addView(selectionMark, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(11)));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(14)));
 
             ImageView icon = new ImageView(this);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -884,7 +884,7 @@ public class MainActivity extends Activity {
             kind.setText(providerLabel);
             kind.setVisibility(TextUtils.isEmpty(providerLabel) ? View.GONE : View.VISIBLE);
             kind.setTextColor(selected ? 0xFFFFD86B : 0xFFC5A64B);
-            kind.setTextSize(9f);
+            kind.setTextSize(9.5f);
             kind.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             kind.setGravity(Gravity.CENTER);
             kind.setSingleLine(true);
