@@ -89,12 +89,12 @@ final class RootAttributionScanner {
         try {
             finished = waitForProcess(process, 25000);
         } catch (InterruptedException e) {
-            process.destroy();
+            process.destroyForcibly();
             reader.interrupt();
             throw e;
         }
         if (!finished) {
-            process.destroy();
+            process.destroyForcibly();
             reader.interrupt();
             return new Report(false, Collections.emptyMap(), Collections.emptyMap(),
                     0, "Root scan timed out after 25 seconds");
@@ -163,7 +163,7 @@ final class RootAttributionScanner {
         sh.append("      [ -n \"$singular_sdid\" ] || singular_sdid=$(first_value \"$sf\" sdid singular-id singular_device_id singularDeviceId singular_sdid)\n");
         sh.append("      [ -n \"$singular_install\" ] || singular_install=$(first_value \"$sf\" install_id singular_install_id singularInstallId installId siid)\n");
         sh.append("      [ -n \"$singular_gaid\" ] || singular_gaid=$(first_value \"$sf\" aifa gaid)\n");
-        sh.append("      [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ] && singular_found=1\n");
+        sh.append("      if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
         sh.append("    done\n");
         sh.append("  done\n");
         // Some SDK wrappers persist text records outside shared_prefs. Keep the fallback
