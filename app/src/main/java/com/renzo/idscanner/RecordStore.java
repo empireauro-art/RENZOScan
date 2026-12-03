@@ -65,6 +65,18 @@ final class RecordStore {
         editor.commit();
     }
 
+    /** Remove stale provider IDs before a successful fresh root scan is saved. */
+    void clearProviderRecords(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        SharedPreferences.Editor editor = prefs.edit();
+        for (String provider : Provider.ORDERED) {
+            editor.remove(pkg + SEP + provider);
+        }
+        // Also remove any pre-provider-format record for this package.
+        editor.remove(pkg);
+        editor.commit();
+    }
+
     List<String> getRootProviders(String pkg) {
         List<String> out = new ArrayList<>();
         if (pkg == null || pkg.isEmpty()) return out;
