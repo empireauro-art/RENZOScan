@@ -44,6 +44,13 @@ public final class RootAttributionScannerTest {
                 "Singular scanning must inspect every XML preference file");
         check(command.contains("AF_INSTALLATION") && command.contains("androidIdCached"),
                 "AppsFlyer keys must be checked");
+        check(command.contains("if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi"),
+                "a Singular ID found in a generically named XML file must still mark Singular as detected");
+        check(!command.contains("settings get secure android_id"),
+                "a device-wide Android ID must not be substituted for the selected app's per-app SSAID");
+        check(!command.contains("Chrome/120.0.0.0"),
+                "a fabricated User-Agent must not be exported as if it came from the selected app");
+
         check(command.contains("sdid") && command.contains("singular-id")
                         && command.contains("singular_device_id")
                         && command.contains("singularDeviceId")
