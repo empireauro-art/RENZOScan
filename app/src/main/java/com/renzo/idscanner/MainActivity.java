@@ -1544,28 +1544,27 @@ public class MainActivity extends Activity {
     }
 
     private String categoryAndProvider(Item item) {
-        List<String> providers = availableProviders(item);
+        // Tile labels are stricter than selection hints: they represent only providers
+        // backed by actual on-disk preference evidence or a successfully extracted record.
+        List<String> providers = confirmedProviders(item);
         if (providers.isEmpty()) return "";
 
-        // If the user explicitly chose an SDK for this selected game, show that SDK
-        // first on its tile too. Otherwise prefer the provider with readable IDs/root evidence.
         String primary = null;
         if (selectedItem != null && selectedItem.pkg.equals(item.pkg)
-                && selectedProviderManuallyChosen
-                && providers.contains(selectedProvider)) {
+                && selectedProviderManuallyChosen && providers.contains(selectedProvider)) {
             primary = selectedProvider;
         } else {
-            primary = preferredProvider(item);
-        }
-
-        List<String> ordered = new ArrayList<>();
-        if (primary != null && providers.contains(primary)) ordered.add(primary);
-        for (String provider : providers) {
-            if (!ordered.contains(provider)) ordered.add(provider);
+            String preferred = preferredProvider(item);
+            if (providers.contains(preferred)) primary = preferred;
         }
 
         if (Provider.SINGULAR.equals(primary)) {
             return providers.size() > 1 ? "SINGULAR+" : "SINGULAR";
+        }
+        List<String> ordered = new ArrayList<>();
+        if (primary != null) ordered.add(primary);
+        for (String provider : providers) {
+            if (!ordered.contains(provider)) ordered.add(provider);
         }
         StringBuilder labels = new StringBuilder();
         for (String provider : ordered) {
@@ -1575,7 +1574,7 @@ public class MainActivity extends Activity {
         return labels.toString();
     }
 
-    private List<String> availableProviders(Item item) {
+    private List<String> confirmedProviders(Item item) {
         List<String> confirmed = new ArrayList<>();
         Map<String, String> records = store.getForPackage(item.pkg);
         for (String provider : Provider.ORDERED) {
@@ -1586,9 +1585,14 @@ public class MainActivity extends Activity {
                 confirmed.add(provider);
             }
         }
-        // Stored preference files or valid extracted IDs are confirmation. DEX alone may
-        // suggest one unambiguous provider, but multiple DEX signatures are never a conflict.
+        return confirmed;
+    }
+
+    private List<String> availableProviders(Item item) {
+        List<String> confirmed = confirmedProviders(item);
         if (!confirmed.isEmpty()) return confirmed;
+        // A single DEX signature can choose an initial provider layout, but it does not
+        // create a tile label or a MULTI SDK conflict without on-disk confirmation.
         if (item.detectedProviders.size() == 1) {
             return new ArrayList<>(item.detectedProviders);
         }
