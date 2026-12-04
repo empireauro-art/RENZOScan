@@ -75,7 +75,7 @@ public final class RootAttributionScannerTest {
                         && command.contains("install_id") && command.contains("singular_install_id")
                         && command.contains("siid") && command.contains("aifa"),
                 "all requested Singular SDID/install ID/GAID keys must be checked");
-        check(command.contains("-maxdepth 3") && command.contains("-size -1M")
+        check(command.contains("-maxdepth 3") && command.contains("-size -1024k")
                         && !command.contains("-size -16M")
                         && command.contains("bounded find")
                         && command.contains("timeout 2"),
