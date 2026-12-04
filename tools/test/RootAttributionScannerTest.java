@@ -75,8 +75,16 @@ public final class RootAttributionScannerTest {
                         && command.contains("install_id") && command.contains("singular_install_id")
                         && command.contains("siid") && command.contains("aifa"),
                 "all requested Singular SDID/install ID/GAID keys must be checked");
-        check(command.contains("-maxdepth 4") && command.contains("-size -16M"),
-                "Singular fallback scan must be bounded to depth four and files below 16 MiB");
+        check(command.contains("-maxdepth 3") && command.contains("-size -1M")
+                        && !command.contains("-size -16M")
+                        && command.contains("bounded find")
+                        && command.contains("timeout 2s"),
+                "fallback scans must be depth-limited, small-file bounded, and timeout protected");
+        check(command.contains("$data/no_backup/") && command.contains("$user_data/no_backup/"),
+                "Singular must inspect XML preferences under both no_backup roots");
+        check(command.contains("-iname '*singular*'") && command.contains("-iname '*appsflyer*'")
+                        && command.contains("-iname '*adjust*'"),
+                "provider-named fallback files may be searched even when they exceed the small-file cutoff");
         check(command.contains("$data/files") && command.contains("$data/databases")
                         && command.contains("$user_data/files") && command.contains("$user_data/databases")
                         && command.contains("grep_key_value"),
@@ -169,7 +177,20 @@ public final class RootAttributionScannerTest {
                     "<map><string name=\"first_install_id\">user-root-install-12345678</string></map>"
                             .getBytes(StandardCharsets.UTF_8));
 
-            // Bounded files/ and singular* event-queue database fallbacks.
+            // Singular preferences can also be persisted in no_backup XML files.
+            String noBackupSingularPkg = "com.example.singularbackup";
+            File noBackupSingular = new File(
+                    new File(new File(dataRoot, noBackupSingularPkg), "no_backup"),
+                    "singular-storage.xml");
+            if (!noBackupSingular.getParentFile().mkdirs()) {
+                throw new AssertionError("could not create Singular no_backup fixture");
+            }
+            Files.write(noBackupSingular.toPath(),
+                    "<map><string name=\\"sdid\\">backup-sdid-12345678</string>"
+                            .concat("<string name=\\"install_id\\">backup-install-12345678</string></map>")
+                            .getBytes(StandardCharsets.UTF_8));
+
+            // Bounded files/ and provider-named event-queue database fallbacks.
             String deepPkg = "com.example.deep";
             File deepFiles = new File(new File(dataRoot, deepPkg), "files");
             File deepDb = new File(new File(dataRoot, deepPkg), "databases");
@@ -179,7 +200,8 @@ public final class RootAttributionScannerTest {
             Files.write(new File(deepDb, "singular_events.db").toPath(),
                     "sdid=queued-sdid-12345678 install_id=queued-install-12345678".getBytes(StandardCharsets.UTF_8));
 
-            List<String> packages = Arrays.asList(pkg, rawPkg, backupPkg, singularPkg, deepPkg);
+            List<String> packages = Arrays.asList(pkg, rawPkg, backupPkg, singularPkg,
+                    noBackupSingularPkg, deepPkg);
             String command = RootAttributionScanner.buildCommandForPaths(
                     packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
                     ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
@@ -192,7 +214,7 @@ public final class RootAttributionScannerTest {
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(output, exit);
 
             check(report.rootAvailable, "fixture scan should pass without the production UID guard");
-            check(report.scannedPackages == 5, "all fixture app data directories should be counted");
+            check(report.scannedPackages == 6, "all fixture app data directories should be counted");
             check(gaid.equals(report.deviceGaid), "device GAID should be read from GMS adid_settings.xml");
 
             Map<String, String> records = report.recordsByPackage.get(pkg);
@@ -228,6 +250,15 @@ public final class RootAttributionScannerTest {
                             && "user-root-sdid-12345678".equals(SelectionExport.singularSdid(userRecords.get(Provider.SINGULAR)))
                             && "user-root-install-12345678".equals(SelectionExport.singularInstallId(userRecords.get(Provider.SINGULAR))),
                     "Singular identifiers should be read from the /data/user/0 fallback root");
+
+            Map<String, String> noBackupSingularRecords =
+                    report.recordsByPackage.get(noBackupSingularPkg);
+            check(noBackupSingularRecords != null
+                            && "backup-sdid-12345678".equals(SelectionExport.singularSdid(
+                                    noBackupSingularRecords.get(Provider.SINGULAR)))
+                            && "backup-install-12345678".equals(SelectionExport.singularInstallId(
+                                    noBackupSingularRecords.get(Provider.SINGULAR))),
+                    "Singular SDID and Install ID should be read from no_backup XML files");
 
             Map<String, String> deepRecords = report.recordsByPackage.get(deepPkg);
             check(deepRecords != null
