@@ -186,8 +186,8 @@ public final class RootAttributionScannerTest {
                 throw new AssertionError("could not create Singular no_backup fixture");
             }
             Files.write(noBackupSingular.toPath(),
-                    "<map><string name=\\"sdid\\">backup-sdid-12345678</string>"
-                            .concat("<string name=\\"install_id\\">backup-install-12345678</string></map>")
+                    "<map><string name=\"sdid\">backup-sdid-12345678</string>"
+                            .concat("<string name=\"install_id\">backup-install-12345678</string></map>")
                             .getBytes(StandardCharsets.UTF_8));
 
             // Bounded files/ and provider-named event-queue database fallbacks.
