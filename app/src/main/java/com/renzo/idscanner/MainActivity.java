@@ -105,7 +105,9 @@ public class MainActivity extends Activity {
     private final ExecutorService appListWorker = Executors.newSingleThreadExecutor();
     // Serialize extraction; each new tap supersedes stale queued selection results.
     private final ExecutorService selectionWorker = Executors.newSingleThreadExecutor();
+    private final ExecutorService dexWorker = Executors.newSingleThreadExecutor();
     private volatile Future<?> activeSelectionTask;
+    private volatile Future<?> activeDexTask;
     // Catalog and APK SDK classification run while the branded intro is playing.
     private Future<List<Item>> startupCatalogTask;
     private volatile boolean startupPreparationRunning;
@@ -170,9 +172,8 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(host);
 
-        // Enumerate launcher apps and classify their APK SDKs during the intro.
-        // Root will sweep all app data in one batch immediately after the root check.
-        preloadStartupCatalog();
+        // The launcher list is loaded asynchronously after the screen is visible.
+        // Never run DEX or private-data scans as a startup prerequisite.
         showBrandIntro();
     }
 
@@ -207,16 +208,15 @@ public class MainActivity extends Activity {
         intro.setAlpha(0f);
         logo.setScaleX(0.94f);
         logo.setScaleY(0.94f);
-        intro.animate().alpha(1f).setDuration(480).start();
-        logo.animate().scaleX(1f).scaleY(1f).setDuration(720).start();
+        intro.animate().alpha(1f).setDuration(350).start();
+        logo.animate().scaleX(1f).scaleY(1f).setDuration(650).start();
         intro.postDelayed(() -> {
             if (isFinishing() || isDestroyed()) return;
-            intro.animate().alpha(0f).setDuration(360).withEndAction(() -> {
+            intro.animate().alpha(0f).setDuration(220).withEndAction(() -> {
                 host.removeView(intro);
-                showRootGate();
-                checkRootFromGate();
+                showMainScreen();
             }).start();
-        }, 2550);
+        }, 520);
     }
 
     private final class SignatureRevealView extends View {
@@ -244,7 +244,7 @@ public class MainActivity extends Activity {
                     0, new int[]{0xFF9A7023, 0xFFFFE9A0, 0xFFD4AF37},
                     null, Shader.TileMode.CLAMP));
             ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-            animator.setDuration(1850);
+            animator.setDuration(650);
             animator.addUpdateListener(value -> {
                 reveal = (Float) value.getAnimatedValue();
                 invalidate();
@@ -641,7 +641,7 @@ public class MainActivity extends Activity {
         container.addView(metricsRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        adjustGaidCard = createMetricCard("GAID  •  ADVERTISING ID", "READING DEVICE ID", v -> copyGaid());
+        adjustGaidCard = createMetricCard("GAID  •  ADVERTISING ID", "READING DEVICE ID", v -> copyFullExport());
         adjustGaidCard.root.setVisibility(View.GONE);
         LinearLayout.LayoutParams adjustLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(78));
@@ -948,13 +948,6 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // UPDATE APPS supersedes any one-game extraction so it cannot run beside
-        // the new all-app root sweep.
-        selectionGeneration++;
-        Future<?> previousSelection = activeSelectionTask;
-        if (previousSelection != null) previousSelection.cancel(true);
-        activeSelectionTask = null;
-
         appListRefreshRunning = true;
         if (updateAppsButton != null) {
             updateAppsButton.setEnabled(true);
@@ -989,10 +982,7 @@ public class MainActivity extends Activity {
                     appCount.setText(items.size() + " APPS");
                     rebuildGrid();
                     renderSelection();
-                    // Classify every launcher app in the background immediately after the
-                    // list appears; users should not have to tap each tile to discover its SDK.
-                    scanProvidersForAllApps(new ArrayList<>(items));
-                    if (scanStatus != null) scanStatus.setText("APP LIST READY  •  DETECTING SDKs");
+                    if (scanStatus != null) scanStatus.setText("APP LIST UPDATED  •  SELECT AN APP TO SCAN");
                 } else if (scanStatus != null) {
                     scanStatus.setText("APP LIST UPDATE FAILED  •  TRY AGAIN");
                 }
@@ -1047,9 +1037,11 @@ public class MainActivity extends Activity {
                     state.edit().putBoolean(ROOT_VERIFIED, true).apply();
                     checkRootButton.setVisibility(View.GONE);
                     scanStatus.setText("ROOT READY  •  SELECT AN APP TO SCAN");
-                    // A newly granted Root permission triggers a single batch sweep
-                    // for every installed app, not a scan of only the currently selected tile.
-                    scanProvidersForAllApps(new ArrayList<>(items));
+                    if (selectedItem != null) {
+                        onAppTap(selectedItem);
+                    } else {
+                        scanStatus.setText("ROOT READY  •  SELECT AN APP TO SCAN");
+                    }
                 } else {
                     state.edit().putBoolean(ROOT_VERIFIED, false).apply();
                     checkRootButton.setVisibility(View.VISIBLE);
@@ -1236,124 +1228,81 @@ public class MainActivity extends Activity {
     private void startSelectedAppScan(Item item, long requestId) {
         if (item == null || !appScreenVisible) return;
 
-        // Cancel any older one-game task before deciding whether this selection has
-        // already been covered by the all-app startup/update sweep.
-        Future<?> previousTask = activeSelectionTask;
-        if (previousTask != null) previousTask.cancel(true);
+        Future<?> previousRoot = activeSelectionTask;
+        if (previousRoot != null) previousRoot.cancel(true);
+        Future<?> previousDex = activeDexTask;
+        if (previousDex != null) previousDex.cancel(true);
         activeSelectionTask = null;
-
-        // The launch/update sweep has already read this package's IDs. Selection is
-        // now presentation-only: never start another su process or re-open the APK.
-        if (rootIndexComplete && rootIndexedPackages.contains(item.pkg)) {
-            activeSelectionTask = null;
-            runOnUiThread(() -> {
-                if (requestId != selectionGeneration || !appScreenVisible
-                        || isFinishing() || isDestroyed()) return;
-                renderSelection();
-                updateTileVisuals();
-                String record = selectedProvider == null ? null
-                        : store.get(item.pkg, selectedProvider);
-                scanStatus.setText(hasExtractedIdentifier(selectedProvider, record)
-                        ? "PRE-SCANNED IDS READY  •  " + Provider.displayName(selectedProvider).toUpperCase()
-                        : "APP INDEXED  •  NO STORED ID FOUND");
-            });
-            return;
-        }
+        activeDexTask = null;
 
         final String packageName = item.pkg;
         final String sourceDir = item.sourceDir;
         final String[] splitDirs = item.splitSourceDirs == null
                 ? null : item.splitSourceDirs.clone();
+        final long firstInstallTime = item.firstInstallTime;
+        final long lastUpdateTime = item.lastUpdateTime;
         final boolean rootWasVerified = state.getBoolean(ROOT_VERIFIED, false);
         final String providerForRootScan = selectedProvider;
         final boolean dexAlreadyScanned = item.scanComplete;
         final List<String> cachedDetection = new ArrayList<>(item.detectedProviders);
 
+        // DEX signatures are only hints. Read them independently so they never delay
+        // the one-package Root extraction and never create a provider conflict by themselves.
+        if (!dexAlreadyScanned) {
+            activeDexTask = dexWorker.submit(() -> {
+                List<String> detected;
+                try {
+                    detected = SdkScanner.scan(sourceDir, splitDirs);
+                } catch (RuntimeException error) {
+                    detected = Collections.emptyList();
+                }
+                if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
+                final List<String> detectedNow = new ArrayList<>(detected);
+                writeSdkScanCache(packageName, firstInstallTime, lastUpdateTime, detectedNow);
+                runOnUiThread(() -> {
+                    if (requestId != selectionGeneration || !appScreenVisible
+                            || isFinishing() || isDestroyed()) return;
+                    Item current = findItem(packageName);
+                    if (current == null || current.lastUpdateTime != lastUpdateTime) return;
+                    current.detectedProviders = detectedNow;
+                    current.scanComplete = true;
+                    if (!selectedProviderManuallyChosen) selectedProvider = preferredProvider(current);
+                    renderSelection();
+                    updateTileVisuals();
+                });
+            });
+        } else if (!cachedDetection.isEmpty()) {
+            item.detectedProviders = cachedDetection;
+        }
+
+        // Root reads only this package. When provider evidence is ambiguous, inspect the
+        // known provider preference stores in one su -c call instead of stopping on DEX.
         activeSelectionTask = selectionWorker.submit(() -> {
             if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
 
-            List<String> detected;
-            try {
-                // APK signatures are stable until the app is updated; private IDs are not.
-                detected = dexAlreadyScanned
-                        ? cachedDetection : SdkScanner.scan(sourceDir, splitDirs);
-            } catch (RuntimeException error) {
-                detected = Collections.emptyList();
+            boolean rootScanAttempted = rootWasVerified;
+            boolean rootScanSucceeded = false;
+            if (rootWasVerified) {
+                Item scanTarget = new Item();
+                scanTarget.pkg = packageName;
+                boolean adjustOnly = Provider.ADJUST.equals(providerForRootScan);
+                List<String> packagesToRead = adjustOnly
+                        ? Collections.emptyList() : Collections.singletonList(packageName);
+                String scanProvider = TextUtils.isEmpty(providerForRootScan)
+                        ? "all" : providerForRootScan;
+                rootScanSucceeded = runRootExtraction(
+                        Collections.singletonList(scanTarget), packagesToRead, scanProvider, true);
             }
-            if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
-            writeSdkScanCache(packageName, item.firstInstallTime, item.lastUpdateTime, detected);
 
-            // Publish provider detection as soon as the APK scan finishes. Do not make
-            // the user wait for the slower private-data/root read just to switch layouts.
-            final List<String> detectedNow = new ArrayList<>(detected);
+            final boolean rootAttemptedResult = rootScanAttempted;
+            final boolean rootSucceededResult = rootScanSucceeded;
             runOnUiThread(() -> {
                 if (requestId != selectionGeneration || !appScreenVisible
                         || isFinishing() || isDestroyed()) return;
-                Item current = findItem(packageName);
-                if (current == null) return;
-                current.detectedProviders = detectedNow;
-                current.scanComplete = true;
-                if (!selectedProviderManuallyChosen) selectedProvider = preferredProvider(current);
-                renderSelection();
-                updateTileVisuals();
-            });
-
-            boolean rootScanSucceeded = false;
-            boolean rootScanAttempted = false;
-            boolean providerChoiceRequired = false;
-            String providerToRead = providerForRootScan;
-            if (TextUtils.isEmpty(providerToRead)) {
-                providerToRead = ProviderResolver.preferred(detected,
-                        store.getRootProviders(packageName), store.getForPackage(packageName));
-            }
-            // Do not launch an expensive "scan every SDK" pass when APK detection has
-            // already shown multiple providers. Let the user choose one; the chip click
-            // starts a targeted scan for that provider.
-            providerChoiceRequired = TextUtils.isEmpty(providerToRead) && detected.size() > 1;
-
-            if (rootWasVerified && !providerChoiceRequired) {
-                rootScanAttempted = true;
-                Item scanTarget = new Item();
-                scanTarget.pkg = packageName;
-                List<String> packagesToRead = Provider.ADJUST.equals(providerToRead)
-                        ? Collections.emptyList() : Collections.singletonList(packageName);
-                String scanProvider = TextUtils.isEmpty(providerToRead) ? "all" : providerToRead;
-
-                // Pass 1: exact SDK preference paths only. This should be the normal fast path.
-                rootScanSucceeded = runRootExtraction(
-                        Collections.singletonList(scanTarget), packagesToRead, scanProvider, false);
-
-                // Pass 2: only search files/, no_backup/, Singular event DBs and WebView/cache
-                // when the exact preference paths did not provide every required field.
-                if (rootScanSucceeded && needsDeepProviderFallback(packageName, scanProvider)) {
-                    runOnUiThread(() -> {
-                        if (requestId == selectionGeneration && scanStatus != null) {
-                            scanStatus.setText("DIRECT PATHS CHECKED  •  SEARCHING FALLBACK FILES");
-                        }
-                    });
-                    boolean quickSucceeded = rootScanSucceeded;
-                    boolean deepSucceeded = runRootExtraction(
-                            Collections.singletonList(scanTarget), packagesToRead, scanProvider, true);
-                    rootScanSucceeded = deepSucceeded || quickSucceeded;
-                    if (!deepSucceeded && quickSucceeded) {
-                        lastRootDiagnostic = "QUICK IDS KEPT  •  DEEP FALLBACK TIMED OUT";
-                    }
-                }
-            }
-
-            final List<String> detectedResult = detected;
-            final boolean rootAttemptedResult = rootScanAttempted;
-            final boolean rootSucceededResult = rootScanSucceeded;
-            final boolean providerChoiceRequiredResult = providerChoiceRequired;
-            runOnUiThread(() -> {
-                if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()
-                        || !appScreenVisible || isFinishing() || isDestroyed()) return;
 
                 Item current = findItem(packageName);
                 if (current != null) {
-                    current.detectedProviders = detectedResult;
                     current.rootProviders = store.getRootProviders(packageName);
-                    current.scanComplete = true;
                     selectedItem = current;
                     if (!selectedProviderManuallyChosen
                             || !availableProviders(current).contains(selectedProvider)) {
@@ -1362,29 +1311,24 @@ public class MainActivity extends Activity {
                     renderSelection();
                     updateTileVisuals();
                 }
+
                 if (!TextUtils.isEmpty(gaidValue)) {
                     gaidCard.value.setText(gaidValue);
                     gaidCard.value.setTextColor(0xFFD4AF37);
                     renderSelection();
                 }
 
-                if (!rootAttemptedResult && providerChoiceRequiredResult) {
-                    scanStatus.setText("MULTIPLE SDKs DETECTED  •  CHOOSE A PROVIDER TO SCAN");
-                } else if (!rootAttemptedResult) {
-                    scanStatus.setText("ROOT NOT VERIFIED  •  TAP CHECK AGAIN TO READ APP DATA");
+                if (!rootAttemptedResult) {
+                    scanStatus.setText("ROOT NOT VERIFIED  •  TAP CHECK ROOT TO READ APP DATA");
                 } else if (!rootSucceededResult) {
                     scanStatus.setText("ROOT READ FAILED  •  " + lastRootDiagnostic);
-                } else if (current != null && selectedProvider != null) {
-                    String raw = store.get(packageName, selectedProvider);
-                    boolean hasId = hasExtractedIdentifier(selectedProvider, raw);
-                    String providerName = Provider.displayName(selectedProvider).toUpperCase();
-                    if (!hasId) {
-                        scanStatus.setText(lastRootDiagnostic);
-                    } else {
-                        scanStatus.setText("IDS REFRESHED  •  " + providerName);
-                    }
-                } else if (current != null && !detectedResult.isEmpty()) {
-                    scanStatus.setText(lastRootDiagnostic + "  •  SDK DETECTED");
+                } else if (current != null && availableProviders(current).size() > 1) {
+                    scanStatus.setText("MULTI SDK CONFIRMED  •  SELECT A PROVIDER");
+                } else if (current != null && selectedProvider != null
+                        && hasExtractedIdentifier(selectedProvider,
+                        store.get(packageName, selectedProvider))) {
+                    scanStatus.setText("IDS REFRESHED  •  "
+                            + Provider.displayName(selectedProvider).toUpperCase());
                 } else {
                     scanStatus.setText(lastRootDiagnostic);
                 }
@@ -1416,7 +1360,7 @@ public class MainActivity extends Activity {
                     || SelectionExport.singularInstallId(record) != null;
         }
         if (Provider.ADJUST.equals(provider)) {
-            return SelectionExport.adjustId(record) != null;
+            return !TextUtils.isEmpty(gaidValue);
         }
         return false;
     }
@@ -1426,9 +1370,7 @@ public class MainActivity extends Activity {
         String savedPrimary = state.getString("primary_provider::" + item.pkg, null);
         Map<String, String> records = store.getForPackage(item.pkg);
         if (Provider.isSupported(savedPrimary)
-                && (item.detectedProviders.contains(savedPrimary)
-                || item.rootProviders.contains(savedPrimary)
-                || records.containsKey(savedPrimary))) {
+                && availableProviders(item).contains(savedPrimary)) {
             return savedPrimary;
         }
         return ProviderResolver.preferred(item.detectedProviders, item.rootProviders, records);
@@ -1472,10 +1414,17 @@ public class MainActivity extends Activity {
             } else {
                 lastRootDiagnostic = "ROOT OK  •  " + lastRootRecordCount + " ID RECORDS READ";
             }
+            if (!TextUtils.isEmpty(report.diagnostic)) {
+                lastRootDiagnostic = report.diagnostic.toUpperCase();
+            }
 
             // Refresh provider-detection markers, but retain the last valid ID record
             // when this best-effort read cannot find a replacement. A new record overwrites it.
-            for (String pkg : packages) store.clearRootProviders(pkg);
+            for (String pkg : packages) {
+                store.clearRootProviders(pkg);
+                Item item = findInList(loaded, pkg);
+                if (item != null) item.rootProviders = new ArrayList<>();
+            }
             for (Map.Entry<String, Set<String>> entry : report.providersByPackage.entrySet()) {
                 Item item = findInList(loaded, entry.getKey());
                 if (item != null) item.rootProviders = new ArrayList<>(entry.getValue());
@@ -1640,6 +1589,9 @@ public class MainActivity extends Activity {
             if (!ordered.contains(provider)) ordered.add(provider);
         }
 
+        if (Provider.SINGULAR.equals(primary)) {
+            return providers.size() > 1 ? "SINGULAR+" : "SINGULAR";
+        }
         StringBuilder labels = new StringBuilder();
         for (String provider : ordered) {
             if (labels.length() > 0) labels.append(" + ");
@@ -1649,20 +1601,28 @@ public class MainActivity extends Activity {
     }
 
     private List<String> availableProviders(Item item) {
-        List<String> providers = new ArrayList<>();
+        List<String> confirmed = new ArrayList<>();
         Map<String, String> records = store.getForPackage(item.pkg);
         for (String provider : Provider.ORDERED) {
-            if (item.detectedProviders.contains(provider) || item.rootProviders.contains(provider)
-                    || records.containsKey(provider)) providers.add(provider);
+            String record = records.get(provider);
+            if (item.rootProviders.contains(provider) || hasExtractedIdentifier(provider, record)) {
+                confirmed.add(provider);
+            }
         }
-        return providers;
+        // Stored preference files or valid extracted IDs are confirmation. DEX alone may
+        // suggest one unambiguous provider, but multiple DEX signatures are never a conflict.
+        if (!confirmed.isEmpty()) return confirmed;
+        if (item.detectedProviders.size() == 1) {
+            return new ArrayList<>(item.detectedProviders);
+        }
+        return new ArrayList<>();
     }
 
     private void onAppTap(Item item) {
         if (item == null || !appScreenVisible) return;
-        if (appListRefreshRunning || rootIndexingInProgress) {
-            if (scanStatus != null) scanStatus.setText("INDEXING ALL APPS  •  READY SOON");
-            return;
+        if (appListRefreshRunning) {
+            // App-list refresh must not prevent an individual app from being scanned.
+            if (scanStatus != null) scanStatus.setText("APP LIST REFRESHING  •  SCANNING SELECTED APP");
         }
         String previousPackage = selectedItem == null ? null : selectedItem.pkg;
         String previousProvider = selectedProvider;
@@ -1806,13 +1766,19 @@ public class MainActivity extends Activity {
             metricsRow.setVisibility(View.VISIBLE);
             adjustGaidCard.root.setVisibility(View.GONE);
             boolean ambiguous = available.size() > 1;
+            boolean unconfirmedMultiple = available.isEmpty()
+                    && selectedItem.detectedProviders.size() > 1;
             providerCard.heading.setText(ambiguous ? "02  SELECT SDK" : "02  APPS ID ****");
-            providerCard.value.setText(ambiguous ? "CHOOSE PROVIDER BELOW" : "NO PROVIDER FOUND");
+            providerCard.value.setText(ambiguous ? "CHOOSE PROVIDER BELOW"
+                    : (unconfirmedMultiple ? "VERIFY WITH ROOT" : "NO PROVIDER FOUND"));
             providerCard.value.setTextColor(MUTED);
-            fullExportCard.value.setText(ambiguous ? "SELECT PROVIDER" : "NO DATA FOUND");
+            fullExportCard.value.setText(ambiguous ? "SELECT PROVIDER"
+                    : (unconfirmedMultiple ? "WAITING FOR CONFIRMATION" : "NO DATA FOUND"));
             fullExportCard.value.setTextColor(MUTED);
             selectedAppText.setText(selectedItem.label + (ambiguous
-                    ? "  •  MULTIPLE SDKs DETECTED" : "  •  NO ATTRIBUTION SDK DETECTED"));
+                    ? "  •  MULTI SDK CONFIRMED"
+                    : (unconfirmedMultiple ? "  •  SDK SIGNATURES FOUND • NOT CONFIRMED"
+                    : "  •  NO ATTRIBUTION SDK DETECTED")));
             selectedAppText.setTextColor(MUTED);
             singularPanel.setVisibility(View.GONE);
             return;
@@ -1846,18 +1812,19 @@ public class MainActivity extends Activity {
                     ? "NOT FOUND" : selectedSingularSdid);
             singularSdidValue.setTextColor(TextUtils.isEmpty(selectedSingularSdid)
                     ? MUTED : 0xFFD4AF37);
-            selectedAppText.setText(selectedItem.label + "  •  SINGULAR");
+            selectedAppText.setText(selectedItem.label + "  •  SINGULAR"
+                    + (available.size() > 1 ? "+" : ""));
         } else if (Provider.ADJUST.equals(selectedProvider)) {
-            // Adjust mode intentionally exposes only the device advertising identifier.
+            // Adjust export is the device GAID only; no internal Adjust adid is required.
             metricsRow.setVisibility(View.GONE);
             adjustGaidCard.root.setVisibility(View.VISIBLE);
-            adjustGaidCard.heading.setText("GAID  •  ADVERTISING ID");
+            adjustGaidCard.heading.setText("GAID  •  FULL EXPORT");
             adjustGaidCard.value.setText(TextUtils.isEmpty(selectedGaidValue)
                     ? "GAID NOT AVAILABLE" : selectedGaidValue);
             adjustGaidCard.value.setTextColor(TextUtils.isEmpty(selectedGaidValue)
                     ? MUTED : 0xFFD4AF37);
             selectedProviderId = selectedGaidValue;
-            selectedFullExport = null;
+            selectedFullExport = SelectionExport.buildAdjust(gaidValue, raw);
             selectedAppText.setText(selectedItem.label + "  •  ADJUST");
             selectedAppText.setTextColor(WHITE);
             return;
@@ -1986,6 +1953,7 @@ public class MainActivity extends Activity {
         workers.shutdownNow();
         appListWorker.shutdownNow();
         selectionWorker.shutdownNow();
+        dexWorker.shutdownNow();
     }
 
     /** Lightweight premium black/gold background painted in Canvas, with no bitmap asset. */
