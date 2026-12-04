@@ -223,7 +223,7 @@ public class MainActivity extends Activity {
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint underlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path flourish = new Path();
-        private final String signature = "Team_Cashauro#";
+        private final String signature = "#Team_Cashauro";
         private float reveal;
 
         SignatureRevealView(Context context) {
