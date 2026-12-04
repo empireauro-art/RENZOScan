@@ -39,7 +39,7 @@ public final class RootAttributionScannerTest {
                 "Singular SDID, install ID, and optional AIFA should remain separate in storage");
 
         RootAttributionScanner.Report partial = RootAttributionScanner.parseOutput(
-                "RENZO_ROOT_OK\\nRENZO_DATA\\tcom.example.partial\\tsingular\\tpartial-sdid-12345678|partial-install-12345678|\\n",
+                "RENZO_ROOT_OK\nRENZO_DATA\tcom.example.partial\tsingular\tpartial-sdid-12345678|partial-install-12345678|\n",
                 124);
         check(partial.rootAvailable
                         && partial.recordsByPackage.containsKey("com.example.partial"),
