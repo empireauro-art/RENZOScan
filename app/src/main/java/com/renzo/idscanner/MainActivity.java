@@ -1196,14 +1196,15 @@ public class MainActivity extends Activity {
                     } catch (RuntimeException error) {
                         scanResult = Collections.emptyList();
                     }
-                    item.detectedProviders = new ArrayList<>(scanResult);
+                    final List<String> foundProviders = scanResult;
+                    item.detectedProviders = new ArrayList<>(foundProviders);
                     item.scanComplete = true;
-                    writeSdkScanCache(item.pkg, item.firstInstallTime, item.lastUpdateTime, scanResult);
+                    writeSdkScanCache(item.pkg, item.firstInstallTime, item.lastUpdateTime, foundProviders);
                     runOnUiThread(() -> {
                         if (!appScreenVisible || isFinishing() || isDestroyed()) return;
                         Item current = findItem(item.pkg);
                         if (current == null || current.lastUpdateTime != item.lastUpdateTime) return;
-                        current.detectedProviders = new ArrayList<>(scanResult);
+                        current.detectedProviders = new ArrayList<>(foundProviders);
                         current.scanComplete = true;
                         applyTileVisual(item.pkg, selectedItem != null
                                 && item.pkg.equals(selectedItem.pkg));
