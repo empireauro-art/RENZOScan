@@ -108,7 +108,7 @@ public class MainActivity extends Activity {
     private final ExecutorService dexWorker = Executors.newSingleThreadExecutor();
     private volatile Future<?> activeSelectionTask;
     private volatile Future<?> activeDexTask;
-    // Catalog and APK SDK classification run while the branded intro is playing.
+    // Launcher package metadata is prefetched during the intro; DEX scanning stays on demand.
     private Future<List<Item>> startupCatalogTask;
     private volatile boolean startupPreparationRunning;
     private volatile boolean rootIndexingInProgress;
@@ -172,8 +172,9 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(host);
 
-        // The launcher list is loaded asynchronously after the screen is visible.
-        // Never run DEX or private-data scans as a startup prerequisite.
+        // Query only launcher package metadata while the branded intro is displayed.
+        // No DEX scan or private app-data read is allowed on the startup path.
+        preloadStartupCatalog();
         showBrandIntro();
     }
 
@@ -278,37 +279,9 @@ public class MainActivity extends Activity {
     private void preloadStartupCatalog() {
         Map<String, Item> previous = new HashMap<>();
         for (Item item : items) previous.put(item.pkg, item);
-        startupCatalogTask = appListWorker.submit(() -> {
-            List<Item> loaded = queryLauncherApps(previous);
-            int total = loaded.size();
-            int completed = 0;
-            for (Item item : loaded) {
-                if (Thread.currentThread().isInterrupted()) {
-                    throw new InterruptedException("Startup catalog cancelled");
-                }
-                if (!item.scanComplete) {
-                    List<String> providers;
-                    try {
-                        providers = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
-                    } catch (RuntimeException error) {
-                        providers = Collections.emptyList();
-                    }
-                    item.detectedProviders = new ArrayList<>(providers);
-                    item.scanComplete = true;
-                    writeSdkScanCache(item.pkg, item.firstInstallTime,
-                            item.lastUpdateTime, providers);
-                }
-                completed++;
-                final int progress = completed;
-                runOnUiThread(() -> {
-                    if (rootGateVisible && gateStatus != null) {
-                        gateStatus.setText("PREPARING APP INDEX  •  "
-                                + progress + "/" + total);
-                    }
-                });
-            }
-            return loaded;
-        });
+        // This task only queries launcher packages, labels, and APK metadata. It must
+        // never inspect APK DEX or application-private storage during startup.
+        startupCatalogTask = appListWorker.submit(() -> queryLauncherApps(previous));
     }
 
     private void prepareInitialCatalog(boolean withRoot) {
@@ -959,12 +932,15 @@ public class MainActivity extends Activity {
         // Snapshot existing tiles on the UI thread. Existing icons and SDK findings are reused.
         Map<String, Item> previous = new HashMap<>();
         for (Item item : items) previous.put(item.pkg, item);
+        Future<List<Item>> prefetchedCatalog = startupCatalogTask;
+        startupCatalogTask = null;
 
         appListWorker.execute(() -> {
             List<Item> loaded;
             try {
-                loaded = queryLauncherApps(previous);
-            } catch (RuntimeException error) {
+                loaded = prefetchedCatalog != null
+                        ? prefetchedCatalog.get() : queryLauncherApps(previous);
+            } catch (Exception error) {
                 loaded = null;
             }
             final List<Item> result = loaded;
