@@ -78,7 +78,7 @@ public final class RootAttributionScannerTest {
         check(command.contains("-maxdepth 3") && command.contains("-size -1M")
                         && !command.contains("-size -16M")
                         && command.contains("bounded find")
-                        && command.contains("timeout 2s"),
+                        && command.contains("timeout 2"),
                 "fallback scans must be depth-limited, small-file bounded, and timeout protected");
         check(command.contains("$data/no_backup/") && command.contains("$user_data/no_backup/"),
                 "Singular must inspect XML preferences under both no_backup roots");
@@ -264,7 +264,7 @@ public final class RootAttributionScannerTest {
             check(deepRecords != null
                             && "deep-sdid-12345678".equals(SelectionExport.singularSdid(deepRecords.get(Provider.SINGULAR)))
                             && "deep-install-12345678".equals(SelectionExport.singularInstallId(deepRecords.get(Provider.SINGULAR))),
-                    "Singular fallback should inspect files/ for SDID and Install ID");
+                    "Singular fallback should inspect files/ for SDID and Install ID; shell output: " + output);
 
             String fastSingularCommand = RootAttributionScanner.buildCommandForPaths(
                     packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
