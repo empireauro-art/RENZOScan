@@ -1061,13 +1061,9 @@ public class MainActivity extends Activity {
                     state.edit().putBoolean(ROOT_VERIFIED, true).apply();
                     checkRootButton.setVisibility(View.GONE);
                     scanStatus.setText("ROOT READY  •  SELECT AN APP TO SCAN");
-                    if (selectedItem != null) {
-                        long requestId = ++selectionGeneration;
-                        renderSelectionLoading();
-                        startSelectedAppScan(selectedItem, requestId);
-                    } else {
-                        fetchGaidFromRoot();
-                    }
+                    // A newly granted Root permission triggers a single batch sweep
+                    // for every installed app, not a scan of only the currently selected tile.
+                    scanProvidersForAllApps(new ArrayList<>(items));
                 } else {
                     state.edit().putBoolean(ROOT_VERIFIED, false).apply();
                     checkRootButton.setVisibility(View.VISIBLE);
@@ -1179,46 +1175,97 @@ public class MainActivity extends Activity {
     }
 
     private void scanProvidersForAllApps(List<Item> snapshot) {
+        final boolean withRoot = state.getBoolean(ROOT_VERIFIED, false);
+        rootIndexComplete = false;
+        rootIndexedPackages.clear();
+        rootIndexingInProgress = withRoot;
+        if (withRoot && scanStatus != null) {
+            scanStatus.setText("INDEXING ALL APP IDS  •  PLEASE WAIT");
+        }
+
         workers.execute(() -> {
-            for (Item item : snapshot) {
-                if (Thread.currentThread().isInterrupted()) return;
-                // A package/update-time cache avoids re-reading every installed APK on
-                // every launch. New or updated apps are the only ones scanned again.
-                if (item.scanComplete) continue;
-                List<String> scanResult;
-                try {
-                    scanResult = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
-                } catch (RuntimeException error) {
-                    scanResult = Collections.emptyList();
+            boolean completed = false;
+            try {
+                for (Item item : snapshot) {
+                    if (Thread.currentThread().isInterrupted()) return;
+                    // APK metadata is stable until update/reinstall; do not repeat its DEX scan.
+                    if (item.scanComplete) continue;
+                    List<String> scanResult;
+                    try {
+                        scanResult = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
+                    } catch (RuntimeException error) {
+                        scanResult = Collections.emptyList();
+                    }
+                    item.detectedProviders = new ArrayList<>(scanResult);
+                    item.scanComplete = true;
+                    writeSdkScanCache(item.pkg, item.firstInstallTime, item.lastUpdateTime, scanResult);
+                    runOnUiThread(() -> {
+                        if (!appScreenVisible || isFinishing() || isDestroyed()) return;
+                        Item current = findItem(item.pkg);
+                        if (current == null || current.lastUpdateTime != item.lastUpdateTime) return;
+                        current.detectedProviders = new ArrayList<>(scanResult);
+                        current.scanComplete = true;
+                        applyTileVisual(item.pkg, selectedItem != null
+                                && item.pkg.equals(selectedItem.pkg));
+                    });
                 }
-                final List<String> found = scanResult;
-                writeSdkScanCache(item.pkg, item.firstInstallTime, item.lastUpdateTime, found);
+
+                if (withRoot && !Thread.currentThread().isInterrupted()) {
+                    runOnUiThread(() -> {
+                        if (appScreenVisible && scanStatus != null) {
+                            scanStatus.setText("ROOT SWEEP  •  SCANNING ALL INSTALLED APPS");
+                        }
+                    });
+                    completed = indexRootForAllApps(snapshot);
+                } else {
+                    completed = true;
+                }
+            } finally {
+                rootIndexingInProgress = false;
+                final boolean rootReady = completed && withRoot && rootIndexComplete;
                 runOnUiThread(() -> {
                     if (!appScreenVisible || isFinishing() || isDestroyed()) return;
-                    Item current = findItem(item.pkg);
-                    if (current == null || current.lastUpdateTime != item.lastUpdateTime) return;
-                    current.detectedProviders = new ArrayList<>(found);
-                    current.scanComplete = true;
-                    applyTileVisual(item.pkg, selectedItem != null
-                            && item.pkg.equals(selectedItem.pkg));
-                    if (selectedItem != null && item.pkg.equals(selectedItem.pkg)
-                            && !selectedProviderManuallyChosen) {
-                        selectedProvider = preferredProvider(current);
-                        renderSelection();
+                    for (Item item : snapshot) {
+                        applyTileVisual(item.pkg, selectedItem != null
+                                && item.pkg.equals(selectedItem.pkg));
+                    }
+                    if (!TextUtils.isEmpty(gaidValue)) {
+                        gaidCard.value.setText(gaidValue);
+                        gaidCard.value.setTextColor(0xFFD4AF37);
+                    }
+                    if (scanStatus != null) {
+                        scanStatus.setText(withRoot
+                                ? (rootReady ? "ALL APPS INDEXED  •  IDS READY"
+                                : "ROOT INDEX FAILED  •  " + lastRootDiagnostic)
+                                : "APP LIST READY  •  SDK DETECTION COMPLETE");
                     }
                 });
             }
-            runOnUiThread(() -> {
-                if (appScreenVisible && scanStatus != null && selectedItem == null) {
-                    scanStatus.setText("APP LIST READY  •  SDK DETECTION COMPLETE");
-                }
-            });
         });
     }
 
     /** A list refresh never calls this method. Every app tap requests a fresh ID read. */
     private void startSelectedAppScan(Item item, long requestId) {
         if (item == null || !appScreenVisible) return;
+
+        // The launch/update sweep has already read this package's IDs. Selection is
+        // now presentation-only: never start another su process or re-open the APK.
+        if (rootIndexComplete && rootIndexedPackages.contains(item.pkg)) {
+            activeSelectionTask = null;
+            runOnUiThread(() -> {
+                if (requestId != selectionGeneration || !appScreenVisible
+                        || isFinishing() || isDestroyed()) return;
+                renderSelection();
+                updateTileVisuals();
+                String record = selectedProvider == null ? null
+                        : store.get(item.pkg, selectedProvider);
+                scanStatus.setText(hasExtractedIdentifier(selectedProvider, record)
+                        ? "PRE-SCANNED IDS READY  •  " + Provider.displayName(selectedProvider).toUpperCase()
+                        : "APP INDEXED  •  NO STORED ID FOUND");
+            });
+            return;
+        }
+
         final String packageName = item.pkg;
         final String sourceDir = item.sourceDir;
         final String[] splitDirs = item.splitSourceDirs == null
@@ -1625,6 +1672,10 @@ public class MainActivity extends Activity {
 
     private void onAppTap(Item item) {
         if (item == null || !appScreenVisible) return;
+        if (appListRefreshRunning || rootIndexingInProgress) {
+            if (scanStatus != null) scanStatus.setText("INDEXING ALL APPS  •  READY SOON");
+            return;
+        }
         String previousPackage = selectedItem == null ? null : selectedItem.pkg;
         String previousProvider = selectedProvider;
         boolean previousManualChoice = selectedProviderManuallyChosen;
