@@ -1605,7 +1605,9 @@ public class MainActivity extends Activity {
         Map<String, String> records = store.getForPackage(item.pkg);
         for (String provider : Provider.ORDERED) {
             String record = records.get(provider);
-            if (item.rootProviders.contains(provider) || hasExtractedIdentifier(provider, record)) {
+            boolean hasProviderRecord = !Provider.ADJUST.equals(provider)
+                    && hasExtractedIdentifier(provider, record);
+            if (item.rootProviders.contains(provider) || hasProviderRecord) {
                 confirmed.add(provider);
             }
         }
