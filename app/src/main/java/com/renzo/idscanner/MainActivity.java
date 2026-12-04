@@ -1394,12 +1394,16 @@ public class MainActivity extends Activity {
                 lastRootDiagnostic = report.diagnostic.toUpperCase();
             }
 
-            // Refresh provider-detection markers, but retain the last valid ID record
-            // when this best-effort read cannot find a replacement. A new record overwrites it.
-            for (String pkg : packages) {
-                store.clearRootProviders(pkg);
-                Item item = findInList(loaded, pkg);
-                if (item != null) item.rootProviders = new ArrayList<>();
+            // Replace old file markers only after a complete scan. If the three-second
+            // deadline stops the shell early, keep prior evidence and add any new partial hits.
+            boolean partialScan = !TextUtils.isEmpty(report.diagnostic)
+                    && report.diagnostic.startsWith("Root command ended early");
+            if (!partialScan) {
+                for (String pkg : packages) {
+                    store.clearRootProviders(pkg);
+                    Item item = findInList(loaded, pkg);
+                    if (item != null) item.rootProviders = new ArrayList<>();
+                }
             }
             for (Map.Entry<String, Set<String>> entry : report.providersByPackage.entrySet()) {
                 Item item = findInList(loaded, entry.getKey());
