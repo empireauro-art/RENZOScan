@@ -38,8 +38,15 @@ public final class RootAttributionScannerTest {
                         report.recordsByPackage.get("com.example.game").get(Provider.SINGULAR)),
                 "Singular SDID, install ID, and optional AIFA should remain separate in storage");
 
+        RootAttributionScanner.Report partial = RootAttributionScanner.parseOutput(
+                "RENZO_ROOT_OK\\nRENZO_DATA\\tcom.example.partial\\tsingular\\tpartial-sdid-12345678|partial-install-12345678|\\n",
+                124);
+        check(partial.rootAvailable
+                        && partial.recordsByPackage.containsKey("com.example.partial"),
+                "complete records emitted before the shell timeout must be retained");
+
         RootAttributionScanner.Report denied = RootAttributionScanner.parseOutput(
-                "RENZO_ROOT_DENIED\n", 77);
+                "RENZO_ROOT_DENIED\\n", 77);
         check(!denied.rootAvailable, "denied root must not be reported as available");
 
         String command = RootAttributionScanner.buildCommand(
