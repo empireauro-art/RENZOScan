@@ -59,9 +59,9 @@ final class SelectionExport {
         return values == null ? null : nonEmpty(values[0]);
     }
 
+    /** Adjust's RENZO export is the device GAID only; an internal Adjust adid is not required. */
     static String buildAdjust(String gaid, String record) {
-        String id = adjustId(record);
-        return nonEmpty(gaid) == null || id == null ? null : gaid + "|" + id;
+        return nonEmpty(gaid);
     }
 
     private static String[] fields(String record) {
