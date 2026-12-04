@@ -178,58 +178,37 @@ public class MainActivity extends Activity {
 
     private void showBrandIntro() {
         FrameLayout intro = new FrameLayout(this);
-        intro.setBackgroundColor(Color.TRANSPARENT);
+        intro.setBackgroundColor(BLACK);
         host.addView(intro, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout brand = new LinearLayout(this);
         brand.setOrientation(LinearLayout.VERTICAL);
         brand.setGravity(Gravity.CENTER);
-        brand.setPadding(dp(18), dp(18), dp(18), dp(18));
+        brand.setPadding(dp(14), dp(18), dp(14), dp(18));
         intro.addView(brand, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.ic_launcher);
+        logo.setImageResource(R.drawable.renzo_aura_logo);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(104), dp(104));
-        logoLp.bottomMargin = dp(12);
+        logo.setAdjustViewBounds(true);
+        logo.setElevation(dp(8));
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(292), dp(292));
+        logoLp.bottomMargin = dp(8);
         brand.addView(logo, logoLp);
-
-        TextView heading = new TextView(this);
-        heading.setText("RENZO ID");
-        heading.setTextColor(WHITE);
-        heading.setTextSize(25);
-        heading.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
-        heading.setLetterSpacing(0.15f);
-        heading.setGravity(Gravity.CENTER);
-        brand.addView(heading);
-
-        TextView sub = new TextView(this);
-        sub.setText("IDENTIFIER SCANNER");
-        sub.setTextColor(0xFFE0BD4F);
-        sub.setTextSize(8.5f);
-        sub.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        sub.setLetterSpacing(0.30f);
-        sub.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(25));
-        brand.addView(sub, subLp);
-
-        View divider = new View(this);
-        divider.setBackground(rounded(0x99D4AF37, Color.TRANSPARENT, dp(1)));
-        LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(dp(190), dp(1));
-        lineLp.topMargin = dp(12);
-        brand.addView(divider, lineLp);
 
         SignatureRevealView signature = new SignatureRevealView(this);
         LinearLayout.LayoutParams signatureLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(76));
-        signatureLp.topMargin = dp(10);
+        signatureLp.topMargin = dp(6);
         brand.addView(signature, signatureLp);
 
         intro.setAlpha(0f);
+        logo.setScaleX(0.94f);
+        logo.setScaleY(0.94f);
         intro.animate().alpha(1f).setDuration(480).start();
+        logo.animate().scaleX(1f).scaleY(1f).setDuration(720).start();
         intro.postDelayed(() -> {
             if (isFinishing() || isDestroyed()) return;
             intro.animate().alpha(0f).setDuration(360).withEndAction(() -> {
