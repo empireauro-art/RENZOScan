@@ -43,7 +43,11 @@ public final class SelectionExportTest {
         check(SelectionExport.buildSingular(gaid, "|singular-install-002|") == null,
                 "Singular Full Export must not substitute Install ID for missing SDID");
         check("adjust-adid-01".equals(SelectionExport.adjustId("adjust-adid-01")),
-                "Adjust advertising ID should be parsed");
+                "Adjust advertising ID parser should remain compatible");
+        check(gaid.equals(SelectionExport.buildAdjust(gaid, null)),
+                "Adjust Full Export must contain the device GAID without requiring an internal adid");
+        check(SelectionExport.buildAdjust(null, "adjust-adid-01") == null,
+                "Adjust export must not substitute an internal adid when device GAID is unavailable");
 
         System.out.println("SelectionExportTest: OK");
     }
