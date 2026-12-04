@@ -57,12 +57,10 @@ final class RootAttributionScanner {
             }, "renzo-root-check");
             reader.setDaemon(true);
             reader.start();
-            if (!waitForProcess(process, 8000)) {
-                process.destroy();
-                reader.interrupt();
-                return false;
-            }
-            reader.join(500);
+            // Root managers may show an approval prompt. Wait for the user's decision;
+            // don't reject a valid Root grant because an arbitrary 8-second timer expired.
+            process.waitFor();
+            reader.join();
             return process.exitValue() == 0 && "0".contentEquals(result);
         } catch (IOException | InterruptedException | SecurityException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
