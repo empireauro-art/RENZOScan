@@ -98,22 +98,17 @@ final class RootAttributionScanner {
         reader.setDaemon(true);
         reader.start();
 
-        boolean finished;
         try {
-            finished = waitForProcess(process, deepScan ? 12000 : 3000);
+            // This is background work. Do not turn a slow device into an extraction failure
+            // with an arbitrary 3/12-second deadline. The caller can cancel the worker; an
+            // interrupt forcibly terminates su and its shell process.
+            process.waitFor();
+            reader.join();
         } catch (InterruptedException e) {
             process.destroyForcibly();
             reader.interrupt();
             throw e;
         }
-        if (!finished) {
-            process.destroyForcibly();
-            reader.interrupt();
-            return new Report(false, Collections.emptyMap(), Collections.emptyMap(),
-                    0, deepScan ? "Root fallback scan timed out after 12 seconds"
-                            : "Root quick scan timed out after 3 seconds", null);
-        }
-        reader.join(1000);
         return parseOutput(output.toString(), process.exitValue());
     }
 
