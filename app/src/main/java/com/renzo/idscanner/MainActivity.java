@@ -1098,13 +1098,8 @@ public class MainActivity extends Activity {
                     item.label = String.valueOf(ri.loadLabel(pm));
                     // Defer potentially slow icon decoding until after app names render.
                     item.icon = pm.getDefaultActivityIcon();
-                    // A changed APK can ship a different attribution SDK. Discard cached
-                    // provider records from the previous installation version so the UI
-                    // cannot keep showing the old SDK after UPDATE APPS.
-                    if (old != null) {
-                        store.clearRootProviders(pkg);
-                        store.clearProviderRecords(pkg);
-                    }
+                    // UPDATE APPS is list-only. Preserve previously extracted identifier
+                    // values and root evidence; the selected-app scan can refresh them later.
                     List<String> cachedProviders = readSdkScanCache(pkg, item.firstInstallTime, packageUpdateTime);
                     item.detectedProviders = cachedProviders == null
                             ? Collections.emptyList() : cachedProviders;
