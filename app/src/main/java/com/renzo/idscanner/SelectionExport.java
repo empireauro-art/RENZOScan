@@ -31,7 +31,7 @@ final class SelectionExport {
         return gaid + "|" + id + "|" + aid + "|" + ua;
     }
 
-    /** Singular record format is SDID|Install ID. Full Export is exactly GAID|SDID. */
+    /** Singular record format is SDID|Install ID|AIFA. Full Export is exactly GAID|SDID. */
     static String singularSdid(String record) {
         String[] values = providerFields(record);
         return values == null ? null : nonEmpty(values[0]);
