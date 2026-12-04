@@ -969,6 +969,13 @@ public class MainActivity extends Activity {
             return;
         }
 
+        // UPDATE APPS supersedes any one-game extraction so it cannot run beside
+        // the new all-app root sweep.
+        selectionGeneration++;
+        Future<?> previousSelection = activeSelectionTask;
+        if (previousSelection != null) previousSelection.cancel(true);
+        activeSelectionTask = null;
+
         appListRefreshRunning = true;
         if (updateAppsButton != null) {
             updateAppsButton.setEnabled(true);
@@ -1230,6 +1237,7 @@ public class MainActivity extends Activity {
                         applyTileVisual(item.pkg, selectedItem != null
                                 && item.pkg.equals(selectedItem.pkg));
                     }
+                    if (selectedItem != null) renderSelection();
                     if (!TextUtils.isEmpty(gaidValue)) {
                         gaidCard.value.setText(gaidValue);
                         gaidCard.value.setTextColor(0xFFD4AF37);
@@ -1248,6 +1256,12 @@ public class MainActivity extends Activity {
     /** A list refresh never calls this method. Every app tap requests a fresh ID read. */
     private void startSelectedAppScan(Item item, long requestId) {
         if (item == null || !appScreenVisible) return;
+
+        // Cancel any older one-game task before deciding whether this selection has
+        // already been covered by the all-app startup/update sweep.
+        Future<?> previousTask = activeSelectionTask;
+        if (previousTask != null) previousTask.cancel(true);
+        activeSelectionTask = null;
 
         // The launch/update sweep has already read this package's IDs. Selection is
         // now presentation-only: never start another su process or re-open the APK.
@@ -1275,12 +1289,6 @@ public class MainActivity extends Activity {
         final String providerForRootScan = selectedProvider;
         final boolean dexAlreadyScanned = item.scanComplete;
         final List<String> cachedDetection = new ArrayList<>(item.detectedProviders);
-
-        // Cancel the previous selection immediately. RootAttributionScanner reacts to
-        // interruption by terminating its su process, so a stale 25-second read cannot
-        // hold the single worker and delay the user's newest tap.
-        Future<?> previousTask = activeSelectionTask;
-        if (previousTask != null) previousTask.cancel(true);
 
         activeSelectionTask = selectionWorker.submit(() -> {
             if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
