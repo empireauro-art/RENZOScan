@@ -100,8 +100,12 @@ final class RootAttributionScanner {
             // This is background work. Do not turn a slow device into an extraction failure
             // with an arbitrary 3/12-second deadline. The caller can cancel the worker; an
             // interrupt forcibly terminates su and its shell process.
-            process.waitFor();
-            reader.join();
+            boolean finished = waitForProcess(process, 3000L);
+            if (!finished) {
+                process.destroyForcibly();
+                process.waitFor();
+            }
+            reader.join(500L);
         } catch (InterruptedException e) {
             process.destroyForcibly();
             reader.interrupt();
@@ -196,9 +200,9 @@ final class RootAttributionScanner {
         sh.append("xml_value() { f=\"$1\"; k=\"$2\"; [ -f \"$f\" ] || return; sed -n \"s/.*name=\\\"$k\\\">\\\\([^<]*\\\\)<.*/\\\\1/p\" \"$f\" 2>/dev/null | head -n 1; }\n");
         sh.append("first_value() { f=\"$1\"; shift; v=''; for k in \"$@\"; do v=$(xml_value \"$f\" \"$k\"); [ -n \"$v\" ] && break; done; printf '%s' \"$v\"; }\n");
         sh.append("file_value() { f=\"$1\"; [ -f \"$f\" ] || return; tr -d '\\r\n' < \"$f\" | head -c 256; }\n");
-        sh.append("read_ua_dir() { d=\"$1\"; [ -d \"$d\" ] || return; find \"$d\" -maxdepth 4 -type f -size -16M -exec grep -ahoE 'Mozilla/5\\.0[^<\"]*' {} + 2>/dev/null | head -n 1; }\n");
+        sh.append("read_ua_dir() { d=\"$1\"; [ -d \"$d\" ] || return; timeout 2s find \"$d\" -maxdepth 3 -type f -size -1M -exec grep -ahoE 'Mozilla/5\\.0[^<\"]*' {} + 2>/dev/null | head -n 1; }\n");
         sh.append("build_device_ua() { rel=$(getprop ro.build.version.release); model=$(getprop ro.product.model); bid=$(getprop ro.build.id); wv=$(dumpsys webviewupdate 2>/dev/null | grep -oE '[0-9]+(\\.[0-9A-Za-z_-]+){2,3}' | head -n 1); for wp in com.google.android.webview com.android.webview com.google.android.chrome; do [ -n \"$wv\" ] && break; wv=$(dumpsys package \"$wp\" 2>/dev/null | grep -m1 -oE 'versionName=[0-9]+(\\.[0-9A-Za-z_-]+)+' | cut -d= -f2); done; [ -n \"$rel\" ] && [ -n \"$model\" ] && [ -n \"$bid\" ] && [ -n \"$wv\" ] || return; printf 'Mozilla/5.0 (Linux; Android %s; %s Build/%s; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/%s Mobile Safari/537.36' \"$rel\" \"$model\" \"$bid\" \"$wv\"; }\n");
-        sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"($keys)[^[:alnum:]]{0,24}[A-Za-z0-9._:-]{8,128}\"; find \"$d\" -maxdepth 4 -type f -size -16M \\( -name '*.xml' -o -name '*.json' -o -name '*.txt' -o -name '*.db' -o -name '*.sqlite' \\) -exec grep -haoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E \"s/^($keys)[^[:alnum:]]*//\"; }\n");
+        sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"($keys)[^[:alnum:]]{0,24}[A-Za-z0-9._:-]{8,128}\"; timeout 2s find \"$d\" -maxdepth 3 -type f -size -1M \\( -name '*.xml' -o -name '*.json' -o -name '*.txt' -o -name '*.db' -o -name '*.sqlite' \\) -exec grep -haoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E \"s/^($keys)[^[:alnum:]]*//\"; }\n");
         sh.append("device_gaid=$(first_value \"$GMS_DATA_ROOT/shared_prefs/adid_settings.xml\" adid_key advertising_id)\n");
         sh.append("if [ -z \"$device_gaid\" ]; then device_gaid=$(first_value \"$USER_DATA_ROOT/com.google.android.gms/shared_prefs/adid_settings.xml\" adid_key advertising_id); fi\n");
         sh.append("if [ -z \"$device_gaid\" ]; then device_gaid=$(settings get secure advertising_id 2>/dev/null | tr -d '\\r\\n'); fi\n");
@@ -255,6 +259,13 @@ final class RootAttributionScanner {
         sh.append("    [ -n \"$singular_gaid\" ] || singular_gaid=$(first_value \"$sf\" aifa gaid)\n");
         sh.append("    if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
         sh.append("  done\n");
+        sh.append("  for sf in \"$data/no_backup/\"*.xml \"$user_data/no_backup/\"*.xml; do\n");
+        sh.append("    [ -f \"$sf\" ] || continue\n");
+        sh.append("    [ -n \"$singular_sdid\" ] || singular_sdid=$(first_value \"$sf\" sdid singular-id singular_device_id singularDeviceId singular_sdid custom_user_id)\n");
+        sh.append("    [ -n \"$singular_install\" ] || singular_install=$(first_value \"$sf\" install_id singular_install_id singularInstallId installId siid first_install_id)\n");
+        sh.append("    [ -n \"$singular_gaid\" ] || singular_gaid=$(first_value \"$sf\" aifa gaid)\n");
+        sh.append("    if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
+        sh.append("  done\n");
 
         if (deepScan) {
         // Files/no_backup use bounded scans; databases are restricted to Singular's event-queue files.
@@ -264,8 +275,8 @@ final class RootAttributionScanner {
         sh.append("  done\n");
         sh.append("  for dbdir in \"$data/databases\" \"$user_data/databases\"; do\n");
         sh.append("    if [ -d \"$dbdir\" ]; then\n");
-        sh.append("      if [ -z \"$singular_sdid\" ]; then singular_sdid=$(find \"$dbdir\" -maxdepth 4 -type f -name 'singular*' -size -16M -exec grep -haoE '(sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|custom_user_id)[^[:alnum:]]{0,24}[A-Za-z0-9._:-]{8,128}' {} + 2>/dev/null | head -n 1 | sed -E 's/^(sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|custom_user_id)[^[:alnum:]]*//'); fi\n");
-        sh.append("      if [ -z \"$singular_install\" ]; then singular_install=$(find \"$dbdir\" -maxdepth 4 -type f -name 'singular*' -size -16M -exec grep -haoE '(install_id|singular_install_id|singularInstallId|installId|siid|first_install_id)[^[:alnum:]]{0,24}[A-Za-z0-9._:-]{8,128}' {} + 2>/dev/null | head -n 1 | sed -E 's/^(install_id|singular_install_id|singularInstallId|installId|siid|first_install_id)[^[:alnum:]]*//'); fi\n");
+        sh.append("      if [ -z \"$singular_sdid\" ]; then singular_sdid=$(timeout 2s find \"$dbdir\" -maxdepth 3 -type f -name 'singular*' -size -1M -exec grep -haoE '(sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|custom_user_id)[^[:alnum:]]{0,24}[A-Za-z0-9._:-]{8,128}' {} + 2>/dev/null | head -n 1 | sed -E 's/^(sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|custom_user_id)[^[:alnum:]]*//'); fi\n");
+        sh.append("      if [ -z \"$singular_install\" ]; then singular_install=$(timeout 2s find \"$dbdir\" -maxdepth 3 -type f -name 'singular*' -size -1M -exec grep -haoE '(install_id|singular_install_id|singularInstallId|installId|siid|first_install_id)[^[:alnum:]]{0,24}[A-Za-z0-9._:-]{8,128}' {} + 2>/dev/null | head -n 1 | sed -E 's/^(install_id|singular_install_id|singularInstallId|installId|siid|first_install_id)[^[:alnum:]]*//'); fi\n");
         sh.append("    fi\n");
         sh.append("  done\n");
         }
@@ -324,7 +335,9 @@ final class RootAttributionScanner {
         }
         if (!root && diagnostic.isEmpty()) {
             diagnostic = exitCode == 0 ? "Root shell did not confirm UID 0" : "Root command failed";
+        } else if (root && exitCode != 0) {
+            diagnostic = "Root command ended early; partial scan results retained";
         }
-        return new Report(root && exitCode == 0, providers, records, scanned, diagnostic, deviceGaid);
+        return new Report(root, providers, records, scanned, diagnostic, deviceGaid);
     }
 }
