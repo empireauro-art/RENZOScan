@@ -38,6 +38,7 @@ import android.widget.Toast;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -105,6 +106,13 @@ public class MainActivity extends Activity {
     // Serialize extraction; each new tap supersedes stale queued selection results.
     private final ExecutorService selectionWorker = Executors.newSingleThreadExecutor();
     private volatile Future<?> activeSelectionTask;
+    // Catalog and APK SDK classification run while the branded intro is playing.
+    private Future<List<Item>> startupCatalogTask;
+    private volatile boolean startupPreparationRunning;
+    private volatile boolean rootIndexingInProgress;
+    private volatile boolean rootIndexComplete;
+    private final Set<String> rootIndexedPackages =
+            Collections.synchronizedSet(new HashSet<>());
     private final List<Item> items = new ArrayList<>();
     private final Map<String, AppTile> appTiles = new HashMap<>();
     private String lastVisualSelectionPackage;
@@ -162,8 +170,9 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(host);
 
-        // Play the brief Team Cashauro signature entrance on every app launch.
-        // The scanner and root gate follow immediately after the light animation.
+        // Enumerate launcher apps and classify their APK SDKs during the intro.
+        // Root will sweep all app data in one batch immediately after the root check.
+        preloadStartupCatalog();
         showBrandIntro();
     }
 
@@ -287,6 +296,149 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void preloadStartupCatalog() {
+        Map<String, Item> previous = new HashMap<>();
+        for (Item item : items) previous.put(item.pkg, item);
+        startupCatalogTask = appListWorker.submit(() -> {
+            List<Item> loaded = queryLauncherApps(previous);
+            int total = loaded.size();
+            int completed = 0;
+            for (Item item : loaded) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedException("Startup catalog cancelled");
+                }
+                if (!item.scanComplete) {
+                    List<String> providers;
+                    try {
+                        providers = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
+                    } catch (RuntimeException error) {
+                        providers = Collections.emptyList();
+                    }
+                    item.detectedProviders = new ArrayList<>(providers);
+                    item.scanComplete = true;
+                    writeSdkScanCache(item.pkg, item.firstInstallTime,
+                            item.lastUpdateTime, providers);
+                }
+                completed++;
+                final int progress = completed;
+                runOnUiThread(() -> {
+                    if (rootGateVisible && gateStatus != null) {
+                        gateStatus.setText("PREPARING APP INDEX  •  "
+                                + progress + "/" + total);
+                    }
+                });
+            }
+            return loaded;
+        });
+    }
+
+    private void prepareInitialCatalog(boolean withRoot) {
+        if (startupPreparationRunning) return;
+        startupPreparationRunning = true;
+        rootIndexingInProgress = withRoot;
+        if (gateCheckButton != null) {
+            gateCheckButton.setEnabled(false);
+            gateCheckButton.setText(withRoot ? "INDEXING ALL APPS…" : "PREPARING APPS…");
+        }
+        if (gateContinueButton != null) gateContinueButton.setVisibility(View.GONE);
+        if (gateStatus != null) {
+            gateStatus.setText(withRoot
+                    ? "SCANNING ALL INSTALLED APPS AND IDS…"
+                    : "CLASSIFYING ALL INSTALLED APPS…");
+        }
+
+        workers.execute(() -> {
+            List<Item> prepared = null;
+            try {
+                Future<List<Item>> task = startupCatalogTask;
+                if (task == null) {
+                    Map<String, Item> previous = new HashMap<>();
+                    prepared = queryLauncherApps(previous);
+                    classifyApps(prepared);
+                } else {
+                    prepared = task.get();
+                }
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+            } catch (Exception error) {
+                lastRootDiagnostic = "APP CATALOG FAILED  •  " + error.getClass().getSimpleName();
+            }
+
+            boolean rootReady = false;
+            if (prepared != null && withRoot && !Thread.currentThread().isInterrupted()) {
+                rootReady = indexRootForAllApps(prepared);
+            }
+
+            final List<Item> result = prepared;
+            final boolean indexed = rootReady;
+            runOnUiThread(() -> {
+                startupPreparationRunning = false;
+                rootIndexingInProgress = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (!rootGateVisible) return;
+                if (result == null) {
+                    if (gateStatus != null) gateStatus.setText("APP INDEX FAILED  •  CHECK AGAIN");
+                    if (gateCheckButton != null) {
+                        gateCheckButton.setEnabled(true);
+                        gateCheckButton.setText("RETRY INDEX");
+                    }
+                    if (gateContinueButton != null) gateContinueButton.setVisibility(View.VISIBLE);
+                    return;
+                }
+                rootGateVisible = false;
+                showMainScreen(result, indexed);
+            });
+        });
+    }
+
+    private void classifyApps(List<Item> snapshot) throws InterruptedException {
+        for (Item item : snapshot) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            if (item.scanComplete) continue;
+            List<String> providers;
+            try {
+                providers = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
+            } catch (RuntimeException error) {
+                providers = Collections.emptyList();
+            }
+            item.detectedProviders = new ArrayList<>(providers);
+            item.scanComplete = true;
+            writeSdkScanCache(item.pkg, item.firstInstallTime, item.lastUpdateTime, providers);
+        }
+    }
+
+    private boolean indexRootForAllApps(List<Item> snapshot) {
+        List<String> packages = new ArrayList<>();
+        for (Item item : snapshot) packages.add(item.pkg);
+
+        // One su process scans all installed package data in a single shell traversal.
+        boolean directPass = runRootExtraction(snapshot, packages, "all", false);
+        if (!directPass) {
+            rootIndexComplete = false;
+            return false;
+        }
+
+        List<String> deepFallbackPackages = new ArrayList<>();
+        for (Item item : snapshot) {
+            boolean hasAppsFlyer = item.detectedProviders.contains(Provider.APPSFLYER)
+                    || item.rootProviders.contains(Provider.APPSFLYER);
+            boolean hasSingular = item.detectedProviders.contains(Provider.SINGULAR)
+                    || item.rootProviders.contains(Provider.SINGULAR);
+            if ((hasAppsFlyer && needsDeepProviderFallback(item.pkg, Provider.APPSFLYER))
+                    || (hasSingular && needsDeepProviderFallback(item.pkg, Provider.SINGULAR))) {
+                deepFallbackPackages.add(item.pkg);
+            }
+        }
+        if (!deepFallbackPackages.isEmpty()) {
+            runRootExtraction(snapshot, deepFallbackPackages, "all", true);
+        }
+
+        rootIndexedPackages.clear();
+        rootIndexedPackages.addAll(packages);
+        rootIndexComplete = true;
+        return true;
+    }
+
     private void showRootGate() {
         rootGateVisible = true;
         appScreenVisible = false;
@@ -335,9 +487,8 @@ public class MainActivity extends Activity {
         gateContinueButton = gateButton("OPEN WITHOUT ROOT", false);
         gateContinueButton.setVisibility(View.GONE);
         gateContinueButton.setOnClickListener(v -> {
-            rootGateVisible = false;
             state.edit().putBoolean(ROOT_VERIFIED, false).apply();
-            showMainScreen();
+            prepareInitialCatalog(false);
         });
         LinearLayout.LayoutParams continueLp = gateButtonParams();
         continueLp.topMargin = dp(10);
@@ -388,8 +539,7 @@ public class MainActivity extends Activity {
                 if (!rootGateVisible || isFinishing() || isDestroyed()) return;
                 if (hasRoot) {
                     state.edit().putBoolean(ROOT_VERIFIED, true).apply();
-                    rootGateVisible = false;
-                    showMainScreen();
+                    prepareInitialCatalog(true);
                 } else {
                     state.edit().putBoolean(ROOT_VERIFIED, false).apply();
                     if (gateStatus != null) gateStatus.setText("ROOT NOT FOUND  •  ACCESS DENIED OR UNAVAILABLE");
@@ -404,6 +554,10 @@ public class MainActivity extends Activity {
     }
 
     private void showMainScreen() {
+        showMainScreen(null, false);
+    }
+
+    private void showMainScreen(List<Item> preparedItems, boolean rootIndexed) {
         appScreenVisible = true;
         host.removeViews(1, Math.max(0, host.getChildCount() - 1));
         ScrollView scroll = new ScrollView(this);
@@ -430,8 +584,24 @@ public class MainActivity extends Activity {
         buildFooter();
 
         fetchGaid();
-        refreshInstalledApps();
-        if (state.getBoolean(ROOT_VERIFIED, false)) fetchGaidFromRoot();
+        if (preparedItems == null) {
+            refreshInstalledApps();
+        } else {
+            items.clear();
+            items.addAll(preparedItems);
+            appCount.setText(items.size() + " APPS");
+            rebuildGrid();
+            renderSelection();
+            loadAppIconsInBackground(preparedItems);
+            if (scanStatus != null) {
+                scanStatus.setText(rootIndexed
+                        ? "ALL APPS ROOT-INDEXED  •  IDS READY"
+                        : "ALL APPS SDK-INDEXED  •  ROOT UNAVAILABLE");
+            }
+        }
+        if (state.getBoolean(ROOT_VERIFIED, false) && TextUtils.isEmpty(gaidValue)) {
+            fetchGaidFromRoot();
+        }
     }
 
     private void buildHeader() {
