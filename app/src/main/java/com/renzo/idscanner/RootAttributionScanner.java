@@ -97,9 +97,9 @@ final class RootAttributionScanner {
         reader.start();
 
         try {
-            // This is background work. Do not turn a slow device into an extraction failure
-            // with an arbitrary 3/12-second deadline. The caller can cancel the worker; an
-            // interrupt forcibly terminates su and its shell process.
+            // Bound each selected-app su command to three seconds. On timeout, terminate
+            // the process and parse any complete records already emitted. User cancellation
+            // interrupts this wait and forcibly terminates the process as well.
             boolean finished = waitForProcess(process, 3000L);
             if (!finished) {
                 process.destroyForcibly();
