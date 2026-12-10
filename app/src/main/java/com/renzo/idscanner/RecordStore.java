@@ -24,8 +24,9 @@ final class RecordStore {
                 || !RecordFormat.isValidExportRecord(record)) return false;
         String key = pkg + SEP + provider;
         String old = prefs.getString(key, null);
-        if (record.equals(old)) return true;
-        return prefs.edit().putString(key, record).commit();
+        String merged = ProviderRecordMerger.merge(provider, old, record);
+        if (merged == null || merged.equals(old)) return merged != null;
+        return prefs.edit().putString(key, merged).commit();
     }
 
     String get(String pkg, String provider) {
@@ -62,18 +63,6 @@ final class RecordStore {
         for (String key : prefs.getAll().keySet()) {
             if (key.startsWith(prefix)) editor.remove(key);
         }
-        editor.commit();
-    }
-
-    /** Remove stale provider IDs before a successful fresh root scan is saved. */
-    void clearProviderRecords(String pkg) {
-        if (pkg == null || pkg.isEmpty()) return;
-        SharedPreferences.Editor editor = prefs.edit();
-        for (String provider : Provider.ORDERED) {
-            editor.remove(pkg + SEP + provider);
-        }
-        // Also remove any pre-provider-format record for this package.
-        editor.remove(pkg);
         editor.commit();
     }
 
