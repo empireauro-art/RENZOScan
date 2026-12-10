@@ -294,7 +294,8 @@ final class RootAttributionScanner {
                 }
                 if (line.startsWith("RENZO_DEVICE_GAID\t")) {
                     String[] gaidFields = line.split("\t", 2);
-                    if (gaidFields.length == 2 && !gaidFields[1].isEmpty()) {
+                    if (gaidFields.length == 2
+                            && SingularValueValidator.isValidGaid(gaidFields[1])) {
                         deviceGaid = gaidFields[1];
                     }
                     continue;
