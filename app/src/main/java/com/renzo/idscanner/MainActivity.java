@@ -1329,15 +1329,20 @@ public class MainActivity extends Activity {
 
     private String preferredProvider(Item item) {
         if (item == null) return null;
+        List<String> confirmedProviders = availableProviders(item);
         String savedPrimary = state.getString("primary_provider::" + item.pkg, null);
-        Map<String, String> records = store.getForPackage(item.pkg);
-        if (Provider.isSupported(savedPrimary)
-                && (item.detectedProviders.contains(savedPrimary)
-                || item.rootProviders.contains(savedPrimary)
-                || records.containsKey(savedPrimary))) {
+        Map<String, String> allRecords = store.getForPackage(item.pkg);
+        Map<String, String> confirmedRecords = new LinkedHashMap<>();
+        for (String provider : confirmedProviders) {
+            if (allRecords.containsKey(provider)) {
+                confirmedRecords.put(provider, allRecords.get(provider));
+            }
+        }
+        if (Provider.isSupported(savedPrimary) && confirmedProviders.contains(savedPrimary)) {
             return savedPrimary;
         }
-        return ProviderResolver.preferred(item.detectedProviders, item.rootProviders, records);
+        return ProviderResolver.preferred(
+                item.detectedProviders, item.rootProviders, confirmedRecords);
     }
 
     private boolean runRootExtraction(List<Item> loaded, List<String> packages) {
@@ -1561,10 +1566,13 @@ public class MainActivity extends Activity {
 
     private List<String> availableProviders(Item item) {
         List<String> providers = new ArrayList<>();
-        Map<String, String> records = store.getForPackage(item.pkg);
+        if (item == null) return providers;
+        // Historical IDs are retained in RecordStore, but a saved record alone must never
+        // make an SDK appear in an APK where it is no longer detected.
         for (String provider : Provider.ORDERED) {
-            if (item.detectedProviders.contains(provider) || item.rootProviders.contains(provider)
-                    || records.containsKey(provider)) providers.add(provider);
+            if (item.detectedProviders.contains(provider) || item.rootProviders.contains(provider)) {
+                providers.add(provider);
+            }
         }
         return providers;
     }
