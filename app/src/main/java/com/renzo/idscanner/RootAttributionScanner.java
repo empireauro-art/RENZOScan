@@ -182,6 +182,7 @@ final class RootAttributionScanner {
         sh.append("file_value() { f=\"$1\"; [ -f \"$f\" ] || return; tr -d '\\r\n' < \"$f\" | head -c 256; }\n");
         sh.append("read_ua_dir() { d=\"$1\"; [ -d \"$d\" ] || return; find \"$d\" -maxdepth 4 -type f -size -16M -exec grep -ahoE 'Mozilla/5\\.0[^<\"]*' {} + 2>/dev/null | head -n 1; }\n");
         sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"(\\\"?($keys)\\\"?|name=[\\\"']?($keys)[\\\"']?)[[:space:]]*[=:>][[:space:]]*[\\\"']?[A-Za-z0-9._:-]{8,128}\"; find \"$d\" -maxdepth 4 -type f -size -16M -exec grep -ahoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E \"s/^(\\\"?($keys)\\\"?|name=[\\\"']?($keys)[\\\"']?)[[:space:]]*[=:>][[:space:]]*[\\\"']?//\"; }\n");
+        sh.append("sqlite_column_value() { db=\"$1\"; keys=\"$2\"; command -v sqlite3 >/dev/null 2>&1 || return; [ -f \"$db\" ] || return; tables=$(sqlite3 \"$db\" \"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';\" 2>/dev/null); for table in $tables; do printf '%s' \"$table\" | grep -qE '^[A-Za-z0-9_]+$' || continue; cols=$(sqlite3 \"$db\" \"PRAGMA table_info(\\\"$table\\\");\" 2>/dev/null | cut -d '|' -f 2); for col in $cols; do printf '%s' \"$col\" | grep -qE '^[A-Za-z0-9_]+$' || continue; lower=$(printf '%s' \"$col\" | tr '[:upper:]' '[:lower:]'); case \"|$keys|\" in *\"|$lower|\"*) ;; *) continue ;; esac; if [ \"$lower\" = 'device_id' ]; then case \"$db/$table\" in *singular*|*Singular*|*session*|*Session*) ;; *) continue ;; esac; fi; value=$(sqlite3 \"$db\" \"SELECT CAST(\\\"$col\\\" AS TEXT) FROM \\\"$table\\\" WHERE \\\"$col\\\" IS NOT NULL AND CAST(\\\"$col\\\" AS TEXT) != '' LIMIT 1;\" 2>/dev/null | head -n 1); [ -n \"$value\" ] && { printf '%s' \"$value\"; return; }; done; done; }\n");
         sh.append("grep_singular_device_id() { d=\"$1\"; [ -d \"$d\" ] || return; pat='(device_id)[[:space:]]*[=:>][[:space:]]*\"?[A-Za-z0-9._:-]{8,128}'; find \"$d\" -maxdepth 4 -type f -iname '*singular*' -size -16M -exec grep -ahoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E 's/^[^:=>]*[=:>][[:space:]]*\"?//'; }\n");
         sh.append("device_gaid=$(first_value \"$GMS_DATA_ROOT/shared_prefs/adid_settings.xml\" adid_key advertising_id)\n");
         sh.append("if [ -z \"$device_gaid\" ]; then device_gaid=$(first_value \"$USER_DATA_ROOT/com.google.android.gms/shared_prefs/adid_settings.xml\" adid_key advertising_id); fi\n");
@@ -207,7 +208,7 @@ final class RootAttributionScanner {
         // Only collect AID and WebView fingerprint after an AppsFlyer ID is actually found.
         sh.append("  if [ \"$af_found\" = 1 ] || [ -n \"$af_id\" ]; then printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"; fi\n");
         sh.append("  if [ -n \"$af_id\" ]; then\n");
-        // FULL EXPORT AID: per-app SSAID -> androidIdCached -> secure Android ID fallback.
+        // FULL EXPORT AID: only this app's SSAID or its own androidIdCached value.
         sh.append("    app_android_id=$(grep -F \"package=\\\"$pkg\\\"\" \"$SSAID_FILE\" 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1)\n");
         sh.append("    [ -n \"$app_android_id\" ] || app_android_id=$(clean_value \"$af_cached\")\n");
         // WebView/cache traversal and dumpsys are reserved for the fallback pass.
@@ -244,6 +245,9 @@ final class RootAttributionScanner {
         sh.append("    if command -v sqlite3 >/dev/null 2>&1; then\n");
         sh.append("      for db in \"$dbdir\"/*.db \"$dbdir\"/*.sqlite \"$dbdir\"/*.sqlite3; do\n");
         sh.append("        [ -f \"$db\" ] || continue\n");
+        sh.append("        if [ -z \"$singular_sdid\" ]; then singular_sdid=$(sqlite_column_value \"$db\" 'sdid|singular-id|singular_device_id|singulardeviceid|singular_sdid|singular.sdid'); fi\n");
+        sh.append("        if [ -z \"$singular_install\" ]; then singular_install=$(sqlite_column_value \"$db\" 'install_id|singular_install_id|singularinstallid|installid|siid|first_install_id|singular.install_id'); fi\n");
+        sh.append("        if [ -z \"$singular_gaid\" ]; then singular_gaid=$(sqlite_column_value \"$db\" 'aifa|gaid|advertising_id|google_aid'); fi\n");
         sh.append("        if [ -z \"$singular_sdid\" ]; then singular_sdid=$(sqlite3 \"$db\" \".dump\" 2>/dev/null | grep -aoE '(\"?(sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|singular\\.sdid)\"?)[[:space:]]*[=:>][[:space:]]*\"?[A-Za-z0-9._:-]{8,128}' | head -n 1 | sed -E 's/^[^:=>]*[=:>][[:space:]]*\"?//'); fi\n");
         sh.append("        if [ -z \"$singular_install\" ]; then singular_install=$(sqlite3 \"$db\" \".dump\" 2>/dev/null | grep -aoE '(\"?(install_id|singular_install_id|singularInstallId|installId|siid|first_install_id|singular\\.install_id)\"?)[[:space:]]*[=:>][[:space:]]*\"?[A-Za-z0-9._:-]{8,128}' | head -n 1 | sed -E 's/^[^:=>]*[=:>][[:space:]]*\"?//'); fi\n");
         sh.append("      done\n");
