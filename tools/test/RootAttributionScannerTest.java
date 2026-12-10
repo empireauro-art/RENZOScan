@@ -79,7 +79,8 @@ public final class RootAttributionScannerTest {
                         && command.contains("advertising_id") && command.contains("google_aid"),
                 "all requested Singular SDID/install ID/GAID keys must be checked");
         check(!command.contains("custom_user_id"), "custom user ID must never be treated as SDID");
-        check(command.contains("grep_singular_device_id") && command.contains("sqlite3"),
+        check(command.contains("grep_singular_device_id") && command.contains("sqlite3")
+                        && command.contains("sqlite_column_value"),
                 "extensionless and SQLite fallback support must be present");
         check(command.contains("-maxdepth 4") && command.contains("-size -16M"),
                 "Singular fallback scan must be bounded to depth four and files below 16 MiB");
