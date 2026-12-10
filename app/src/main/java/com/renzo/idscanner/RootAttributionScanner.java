@@ -212,6 +212,8 @@ final class RootAttributionScanner {
         sh.append("    app_android_id=$(grep -F \"package=\\\"$pkg\\\"\" \"$SSAID_FILE\" 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1)\n");
         sh.append("    [ -n \"$app_android_id\" ] || app_android_id=$(clean_value \"$af_cached\")\n");
         // WebView/cache traversal and dumpsys are reserved for the fallback pass.
+        // Emit the direct AppsFlyer result before slow fallback traversal so timeouts retain it.
+        sh.append("    if [ -n \"$af_id\" ]; then record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
         if (deepScan) {
             sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/app_webview\"); fi\n");
             sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/cache\"); fi\n");
@@ -233,6 +235,8 @@ final class RootAttributionScanner {
         sh.append("    [ -n \"$singular_gaid\" ] || singular_gaid=$(first_value \"$sf\" aifa gaid advertising_id google_aid)\n");
         sh.append("    if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
         sh.append("  done\n");
+        // Emit direct SharedPreferences IDs before searching files and databases.
+        sh.append("    if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ]; then printf 'RENZO_PROVIDER\\t%s\\tsingular\\n' \"$pkg\"; record=\"$(clean_value \"$singular_sdid\")|$(clean_value \"$singular_install\")|$(clean_value \"$singular_gaid\")\"; printf 'RENZO_DATA\\t%s\\tsingular\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
         if (deepScan) {
         // Deep scan every bounded app-private file, including extensionless queues and SQLite sidecars.
         sh.append("  for datadir in \"$data/files\" \"$user_data/files\" \"$data/no_backup\" \"$user_data/no_backup\"; do\n");
