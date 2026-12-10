@@ -17,6 +17,17 @@ public final class ProviderRecordMergerTest {
                 "AppsFlyer partial refresh retains prior AID and UA");
         check(old.equals(ProviderRecordMerger.merge(Provider.SINGULAR, old, "||")),
                 "empty scan preserves previous record");
+
+        String legacyUa = "Mozilla/5.0 (Linux; Android 13; Pixel Build/ABC; wv) "
+                + "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36";
+        String legacyAf = "af-id|cached-aid|app-aid|" + legacyUa;
+        String hiddenUa = ProviderRecordMerger.withoutUnverifiedAppsFlyerUserAgent(legacyAf);
+        check("af-id|cached-aid|app-aid|".equals(hiddenUa),
+                "legacy UA is hidden until its source is verified without deleting the saved record");
+        check(SelectionExport.build("3caf7b4b-e84b-4c2a-911a-26a1fdc192dc", hiddenUa) == null,
+                "Full Export must not include an unverified historical UA");
+        check(ProviderRecordMerger.hasActualAppsFlyerUserAgent(afOld),
+                "newly extracted AppsFlyer UA is eligible for source verification");
         System.out.println("ProviderRecordMergerTest: OK");
     }
     private static void check(boolean result, String message) {
