@@ -4,6 +4,19 @@ package com.renzo.idscanner;
 final class ProviderRecordMerger {
     private ProviderRecordMerger() {}
 
+    static boolean hasActualAppsFlyerUserAgent(String record) {
+        String[] values = record == null ? new String[0] : record.split("\\|", -1);
+        return values.length == 4 && values[3].startsWith("Mozilla/5.0");
+    }
+
+    /** Hides legacy UA data until a current scan has verified its source in app storage. */
+    static String withoutUnverifiedAppsFlyerUserAgent(String record) {
+        String[] values = record == null ? new String[0] : record.split("\\|", -1);
+        if (values.length != 4) return record;
+        values[3] = "";
+        return String.join("|", values);
+    }
+
     static String merge(String provider, String previous, String incoming) {
         if (incoming == null || incoming.isEmpty()) return previous;
         int count = Provider.APPSFLYER.equals(provider) ? 4
