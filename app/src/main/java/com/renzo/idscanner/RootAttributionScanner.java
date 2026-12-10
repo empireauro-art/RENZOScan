@@ -249,7 +249,7 @@ final class RootAttributionScanner {
         sh.append("    if command -v sqlite3 >/dev/null 2>&1; then\n");
         sh.append("      for db in \"$dbdir\"/*.db \"$dbdir\"/*.sqlite \"$dbdir\"/*.sqlite3; do\n");
         sh.append("        [ -f \"$db\" ] || continue\n");
-        sh.append("        if [ -z \"$singular_sdid\" ]; then singular_sdid=$(sqlite_column_value \"$db\" 'sdid|singular-id|singular_device_id|singulardeviceid|singular_sdid|singular.sdid'); fi\n");
+        sh.append("        if [ -z \"$singular_sdid\" ]; then singular_sdid=$(sqlite_column_value \"$db\" 'sdid|singular-id|singular_device_id|singulardeviceid|singular_sdid|singular.sdid|device_id'); fi\n");
         sh.append("        if [ -z \"$singular_install\" ]; then singular_install=$(sqlite_column_value \"$db\" 'install_id|singular_install_id|singularinstallid|installid|siid|first_install_id|singular.install_id'); fi\n");
         sh.append("        if [ -z \"$singular_gaid\" ]; then singular_gaid=$(sqlite_column_value \"$db\" 'aifa|gaid|advertising_id|google_aid'); fi\n");
         sh.append("        if [ -z \"$singular_sdid\" ]; then singular_sdid=$(sqlite3 \"$db\" \".dump\" 2>/dev/null | grep -aoE '(\"?(sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|singular\\.sdid)\"?)[[:space:]]*[=:>][[:space:]]*\"?[A-Za-z0-9._:-]{8,128}' | head -n 1 | sed -E 's/^[^:=>]*[=:>][[:space:]]*\"?//'); fi\n");
