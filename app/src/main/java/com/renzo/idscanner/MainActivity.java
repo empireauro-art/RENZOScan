@@ -109,10 +109,7 @@ public class MainActivity extends Activity {
     // Catalog and APK SDK classification run while the branded intro is playing.
     private Future<List<Item>> startupCatalogTask;
     private volatile boolean startupPreparationRunning;
-    private volatile boolean rootIndexingInProgress;
-    private volatile boolean rootIndexComplete;
-    private final Set<String> rootIndexedPackages =
-            Collections.synchronizedSet(new HashSet<>());
+    private volatile List<Item> startupCatalogSnapshot;
     private final List<Item> items = new ArrayList<>();
     private final Map<String, AppTile> appTiles = new HashMap<>();
     private String lastVisualSelectionPackage;
@@ -280,6 +277,7 @@ public class MainActivity extends Activity {
         for (Item item : items) previous.put(item.pkg, item);
         startupCatalogTask = appListWorker.submit(() -> {
             List<Item> loaded = queryLauncherApps(previous);
+            startupCatalogSnapshot = new ArrayList<>(loaded);
             int total = loaded.size();
             int completed = 0;
             for (Item item : loaded) {
@@ -314,58 +312,59 @@ public class MainActivity extends Activity {
     private void prepareInitialCatalog(boolean withRoot) {
         if (startupPreparationRunning) return;
         startupPreparationRunning = true;
-        rootIndexingInProgress = withRoot;
         if (gateCheckButton != null) {
             gateCheckButton.setEnabled(false);
-            gateCheckButton.setText(withRoot ? "INDEXING ALL APPS…" : "PREPARING APPS…");
+            gateCheckButton.setText("PREPARING APPS…");
         }
         if (gateContinueButton != null) gateContinueButton.setVisibility(View.GONE);
-        if (gateStatus != null) {
-            gateStatus.setText(withRoot
-                    ? "SCANNING ALL INSTALLED APPS AND IDS…"
-                    : "CLASSIFYING ALL INSTALLED APPS…");
-        }
+        if (gateStatus != null) gateStatus.setText("LOADING APP LIST • ROOT READY");
 
         workers.execute(() -> {
-            List<Item> prepared = null;
+            List<Item> prepared = startupCatalogSnapshot == null
+                    ? null : new ArrayList<>(startupCatalogSnapshot);
             try {
-                Future<List<Item>> task = startupCatalogTask;
-                if (task == null) {
-                    Map<String, Item> previous = new HashMap<>();
-                    prepared = queryLauncherApps(previous);
-                    classifyApps(prepared);
-                } else {
-                    prepared = task.get();
+                // App names and cached SDK labels are prepared during the intro. Do not wait
+                // for every APK DEX scan, and never root-scan all packages before the UI opens.
+                if (prepared == null || prepared.isEmpty()) {
+                    Future<List<Item>> task = startupCatalogTask;
+                    if (task != null) {
+                        try {
+                            task.get(450L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                        } catch (java.util.concurrent.TimeoutException ignored) {
+                            task.cancel(true);
+                        }
+                        if (startupCatalogSnapshot != null) {
+                            prepared = new ArrayList<>(startupCatalogSnapshot);
+                        }
+                    }
+                }
+                if (prepared == null || prepared.isEmpty()) {
+                    prepared = queryLauncherApps(new HashMap<>());
+                    startupCatalogSnapshot = new ArrayList<>(prepared);
                 }
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();
             } catch (Exception error) {
-                lastRootDiagnostic = "APP CATALOG FAILED  •  " + error.getClass().getSimpleName();
-            }
-
-            boolean rootReady = false;
-            if (prepared != null && withRoot && !Thread.currentThread().isInterrupted()) {
-                rootReady = indexRootForAllApps(prepared);
+                lastRootDiagnostic = "APP CATALOG FAILED • " + error.getClass().getSimpleName();
             }
 
             final List<Item> result = prepared;
-            final boolean indexed = rootReady;
             runOnUiThread(() -> {
                 startupPreparationRunning = false;
-                rootIndexingInProgress = false;
-                if (isFinishing() || isDestroyed()) return;
-                if (!rootGateVisible) return;
+                if (isFinishing() || isDestroyed() || !rootGateVisible) return;
                 if (result == null) {
-                    if (gateStatus != null) gateStatus.setText("APP INDEX FAILED  •  CHECK AGAIN");
+                    if (gateStatus != null) gateStatus.setText("APP LIST FAILED • CHECK AGAIN");
                     if (gateCheckButton != null) {
                         gateCheckButton.setEnabled(true);
-                        gateCheckButton.setText("RETRY INDEX");
+                        gateCheckButton.setText("RETRY");
                     }
                     if (gateContinueButton != null) gateContinueButton.setVisibility(View.VISIBLE);
                     return;
                 }
                 rootGateVisible = false;
-                showMainScreen(result, indexed);
+                showMainScreen(result, false);
+                // Continue any missing SDK classification after the main grid is visible.
+                scanProvidersForAllApps(new ArrayList<>(result));
             });
         });
     }
@@ -384,38 +383,6 @@ public class MainActivity extends Activity {
             item.scanComplete = true;
             writeSdkScanCache(item.pkg, item.firstInstallTime, item.lastUpdateTime, providers);
         }
-    }
-
-    private boolean indexRootForAllApps(List<Item> snapshot) {
-        List<String> packages = new ArrayList<>();
-        for (Item item : snapshot) packages.add(item.pkg);
-
-        // One su process scans all installed package data in a single shell traversal.
-        boolean directPass = runRootExtraction(snapshot, packages, "all", false);
-        if (!directPass) {
-            rootIndexComplete = false;
-            return false;
-        }
-
-        List<String> deepFallbackPackages = new ArrayList<>();
-        for (Item item : snapshot) {
-            boolean hasAppsFlyer = item.detectedProviders.contains(Provider.APPSFLYER)
-                    || item.rootProviders.contains(Provider.APPSFLYER);
-            boolean hasSingular = item.detectedProviders.contains(Provider.SINGULAR)
-                    || item.rootProviders.contains(Provider.SINGULAR);
-            if ((hasAppsFlyer && needsDeepProviderFallback(item.pkg, Provider.APPSFLYER))
-                    || (hasSingular && needsDeepProviderFallback(item.pkg, Provider.SINGULAR))) {
-                deepFallbackPackages.add(item.pkg);
-            }
-        }
-        if (!deepFallbackPackages.isEmpty()) {
-            runRootExtraction(snapshot, deepFallbackPackages, "all", true);
-        }
-
-        rootIndexedPackages.clear();
-        rootIndexedPackages.addAll(packages);
-        rootIndexComplete = true;
-        return true;
     }
 
     private void showRootGate() {
@@ -573,9 +540,7 @@ public class MainActivity extends Activity {
             renderSelection();
             loadAppIconsInBackground(preparedItems);
             if (scanStatus != null) {
-                scanStatus.setText(rootIndexed
-                        ? "ALL APPS ROOT-INDEXED  •  IDS READY"
-                        : "ALL APPS SDK-INDEXED  •  ROOT UNAVAILABLE");
+                scanStatus.setText("APP LIST READY • SELECT AN APP TO READ IDS");
             }
         }
         if (state.getBoolean(ROOT_VERIFIED, false) && TextUtils.isEmpty(gaidValue)) {
@@ -1135,7 +1100,6 @@ public class MainActivity extends Activity {
                     // cannot keep showing the old SDK after UPDATE APPS.
                     if (old != null) {
                         store.clearRootProviders(pkg);
-                        store.clearProviderRecords(pkg);
                     }
                     List<String> cachedProviders = readSdkScanCache(pkg, item.firstInstallTime, packageUpdateTime);
                     item.detectedProviders = cachedProviders == null
@@ -1161,74 +1125,48 @@ public class MainActivity extends Activity {
     }
 
     private void scanProvidersForAllApps(List<Item> snapshot) {
-        final boolean withRoot = state.getBoolean(ROOT_VERIFIED, false);
-        rootIndexComplete = false;
-        rootIndexedPackages.clear();
-        rootIndexingInProgress = withRoot;
-        if (withRoot && scanStatus != null) {
-            scanStatus.setText("INDEXING ALL APP IDS  •  PLEASE WAIT");
-        }
-
+        if (snapshot == null || snapshot.isEmpty()) return;
         workers.execute(() -> {
-            boolean completed = false;
-            try {
-                for (Item item : snapshot) {
-                    if (Thread.currentThread().isInterrupted()) return;
-                    // APK metadata is stable until update/reinstall; do not repeat its DEX scan.
-                    if (item.scanComplete) continue;
-                    List<String> scanResult;
-                    try {
-                        scanResult = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
-                    } catch (RuntimeException error) {
-                        scanResult = Collections.emptyList();
-                    }
-                    final List<String> foundProviders = scanResult;
-                    item.detectedProviders = new ArrayList<>(foundProviders);
-                    item.scanComplete = true;
-                    writeSdkScanCache(item.pkg, item.firstInstallTime, item.lastUpdateTime, foundProviders);
-                    runOnUiThread(() -> {
-                        if (!appScreenVisible || isFinishing() || isDestroyed()) return;
-                        Item current = findItem(item.pkg);
-                        if (current == null || current.lastUpdateTime != item.lastUpdateTime) return;
-                        current.detectedProviders = new ArrayList<>(foundProviders);
-                        current.scanComplete = true;
-                        applyTileVisual(item.pkg, selectedItem != null
-                                && item.pkg.equals(selectedItem.pkg));
-                    });
+            boolean interrupted = false;
+            for (Item item : snapshot) {
+                if (Thread.currentThread().isInterrupted()) {
+                    interrupted = true;
+                    break;
                 }
-
-                if (withRoot && !Thread.currentThread().isInterrupted()) {
-                    runOnUiThread(() -> {
-                        if (appScreenVisible && scanStatus != null) {
-                            scanStatus.setText("ROOT SWEEP  •  SCANNING ALL INSTALLED APPS");
-                        }
-                    });
-                    completed = indexRootForAllApps(snapshot);
-                } else {
-                    completed = true;
+                if (item.scanComplete) continue;
+                List<String> scanResult;
+                try {
+                    scanResult = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
+                } catch (RuntimeException error) {
+                    scanResult = Collections.emptyList();
                 }
-            } finally {
-                rootIndexingInProgress = false;
-                final boolean rootReady = completed && withRoot && rootIndexComplete;
+                final List<String> foundProviders = new ArrayList<>(scanResult);
+                item.detectedProviders = foundProviders;
+                item.scanComplete = true;
+                writeSdkScanCache(item.pkg, item.firstInstallTime, item.lastUpdateTime, foundProviders);
                 runOnUiThread(() -> {
                     if (!appScreenVisible || isFinishing() || isDestroyed()) return;
-                    for (Item item : snapshot) {
-                        applyTileVisual(item.pkg, selectedItem != null
-                                && item.pkg.equals(selectedItem.pkg));
-                    }
-                    if (selectedItem != null) renderSelection();
-                    if (!TextUtils.isEmpty(gaidValue)) {
-                        gaidCard.value.setText(gaidValue);
-                        gaidCard.value.setTextColor(0xFFD4AF37);
-                    }
-                    if (scanStatus != null) {
-                        scanStatus.setText(withRoot
-                                ? (rootReady ? "ALL APPS INDEXED  •  IDS READY"
-                                : "ROOT INDEX FAILED  •  " + lastRootDiagnostic)
-                                : "APP LIST READY  •  SDK DETECTION COMPLETE");
+                    Item current = findItem(item.pkg);
+                    if (current == null || current.lastUpdateTime != item.lastUpdateTime) return;
+                    current.detectedProviders = new ArrayList<>(foundProviders);
+                    current.scanComplete = true;
+                    applyTileVisual(item.pkg, selectedItem != null
+                            && item.pkg.equals(selectedItem.pkg));
+                    if (selectedItem != null && selectedItem.pkg.equals(item.pkg)) {
+                        if (!selectedProviderManuallyChosen) selectedProvider = preferredProvider(current);
+                        renderSelection();
                     }
                 });
             }
+            final boolean wasInterrupted = interrupted;
+            runOnUiThread(() -> {
+                if (!appScreenVisible || isFinishing() || isDestroyed()) return;
+                if (scanStatus != null && selectedItem == null) {
+                    scanStatus.setText(wasInterrupted
+                            ? "APP LIST READY • SDK CLASSIFICATION PAUSED"
+                            : "APP LIST READY • SDK DETECTION COMPLETE");
+                }
+            });
         });
     }
 
@@ -1241,24 +1179,6 @@ public class MainActivity extends Activity {
         Future<?> previousTask = activeSelectionTask;
         if (previousTask != null) previousTask.cancel(true);
         activeSelectionTask = null;
-
-        // The launch/update sweep has already read this package's IDs. Selection is
-        // now presentation-only: never start another su process or re-open the APK.
-        if (rootIndexComplete && rootIndexedPackages.contains(item.pkg)) {
-            activeSelectionTask = null;
-            runOnUiThread(() -> {
-                if (requestId != selectionGeneration || !appScreenVisible
-                        || isFinishing() || isDestroyed()) return;
-                renderSelection();
-                updateTileVisuals();
-                String record = selectedProvider == null ? null
-                        : store.get(item.pkg, selectedProvider);
-                scanStatus.setText(hasExtractedIdentifier(selectedProvider, record)
-                        ? "PRE-SCANNED IDS READY  •  " + Provider.displayName(selectedProvider).toUpperCase()
-                        : "APP INDEXED  •  NO STORED ID FOUND");
-            });
-            return;
-        }
 
         final String packageName = item.pkg;
         final String sourceDir = item.sourceDir;
@@ -1319,26 +1239,9 @@ public class MainActivity extends Activity {
                         ? Collections.emptyList() : Collections.singletonList(packageName);
                 String scanProvider = TextUtils.isEmpty(providerToRead) ? "all" : providerToRead;
 
-                // Pass 1: exact SDK preference paths only. This should be the normal fast path.
+                // One bounded deep-capable scan, restricted to this app package.
                 rootScanSucceeded = runRootExtraction(
-                        Collections.singletonList(scanTarget), packagesToRead, scanProvider, false);
-
-                // Pass 2: only search files/, no_backup/, Singular event DBs and WebView/cache
-                // when the exact preference paths did not provide every required field.
-                if (rootScanSucceeded && needsDeepProviderFallback(packageName, scanProvider)) {
-                    runOnUiThread(() -> {
-                        if (requestId == selectionGeneration && scanStatus != null) {
-                            scanStatus.setText("DIRECT PATHS CHECKED  •  SEARCHING FALLBACK FILES");
-                        }
-                    });
-                    boolean quickSucceeded = rootScanSucceeded;
-                    boolean deepSucceeded = runRootExtraction(
-                            Collections.singletonList(scanTarget), packagesToRead, scanProvider, true);
-                    rootScanSucceeded = deepSucceeded || quickSucceeded;
-                    if (!deepSucceeded && quickSucceeded) {
-                        lastRootDiagnostic = "QUICK IDS KEPT  •  DEEP FALLBACK TIMED OUT";
-                    }
-                }
+                        Collections.singletonList(scanTarget), packagesToRead, scanProvider, true);
             }
 
             final List<String> detectedResult = detected;
@@ -1378,10 +1281,14 @@ public class MainActivity extends Activity {
                     String raw = store.get(packageName, selectedProvider);
                     boolean hasId = hasExtractedIdentifier(selectedProvider, raw);
                     String providerName = Provider.displayName(selectedProvider).toUpperCase();
-                    if (!hasId) {
+                    if (lastRootDiagnostic.contains("TIME LIMIT")) {
                         scanStatus.setText(lastRootDiagnostic);
+                    } else if (!hasId) {
+                        scanStatus.setText(lastRootDiagnostic);
+                    } else if (lastRootRecordCount == 0) {
+                        scanStatus.setText("SAVED RECORD RETAINED • NO NEW VALUE FOUND");
                     } else {
-                        scanStatus.setText("IDS REFRESHED  •  " + providerName);
+                        scanStatus.setText("IDS REFRESHED • " + providerName);
                     }
                 } else if (current != null && !detectedResult.isEmpty()) {
                     scanStatus.setText(lastRootDiagnostic + "  •  SDK DETECTED");
@@ -1461,7 +1368,9 @@ public class MainActivity extends Activity {
                         ? "ROOT PERMISSION DENIED OR SHELL FAILED" : report.diagnostic.toUpperCase();
                 return false;
             }
-            if (report.scannedPackages == 0 && !TextUtils.isEmpty(report.deviceGaid)) {
+            if (report.timedOut) {
+                lastRootDiagnostic = report.diagnostic;
+            } else if (report.scannedPackages == 0 && !TextUtils.isEmpty(report.deviceGaid)) {
                 lastRootDiagnostic = "ROOT OK  •  DEVICE GAID READ";
             } else if (report.scannedPackages == 0) {
                 lastRootDiagnostic = "ROOT OK  •  APP DATA DIRECTORY NOT FOUND";
@@ -1485,6 +1394,9 @@ public class MainActivity extends Activity {
                 for (Map.Entry<String, String> record : appEntry.getValue().entrySet()) {
                     store.save(appEntry.getKey(), record.getKey(), record.getValue());
                 }
+            }
+            if (report.timedOut) {
+                lastRootDiagnostic = "ROOT SCAN TIME LIMIT • PARTIAL RESULTS PRESERVED";
             }
             return true;
         } catch (IOException | SecurityException e) {
@@ -1660,9 +1572,8 @@ public class MainActivity extends Activity {
 
     private void onAppTap(Item item) {
         if (item == null || !appScreenVisible) return;
-        if (appListRefreshRunning || rootIndexingInProgress) {
-            if (scanStatus != null) scanStatus.setText("INDEXING ALL APPS  •  READY SOON");
-            return;
+        if (appListRefreshRunning && scanStatus != null) {
+            scanStatus.setText("APP LIST REFRESHING • SELECTED APP SCAN CONTINUES");
         }
         String previousPackage = selectedItem == null ? null : selectedItem.pkg;
         String previousProvider = selectedProvider;
@@ -1711,7 +1622,10 @@ public class MainActivity extends Activity {
                 Provider.displayName(selectedProvider).toUpperCase() + " • UPDATING"));
         selectedAppText.setTextColor(0xFFFFD86B);
         if (scanStatus != null) {
-            scanStatus.setText("REFRESHING IDS  •  " + selectedItem.label);
+            String saved = selectedProvider == null ? null : store.get(selectedItem.pkg, selectedProvider);
+            scanStatus.setText(hasExtractedIdentifier(selectedProvider, saved)
+                    ? "SAVED RECORD • CHECKING FOR A NEW VALUE"
+                    : "SCANNING SELECTED APP • " + selectedItem.label);
         }
     }
 
