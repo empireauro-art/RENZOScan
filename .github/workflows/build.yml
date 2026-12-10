@@ -45,6 +45,10 @@ jobs:
             app/src/main/java/com/renzo/idscanner/RootAttributionScanner.java \
             app/src/main/java/com/renzo/idscanner/SelectionExport.java \
             app/src/main/java/com/renzo/idscanner/ProviderResolver.java \
+            app/src/main/java/com/renzo/idscanner/SingularValueValidator.java \
+            app/src/main/java/com/renzo/idscanner/ProviderRecordMerger.java \
+            tools/test/ProviderRecordMergerTest.java \
+            tools/test/SingularValueValidatorTest.java \
             tools/test/ProviderResolverTest.java \
             tools/test/RecordFormatTest.java \
             tools/test/ProviderSignatureDetectorTest.java \
@@ -57,6 +61,8 @@ jobs:
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.RootAttributionScannerTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.SelectionExportTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.ProviderResolverTest
+          java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.SingularValueValidatorTest
+          java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.ProviderRecordMergerTest
 
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
