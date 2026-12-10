@@ -21,15 +21,17 @@ final class RootAttributionScanner {
         final int scannedPackages;
         final String diagnostic;
         final String deviceGaid;
+        final boolean timedOut;
         Report(boolean rootAvailable, Map<String, Set<String>> providersByPackage,
                Map<String, Map<String, String>> recordsByPackage,
-               int scannedPackages, String diagnostic, String deviceGaid) {
+               int scannedPackages, String diagnostic, String deviceGaid, boolean timedOut) {
             this.rootAvailable = rootAvailable;
             this.providersByPackage = providersByPackage;
             this.recordsByPackage = recordsByPackage;
             this.scannedPackages = scannedPackages;
             this.diagnostic = diagnostic;
             this.deviceGaid = deviceGaid;
+            this.timedOut = timedOut;
         }
     }
     private RootAttributionScanner() {}
