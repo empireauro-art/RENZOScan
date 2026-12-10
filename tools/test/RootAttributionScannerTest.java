@@ -307,6 +307,9 @@ public final class RootAttributionScannerTest {
                             && "user-root-install-12345678".equals(SelectionExport.singularInstallId(userRecords.get(Provider.SINGULAR))),
                     "Singular identifiers should be read from the /data/user/0 fallback root");
 
+            if (!report.recordsByPackage.containsKey(jsonPrefsPkg)) {
+                System.out.println("JSON_PREF_DIAGNOSTIC_OUTPUT: " + output);
+            }
             assertSingular(report, jsonPrefsPkg, "json-pref-sdid-12345678", "json-pref-install-12345678",
                     "JSON stored in a generic XML string must be decoded");
             assertSingular(report, nestedPkg, "nested-json-sdid-12345678", "123456789012345678",
