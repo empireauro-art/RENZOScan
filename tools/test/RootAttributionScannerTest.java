@@ -43,8 +43,8 @@ public final class RootAttributionScannerTest {
         check(!denied.rootAvailable, "denied root must not be reported as available");
 
         RootAttributionScanner.Report partial = RootAttributionScanner.parseOutput(
-                "RENZO_ROOT_OK\\n"
-                        + "RENZO_DATA\\tcom.example.game\\tsingular\\tdevice-sdid-12345678|install-id-12345678|\\n",
+                "RENZO_ROOT_OK\n"
+                        + "RENZO_DATA\tcom.example.game\tsingular\tdevice-sdid-12345678|install-id-12345678|\n",
                 0, true);
         check(partial.rootAvailable && partial.timedOut,
                 "a timed-out scan with root confirmation must retain partial success");
