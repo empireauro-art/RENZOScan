@@ -17,7 +17,7 @@ public final class RootAttributionScannerTest {
                 + "RENZO_DEVICE_GAID\t3caf7b4b-e84b-4c2a-911a-26a1fdc192dc\n"
                 + "RENZO_PROVIDER\tcom.example.game\tadjust\n"
                 + "RENZO_PROVIDER\tcom.example.game\tsingular\n"
-                + "RENZO_DATA\tcom.example.game\tsingular\tdevice-sdid-001|install-id-002|gaid-003\n"
+                + "RENZO_DATA\tcom.example.game\tsingular\tdevice-sdid-001|install-id-002|3caf7b4b-e84b-4c2a-911a-26a1fdc192dc\n"
                 + "RENZO_SCANNED\t1\n";
 
         RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(sample, 0);
@@ -72,9 +72,15 @@ public final class RootAttributionScannerTest {
         check(command.contains("sdid") && command.contains("singular-id")
                         && command.contains("singular_device_id")
                         && command.contains("singularDeviceId")
+                        && command.contains("singular.sdid")
                         && command.contains("install_id") && command.contains("singular_install_id")
-                        && command.contains("siid") && command.contains("aifa"),
+                        && command.contains("singular.install_id")
+                        && command.contains("siid") && command.contains("aifa")
+                        && command.contains("advertising_id") && command.contains("google_aid"),
                 "all requested Singular SDID/install ID/GAID keys must be checked");
+        check(!command.contains("custom_user_id"), "custom user ID must never be treated as SDID");
+        check(command.contains("grep_singular_device_id") && command.contains("sqlite3"),
+                "extensionless and SQLite fallback support must be present");
         check(command.contains("-maxdepth 4") && command.contains("-size -16M"),
                 "Singular fallback scan must be bounded to depth four and files below 16 MiB");
         check(command.contains("$data/files") && command.contains("$data/databases")
