@@ -169,7 +169,7 @@ public class MainActivity extends Activity {
         setContentView(host);
 
         // Enumerate launcher apps and classify their APK SDKs during the intro.
-        // Root will sweep all app data in one batch immediately after the root check.
+        // Private app-data extraction is deferred until one app is selected.
         preloadStartupCatalog();
         showBrandIntro();
     }
@@ -395,7 +395,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 rootGateVisible = false;
-                showMainScreen(result, false);
+                showMainScreen(result);
                 // If the intro's classifier already completed, fill any uncached entries.
                 // Otherwise it keeps running and updates tiles as each APK scan completes.
                 Future<?> task = startupDexTask;
@@ -537,10 +537,10 @@ public class MainActivity extends Activity {
     }
 
     private void showMainScreen() {
-        showMainScreen(null, false);
+        showMainScreen(null);
     }
 
-    private void showMainScreen(List<Item> preparedItems, boolean rootIndexed) {
+    private void showMainScreen(List<Item> preparedItems) {
         appScreenVisible = true;
         host.removeViews(1, Math.max(0, host.getChildCount() - 1));
         ScrollView scroll = new ScrollView(this);
@@ -737,8 +737,8 @@ public class MainActivity extends Activity {
         updateAppsButton.setElevation(dp(3));
         updateAppsButton.setClickable(true);
         updateAppsButton.setFocusable(true);
-        // This control has one job only: refresh the launcher app/game list.
-        // It deliberately never disables, fetches GAID, scans SDKs, or runs root extraction.
+        // Refresh the launcher app/game list. Only missing or changed APKs need SDK reclassification;
+        // this action never reads private app data, fetches GAID, or runs Root extraction.
         updateAppsButton.setOnClickListener(v -> refreshInstalledApps());
         row.addView(updateAppsButton, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
@@ -949,8 +949,8 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // UPDATE APPS supersedes any one-game extraction so it cannot run beside
-        // the new all-app root sweep.
+        // UPDATE APPS supersedes an in-flight selection so stale results cannot repaint
+        // the screen while the refreshed package catalog is being applied.
         selectionGeneration++;
         Future<?> previousSelection = activeSelectionTask;
         if (previousSelection != null) previousSelection.cancel(true);
