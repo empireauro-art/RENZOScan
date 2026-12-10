@@ -1164,6 +1164,8 @@ public class MainActivity extends Activity {
 
     private void scanProvidersForAllApps(List<Item> snapshot) {
         if (snapshot == null || snapshot.isEmpty()) return;
+        Future<?> startupScan = startupDexTask;
+        if (startupScan != null && !startupScan.isDone()) return;
         workers.execute(() -> {
             boolean interrupted = false;
             for (Item item : snapshot) {
