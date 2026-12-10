@@ -15,7 +15,7 @@ public final class ProviderRecordMergerTest {
         check("af-id-new|cached-aid|app-aid|Mozilla/5.0 old".equals(
                 ProviderRecordMerger.merge(Provider.APPSFLYER, afOld, "af-id-new|||")),
                 "AppsFlyer partial refresh retains prior AID and UA");
-        check(old.equals(ProviderRecordMerger.merge(Provider.SINGULAR, old, "|||")),
+        check(old.equals(ProviderRecordMerger.merge(Provider.SINGULAR, old, "||")),
                 "empty scan preserves previous record");
         System.out.println("ProviderRecordMergerTest: OK");
     }
