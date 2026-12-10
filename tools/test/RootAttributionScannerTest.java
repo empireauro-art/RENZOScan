@@ -41,6 +41,10 @@ public final class RootAttributionScannerTest {
         RootAttributionScanner.Report denied = RootAttributionScanner.parseOutput(
                 "RENZO_ROOT_DENIED\n", 77);
         check(!denied.rootAvailable, "denied root must not be reported as available");
+        RootAttributionScanner.Report zeroGaid = RootAttributionScanner.parseOutput(
+                "RENZO_ROOT_OK\\nRENZO_DEVICE_GAID\\t00000000-0000-0000-0000-000000000000\\n", 0);
+        check(zeroGaid.deviceGaid == null,
+                "zero-placeholder GAID must never be reported as a usable advertising ID");
 
         RootAttributionScanner.Report partial = RootAttributionScanner.parseOutput(
                 "RENZO_ROOT_OK\n"
