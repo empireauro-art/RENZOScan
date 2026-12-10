@@ -886,8 +886,7 @@ public class MainActivity extends Activity {
                         com.google.android.gms.ads.identifier.AdvertisingIdClient
                                 .getAdvertisingIdInfo(getApplicationContext());
                 String fetched = info == null ? null : info.getId();
-                if (!TextUtils.isEmpty(fetched)
-                        && !"00000000-0000-0000-0000-000000000000".equals(fetched)) {
+                if (SingularValueValidator.isValidGaid(fetched)) {
                     id = fetched;
                 }
             } catch (Exception ignored) {
