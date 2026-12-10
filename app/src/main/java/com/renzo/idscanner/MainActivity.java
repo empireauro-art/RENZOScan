@@ -108,6 +108,7 @@ public class MainActivity extends Activity {
     private volatile Future<?> activeSelectionTask;
     // Catalog and APK SDK classification run while the branded intro is playing.
     private Future<List<Item>> startupCatalogTask;
+    private volatile Future<?> startupDexTask;
     private volatile boolean startupPreparationRunning;
     private volatile List<Item> startupCatalogSnapshot;
     private final List<Item> items = new ArrayList<>();
@@ -275,15 +276,32 @@ public class MainActivity extends Activity {
     private void preloadStartupCatalog() {
         Map<String, Item> previous = new HashMap<>();
         for (Item item : items) previous.put(item.pkg, item);
+
+        // Keep PackageManager refreshes independent from potentially longer DEX reads.
         startupCatalogTask = appListWorker.submit(() -> {
             List<Item> loaded = queryLauncherApps(previous);
             startupCatalogSnapshot = new ArrayList<>(loaded);
-            int total = loaded.size();
+            return loaded;
+        });
+
+        // APK SDK classification starts while the intro is visible, but never blocks the
+        // package-list worker or the UI. Cached entries skip DEX completely.
+        startupDexTask = workers.submit(() -> {
+            List<Item> loaded;
+            try {
+                loaded = startupCatalogTask.get();
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (Exception error) {
+                lastRootDiagnostic = "APP CATALOG FAILED • " + error.getClass().getSimpleName();
+                return;
+            }
+
+            final int total = loaded.size();
             int completed = 0;
             for (Item item : loaded) {
-                if (Thread.currentThread().isInterrupted()) {
-                    throw new InterruptedException("Startup catalog cancelled");
-                }
+                if (Thread.currentThread().isInterrupted()) return;
                 if (!item.scanComplete) {
                     List<String> providers;
                     try {
@@ -317,12 +335,10 @@ public class MainActivity extends Activity {
                             scanStatus.setText("APP LIST READY • SDK DETECTION COMPLETE");
                         }
                     } else if (rootGateVisible && gateStatus != null) {
-                        gateStatus.setText("PREPARING APP INDEX  •  "
-                                + progress + "/" + total);
+                        gateStatus.setText("PREPARING APP INDEX  •  " + progress + "/" + total);
                     }
                 });
             }
-            return loaded;
         });
     }
 
@@ -382,7 +398,7 @@ public class MainActivity extends Activity {
                 showMainScreen(result, false);
                 // If the intro's classifier already completed, fill any uncached entries.
                 // Otherwise it keeps running and updates tiles as each APK scan completes.
-                Future<List<Item>> task = startupCatalogTask;
+                Future<?> task = startupDexTask;
                 if (task == null || task.isDone()) {
                     scanProvidersForAllApps(new ArrayList<>(result));
                 }
@@ -939,6 +955,8 @@ public class MainActivity extends Activity {
         Future<?> previousSelection = activeSelectionTask;
         if (previousSelection != null) previousSelection.cancel(true);
         activeSelectionTask = null;
+        Future<?> startupDex = startupDexTask;
+        if (startupDex != null && !startupDex.isDone()) startupDex.cancel(true);
 
         appListRefreshRunning = true;
         if (updateAppsButton != null) {
