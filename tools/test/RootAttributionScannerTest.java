@@ -42,7 +42,7 @@ public final class RootAttributionScannerTest {
                 "RENZO_ROOT_DENIED\n", 77);
         check(!denied.rootAvailable, "denied root must not be reported as available");
         RootAttributionScanner.Report zeroGaid = RootAttributionScanner.parseOutput(
-                "RENZO_ROOT_OK\\nRENZO_DEVICE_GAID\\t00000000-0000-0000-0000-000000000000\\n", 0);
+                "RENZO_ROOT_OK\nRENZO_DEVICE_GAID\t00000000-0000-0000-0000-000000000000\n", 0);
         check(zeroGaid.deviceGaid == null,
                 "zero-placeholder GAID must never be reported as a usable advertising ID");
 
@@ -202,7 +202,7 @@ public final class RootAttributionScannerTest {
             Files.write(new File(deepDb, "singular_events.db").toPath(),
                     "sdid=queued-sdid-12345678 install_id=queued-install-12345678".getBytes(StandardCharsets.UTF_8));
             Files.write(new File(deepFiles, "singular_id").toPath(),
-                    "{\\\"sdid\\\":\\\"extensionless-sdid-12345678\\\",\\\"install_id\\\":\\\"extensionless-install-12345678\\\"}"
+                    "{\"sdid\":\"extensionless-sdid-12345678\",\"install_id\":\"extensionless-install-12345678\"}"
                             .getBytes(StandardCharsets.UTF_8));
             File noBackup = new File(new File(new File(dataRoot, deepPkg), "no_backup"), "session_blob");
             if (!noBackup.getParentFile().mkdirs()) throw new AssertionError("could not create no_backup fixture");
