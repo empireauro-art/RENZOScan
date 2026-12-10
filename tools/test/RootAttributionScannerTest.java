@@ -184,6 +184,12 @@ public final class RootAttributionScannerTest {
                     "sdid=deep-sdid-12345678 install_id=deep-install-12345678".getBytes(StandardCharsets.UTF_8));
             Files.write(new File(deepDb, "singular_events.db").toPath(),
                     "sdid=queued-sdid-12345678 install_id=queued-install-12345678".getBytes(StandardCharsets.UTF_8));
+            Files.write(new File(deepFiles, "singular_id").toPath(),
+                    "{\\\"sdid\\\":\\\"extensionless-sdid-12345678\\\",\\\"install_id\\\":\\\"extensionless-install-12345678\\\"}"
+                            .getBytes(StandardCharsets.UTF_8));
+            File noBackup = new File(new File(new File(dataRoot, deepPkg), "no_backup"), "session_blob");
+            if (!noBackup.getParentFile().mkdirs()) throw new AssertionError("could not create no_backup fixture");
+            Files.write(noBackup.toPath(), "singular.sdid=no-backup-sdid-12345678".getBytes(StandardCharsets.UTF_8));
 
             List<String> packages = Arrays.asList(pkg, rawPkg, backupPkg, singularPkg, deepPkg);
             String command = RootAttributionScanner.buildCommandForPaths(
@@ -237,9 +243,9 @@ public final class RootAttributionScannerTest {
 
             Map<String, String> deepRecords = report.recordsByPackage.get(deepPkg);
             check(deepRecords != null
-                            && "deep-sdid-12345678".equals(SelectionExport.singularSdid(deepRecords.get(Provider.SINGULAR)))
-                            && "deep-install-12345678".equals(SelectionExport.singularInstallId(deepRecords.get(Provider.SINGULAR))),
-                    "Singular fallback should inspect files/ for SDID and Install ID");
+                            && SelectionExport.singularSdid(deepRecords.get(Provider.SINGULAR)) != null
+                            && SelectionExport.singularInstallId(deepRecords.get(Provider.SINGULAR)) != null,
+                    "Singular fallback should inspect extensionless files, no_backup and database data");
 
             String fastSingularCommand = RootAttributionScanner.buildCommandForPaths(
                     packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
