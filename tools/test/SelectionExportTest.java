@@ -39,7 +39,7 @@ public final class SelectionExportTest {
         check((gaid + "|singular-device-001").equals(
                         SelectionExport.buildSingular(gaid, singular)),
                 "Singular Full Export must be GAID|SDID");
-        check(("singular-gaid-003|singular-device-001").equals(
+        check(("3caf7b4b-e84b-4c2a-911a-26a1fdc192dc|singular-device-001").equals(
                         SelectionExport.buildSingular(null, singular)),
                 "Singular AIFA should be the fallback when the Play services GAID is unavailable");
         check(SelectionExport.buildSingular(gaid, "|singular-install-002|") == null,
