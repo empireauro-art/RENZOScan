@@ -78,10 +78,10 @@ public final class RootAttributionScannerTest {
 
         check(command.contains("if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi"),
                 "a Singular ID found in a generically named XML file must still mark Singular as detected");
-        check(command.contains("settings get secure android_id")
+        check(!command.contains("settings get secure android_id")
                         && command.contains("androidIdCached")
                         && command.contains("settings_ssaid.xml"),
-                "AID lookup must prefer per-app SSAID, then cached AID, then secure Android ID");
+                "AID lookup must use per-app SSAID then this app's cached AID, never global Android ID");
         check(!command.contains("Chrome/120.0.0.0"),
                 "a fabricated User-Agent must not be exported as if it came from the selected app");
 
