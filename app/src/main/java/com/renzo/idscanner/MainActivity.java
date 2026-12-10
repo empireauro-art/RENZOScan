@@ -1263,8 +1263,15 @@ public class MainActivity extends Activity {
             boolean providerChoiceRequired = false;
             String providerToRead = providerForRootScan;
             if (TextUtils.isEmpty(providerToRead)) {
+                Map<String, String> storedRecords = store.getForPackage(packageName);
+                Map<String, String> confirmedRecords = new LinkedHashMap<>();
+                for (String detectedProvider : detected) {
+                    if (storedRecords.containsKey(detectedProvider)) {
+                        confirmedRecords.put(detectedProvider, storedRecords.get(detectedProvider));
+                    }
+                }
                 providerToRead = ProviderResolver.preferred(detected,
-                        store.getRootProviders(packageName), store.getForPackage(packageName));
+                        store.getRootProviders(packageName), confirmedRecords);
             }
             // Do not launch an expensive "scan every SDK" pass when APK detection has
             // already shown multiple providers. Let the user choose one; the chip click
