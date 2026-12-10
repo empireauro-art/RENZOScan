@@ -13,6 +13,7 @@ final class RecordStore {
     static final String LEGACY_PROVIDER = "legacy";
     private static final String SEP = "::provider::";
     private static final String ROOT_FOUND = "root-found::";
+    private static final String APPSFLYER_UA_VERIFIED = "::ua_verified";
     private final SharedPreferences prefs;
 
     RecordStore(Context c) {
@@ -25,15 +26,36 @@ final class RecordStore {
         String key = pkg + SEP + provider;
         String old = prefs.getString(key, null);
         String merged = ProviderRecordMerger.merge(provider, old, record);
-        if (merged == null || merged.equals(old)) return merged != null;
-        return prefs.edit().putString(key, merged).commit();
+        if (merged == null) return false;
+
+        SharedPreferences.Editor editor = prefs.edit();
+        boolean changed = false;
+        if (!merged.equals(old)) {
+            editor.putString(key, merged);
+            changed = true;
+        }
+        // The current scanner only supplies real User-Agents read from this app's own storage.
+        // Legacy records from versions that synthesized a device UA remain stored, but are hidden
+        // from the UI and Full Export until a fresh source-backed UA is extracted.
+        if (Provider.APPSFLYER.equals(provider)
+                && ProviderRecordMerger.hasActualAppsFlyerUserAgent(record)
+                && !prefs.getBoolean(key + APPSFLYER_UA_VERIFIED, false)) {
+            editor.putBoolean(key + APPSFLYER_UA_VERIFIED, true);
+            changed = true;
+        }
+        return !changed || editor.commit();
     }
 
     String get(String pkg, String provider) {
         if (pkg == null || provider == null) return null;
-        String record = prefs.getString(pkg + SEP + provider, null);
+        String key = pkg + SEP + provider;
+        String record = prefs.getString(key, null);
         if (record == null && LEGACY_PROVIDER.equals(provider)) {
             record = prefs.getString(pkg, null);
+        }
+        if (record != null && Provider.APPSFLYER.equals(provider)
+                && !prefs.getBoolean(key + APPSFLYER_UA_VERIFIED, false)) {
+            return ProviderRecordMerger.withoutUnverifiedAppsFlyerUserAgent(record);
         }
         return record;
     }
