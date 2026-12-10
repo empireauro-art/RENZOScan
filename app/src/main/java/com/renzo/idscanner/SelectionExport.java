@@ -27,7 +27,7 @@ final class SelectionExport {
         String id = appsFlyerId(appsFlyerRecord);
         String aid = androidId(appsFlyerRecord);
         String ua = userAgent(appsFlyerRecord);
-        if (nonEmpty(gaid) == null || id == null || aid == null || ua == null) return null;
+        if (!SingularValueValidator.isValidGaid(gaid) || id == null || aid == null || ua == null) return null;
         return gaid + "|" + id + "|" + aid + "|" + ua;
     }
 
@@ -44,12 +44,14 @@ final class SelectionExport {
 
     static String singularGaid(String record) {
         String[] values = providerFields(record);
-        return values == null || values.length < 3 ? null : nonEmpty(values[2]);
+        if (values == null || values.length < 3) return null;
+        String candidate = nonEmpty(values[2]);
+        return SingularValueValidator.isValidGaid(candidate) ? candidate : null;
     }
 
     static String buildSingular(String gaid, String record) {
         String sdid = singularSdid(record);
-        String effectiveGaid = nonEmpty(gaid) != null ? gaid : singularGaid(record);
+        String effectiveGaid = SingularValueValidator.isValidGaid(gaid) ? gaid : singularGaid(record);
         return effectiveGaid == null || sdid == null ? null : effectiveGaid + "|" + sdid;
     }
 
