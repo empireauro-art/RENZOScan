@@ -299,7 +299,24 @@ public class MainActivity extends Activity {
                 completed++;
                 final int progress = completed;
                 runOnUiThread(() -> {
-                    if (rootGateVisible && gateStatus != null) {
+                    if (appScreenVisible && !isFinishing() && !isDestroyed()) {
+                        Item current = findItem(item.pkg);
+                        if (current != null && current.lastUpdateTime == item.lastUpdateTime) {
+                            current.detectedProviders = new ArrayList<>(item.detectedProviders);
+                            current.scanComplete = item.scanComplete;
+                            applyTileVisual(item.pkg, selectedItem != null
+                                    && item.pkg.equals(selectedItem.pkg));
+                            if (selectedItem != null && selectedItem.pkg.equals(item.pkg)) {
+                                if (!selectedProviderManuallyChosen) {
+                                    selectedProvider = preferredProvider(current);
+                                }
+                                renderSelection();
+                            }
+                        }
+                        if (progress == total && selectedItem == null && scanStatus != null) {
+                            scanStatus.setText("APP LIST READY • SDK DETECTION COMPLETE");
+                        }
+                    } else if (rootGateVisible && gateStatus != null) {
                         gateStatus.setText("PREPARING APP INDEX  •  "
                                 + progress + "/" + total);
                     }
@@ -331,7 +348,7 @@ public class MainActivity extends Activity {
                         try {
                             task.get(450L, java.util.concurrent.TimeUnit.MILLISECONDS);
                         } catch (java.util.concurrent.TimeoutException ignored) {
-                            task.cancel(true);
+                            // Keep the intro's APK scan running; it will progressively update the grid.
                         }
                         if (startupCatalogSnapshot != null) {
                             prepared = new ArrayList<>(startupCatalogSnapshot);
@@ -363,8 +380,12 @@ public class MainActivity extends Activity {
                 }
                 rootGateVisible = false;
                 showMainScreen(result, false);
-                // Continue any missing SDK classification after the main grid is visible.
-                scanProvidersForAllApps(new ArrayList<>(result));
+                // If the intro's classifier already completed, fill any uncached entries.
+                // Otherwise it keeps running and updates tiles as each APK scan completes.
+                Future<List<Item>> task = startupCatalogTask;
+                if (task == null || task.isDone()) {
+                    scanProvidersForAllApps(new ArrayList<>(result));
+                }
             });
         });
     }
