@@ -27,13 +27,15 @@ public final class SelectionExportTest {
         check(SelectionExport.build(gaid, "malformed") == null,
                 "Malformed AppsFlyer record must not produce an export");
 
-        String singular = "singular-device-001|singular-install-002|singular-gaid-003";
+        String singular = "singular-device-001|singular-install-002|3caf7b4b-e84b-4c2a-911a-26a1fdc192dc";
         check("singular-device-001".equals(SelectionExport.singularSdid(singular)),
                 "Singular SDID should be parsed from the first field");
         check("singular-install-002".equals(SelectionExport.singularInstallId(singular)),
                 "Singular Install ID should be parsed independently");
-        check("singular-gaid-003".equals(SelectionExport.singularGaid(singular)),
+        check("3caf7b4b-e84b-4c2a-911a-26a1fdc192dc".equals(SelectionExport.singularGaid(singular)),
                 "Singular AIFA/GAID fallback should be parsed when present");
+        check(SelectionExport.singularGaid("sdid-12345678|install-12345678|not-a-gaid") == null,
+                "invalid Singular AIFA must not be exposed as a Google GAID");
         check((gaid + "|singular-device-001").equals(
                         SelectionExport.buildSingular(gaid, singular)),
                 "Singular Full Export must be GAID|SDID");
