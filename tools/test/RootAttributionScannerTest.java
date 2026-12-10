@@ -192,6 +192,54 @@ public final class RootAttributionScannerTest {
                     "<map><string name=\"first_install_id\">user-root-install-12345678</string></map>"
                             .getBytes(StandardCharsets.UTF_8));
 
+            // JSON stored inside a generically named SharedPreferences XML string, with XML entities.
+            String jsonPrefsPkg = "com.example.jsonprefs";
+            File jsonPrefs = new File(new File(dataRoot, jsonPrefsPkg), "shared_prefs");
+            if (!jsonPrefs.mkdirs()) throw new AssertionError("could not create JSON preferences");
+            Files.write(new File(jsonPrefs, "custom-state.xml").toPath(),
+                    "<map><string name=\"sdk_payload\">{&quot;sdid&quot;:&quot;json-pref-sdid-12345678&quot;,&quot;install_id&quot;:&quot;json-pref-install-12345678&quot;}</string></map>"
+                            .getBytes(StandardCharsets.UTF_8));
+
+            // A value stored as JSON inside the exact SDID preference itself.
+            String nestedPkg = "com.example.nestedjson";
+            File nestedPrefs = new File(new File(dataRoot, nestedPkg), "shared_prefs");
+            if (!nestedPrefs.mkdirs()) throw new AssertionError("could not create nested JSON preferences");
+            Files.write(new File(nestedPrefs, "pref-singular-id.xml").toPath(),
+                    "<map><string name=\"sdid\">{&quot;sdid&quot;:&quot;nested-json-sdid-12345678&quot;}</string>"
+                            .getBytes(StandardCharsets.UTF_8));
+            Files.write(new File(nestedPrefs, "singular-pref-session.xml").toPath(),
+                    "<map><long name=\"install_id\" value=\"123456789012345678\" /></map>"
+                            .getBytes(StandardCharsets.UTF_8));
+
+            // Numeric XML preferences and extensionless data files are tested with separate packages.
+            String typedPkg = "com.example.typedxml";
+            File typedPrefs = new File(new File(dataRoot, typedPkg), "shared_prefs");
+            if (!typedPrefs.mkdirs()) throw new AssertionError("could not create typed XML preferences");
+            Files.write(new File(typedPrefs, "other-sdk.xml").toPath(),
+                    "<map><long name=\"sdid\" value=\"typed-xml-sdid-12345678\" /><int name=\"install_id\" value=\"1234567890\" /></map>"
+                            .getBytes(StandardCharsets.UTF_8));
+
+            String extensionlessPkg = "com.example.extensionless";
+            File extensionless = new File(new File(new File(dataRoot, extensionlessPkg), "files"), "singular_id");
+            if (!extensionless.getParentFile().mkdirs()) throw new AssertionError("could not create extensionless fixture");
+            Files.write(extensionless.toPath(),
+                    "{\"sdid\":\"extensionless-only-sdid-12345678\",\"install_id\":\"extensionless-only-install-12345678\"}"
+                            .getBytes(StandardCharsets.UTF_8));
+
+            String noBackupPkg = "com.example.singularbackup";
+            File singularBackup = new File(new File(new File(dataRoot, noBackupPkg), "no_backup"), "session_blob");
+            if (!singularBackup.getParentFile().mkdirs()) throw new AssertionError("could not create Singular no_backup fixture");
+            Files.write(singularBackup.toPath(),
+                    "sdid=singular-backup-sdid-12345678 install_id=singular-backup-install-12345678"
+                            .getBytes(StandardCharsets.UTF_8));
+
+            String walPkg = "com.example.walonly";
+            File wal = new File(new File(new File(dataRoot, walPkg), "databases"), "singular_events.db-wal");
+            if (!wal.getParentFile().mkdirs()) throw new AssertionError("could not create WAL fixture");
+            Files.write(wal.toPath(),
+                    "sdid=wal-only-sdid-12345678 install_id=wal-only-install-12345678"
+                            .getBytes(StandardCharsets.UTF_8));
+
             // Bounded files/ and singular* event-queue database fallbacks.
             String deepPkg = "com.example.deep";
             File deepFiles = new File(new File(dataRoot, deepPkg), "files");
@@ -208,7 +256,8 @@ public final class RootAttributionScannerTest {
             if (!noBackup.getParentFile().mkdirs()) throw new AssertionError("could not create no_backup fixture");
             Files.write(noBackup.toPath(), "singular.sdid=no-backup-sdid-12345678".getBytes(StandardCharsets.UTF_8));
 
-            List<String> packages = Arrays.asList(pkg, rawPkg, backupPkg, singularPkg, deepPkg);
+            List<String> packages = Arrays.asList(pkg, rawPkg, backupPkg, singularPkg, deepPkg,
+                    jsonPrefsPkg, nestedPkg, typedPkg, extensionlessPkg, noBackupPkg, walPkg);
             String command = RootAttributionScanner.buildCommandForPaths(
                     packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
                     ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
@@ -221,7 +270,7 @@ public final class RootAttributionScannerTest {
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(output, exit);
 
             check(report.rootAvailable, "fixture scan should pass without the production UID guard");
-            check(report.scannedPackages == 5, "all fixture app data directories should be counted");
+            check(report.scannedPackages == 11, "all fixture app data directories should be counted");
             check(gaid.equals(report.deviceGaid), "device GAID should be read from GMS adid_settings.xml");
 
             Map<String, String> records = report.recordsByPackage.get(pkg);
@@ -257,6 +306,19 @@ public final class RootAttributionScannerTest {
                             && "user-root-sdid-12345678".equals(SelectionExport.singularSdid(userRecords.get(Provider.SINGULAR)))
                             && "user-root-install-12345678".equals(SelectionExport.singularInstallId(userRecords.get(Provider.SINGULAR))),
                     "Singular identifiers should be read from the /data/user/0 fallback root");
+
+            assertSingular(report, jsonPrefsPkg, "json-pref-sdid-12345678", "json-pref-install-12345678",
+                    "JSON stored in a generic XML string must be decoded");
+            assertSingular(report, nestedPkg, "nested-json-sdid-12345678", "123456789012345678",
+                    "JSON nested inside the SDID string and numeric XML values must be parsed");
+            assertSingular(report, typedPkg, "typed-xml-sdid-12345678", "1234567890",
+                    "long and int SharedPreferences XML values must be supported");
+            assertSingular(report, extensionlessPkg, "extensionless-only-sdid-12345678",
+                    "extensionless-only-install-12345678", "extensionless JSON files must be scanned");
+            assertSingular(report, noBackupPkg, "singular-backup-sdid-12345678",
+                    "singular-backup-install-12345678", "Singular no_backup files must be scanned");
+            assertSingular(report, walPkg, "wal-only-sdid-12345678", "wal-only-install-12345678",
+                    "SQLite WAL sidecars must be searched even when the base DB is missing");
 
             Map<String, String> deepRecords = report.recordsByPackage.get(deepPkg);
             check(deepRecords != null
@@ -334,6 +396,15 @@ public final class RootAttributionScannerTest {
         } finally {
             deleteTree(root);
         }
+    }
+
+    private static void assertSingular(RootAttributionScanner.Report report, String pkg,
+                                       String sdid, String installId, String message) {
+        Map<String, String> records = report.recordsByPackage.get(pkg);
+        check(records != null
+                        && sdid.equals(SelectionExport.singularSdid(records.get(Provider.SINGULAR)))
+                        && installId.equals(SelectionExport.singularInstallId(records.get(Provider.SINGULAR))),
+                message);
     }
 
     private static void deleteTree(File file) {
