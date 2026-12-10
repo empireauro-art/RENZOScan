@@ -248,7 +248,7 @@ final class RootAttributionScanner {
         sh.append("        if [ -z \"$singular_install\" ]; then singular_install=$(sqlite3 \"$db\" \".dump\" 2>/dev/null | grep -aoE '(\"?(install_id|singular_install_id|singularInstallId|installId|siid|first_install_id|singular\\.install_id)\"?)[[:space:]]*[=:>][[:space:]]*\"?[A-Za-z0-9._:-]{8,128}' | head -n 1 | sed -E 's/^[^:=>]*[=:>][[:space:]]*\"?//'); fi\n");
         sh.append("      done\n");
         sh.append("    fi\n");
-    # Binary-safe fallback also searches -wal and -journal sidecars.
+        // Binary-safe fallback also searches -wal and -journal sidecars.
         sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_key_value \"$dbdir\" 'sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|singular\\.sdid'); fi\n");
         sh.append("    if [ -z \"$singular_install\" ]; then singular_install=$(grep_key_value \"$dbdir\" 'install_id|singular_install_id|singularInstallId|installId|siid|first_install_id|singular\\.install_id'); fi\n");
         sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_singular_device_id \"$dbdir\"); fi\n");
