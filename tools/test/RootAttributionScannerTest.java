@@ -34,13 +34,25 @@ public final class RootAttributionScannerTest {
                 "AppsFlyer record should preserve the raw four-field payload");
         check(!report.recordsByPackage.get("com.example.game").containsKey(Provider.ADJUST),
                 "Adjust presence must not be misreported as an extracted ID");
-        check("device-sdid-001|install-id-002|gaid-003".equals(
+        check("device-sdid-001|install-id-002|3caf7b4b-e84b-4c2a-911a-26a1fdc192dc".equals(
                         report.recordsByPackage.get("com.example.game").get(Provider.SINGULAR)),
                 "Singular SDID, install ID, and optional AIFA should remain separate in storage");
 
         RootAttributionScanner.Report denied = RootAttributionScanner.parseOutput(
                 "RENZO_ROOT_DENIED\n", 77);
         check(!denied.rootAvailable, "denied root must not be reported as available");
+
+        RootAttributionScanner.Report partial = RootAttributionScanner.parseOutput(
+                "RENZO_ROOT_OK\\n"
+                        + "RENZO_DATA\\tcom.example.game\\tsingular\\tdevice-sdid-12345678|install-id-12345678|\\n",
+                0, true);
+        check(partial.rootAvailable && partial.timedOut,
+                "a timed-out scan with root confirmation must retain partial success");
+        check("device-sdid-12345678|install-id-12345678|".equals(
+                        partial.recordsByPackage.get("com.example.game").get(Provider.SINGULAR)),
+                "complete records emitted before timeout must remain available");
+        check(partial.diagnostic.contains("PARTIAL RESULTS PRESERVED"),
+                "partial timeout must be clearly diagnosed");
 
         String command = RootAttributionScanner.buildCommand(
                 Arrays.asList("com.example.game", "com.bad;touch /tmp/owned"));
