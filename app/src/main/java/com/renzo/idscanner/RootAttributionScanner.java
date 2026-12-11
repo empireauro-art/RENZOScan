@@ -164,9 +164,6 @@ final class RootAttributionScanner {
         return INSTALL_ID_SCAN_TIMEOUT_MS;
     }
 
-    static long installIdScanTimeoutMs() {
-        return INSTALL_ID_SCAN_TIMEOUT_MS;
-    }
 
     static Report scanSingularFallback(List<String> packageNames, long timeoutMs)
             throws IOException, InterruptedException {
