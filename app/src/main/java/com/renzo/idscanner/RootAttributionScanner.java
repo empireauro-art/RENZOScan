@@ -131,7 +131,6 @@ final class RootAttributionScanner {
         return buildCommandForPaths(packageNames, dataRoot, userDataRoot, "/data/user_de/0",
                 ssaidFile, gmsDataRoot, secureSettingsFile, enforceRoot, onlyProvider, deepScan);
     }
-
     static String buildCommandForPaths(List<String> packageNames, String dataRoot,
                                        String userDataRoot, String userDeRoot, String ssaidFile,
                                        String gmsDataRoot, String secureSettingsFile,
@@ -193,6 +192,19 @@ final class RootAttributionScanner {
         sh.append("    [ -n \"$ua\" ] || ua=$(grep -ahoE 'Mozilla/5\\.0[^<\"]*' \"$af\" 2>/dev/null | head -n 1)\n");
         sh.append("    [ -n \"$af_id\" ] && af_found=1\n");
         sh.append("  done\n");
+        sh.append("  for app_dir in \"$user_de\" $extra_user_dirs \"$dumpsys_dir\"; do [ -d \"$app_dir\" ] || continue;\n");
+        sh.append("    for af in \"$app_dir/shared_prefs/\"*.xml \"$app_dir/no_backup/\"*.xml; do [ -f \"$af\" ] || continue;\n");
+        sh.append("      case \"$af\" in *appsflyer*|*AppsFlyer*|*AF_*) af_found=1 ;; esac;\n");
+        sh.append("      [ -n \"$af_id\" ] || af_id=$(first_value \"$af\" AF_INSTALLATION uid appsflyer_id appsFlyerId af_id af_uid);\n");
+        sh.append("      [ -n \"$af_cached\" ] || af_cached=$(first_value \"$af\" androidIdCached android_id_cached);\n");
+        sh.append("      [ -n \"$ua\" ] || ua=$(grep -ahoE 'Mozilla/5\\.0[^<\"]*' \"$af\" 2>/dev/null | head -n 1);\n");
+        sh.append("    done;\n");
+        sh.append("    [ -n \"$af_id\" ] || af_id=$(file_value \"$app_dir/files/AF_INSTALLATION\");\n");
+        sh.append("    [ -n \"$af_id\" ] || af_id=$(file_value \"$app_dir/no_backup/AF_INSTALLATION\");\n");
+        sh.append("    [ -n \"$af_id\" ] || af_id=$(grep_key_value \"$app_dir/files\" 'AF_INSTALLATION|appsflyer_id|appsFlyerId|af_id|af_uid|uid');\n");
+        sh.append("    [ -n \"$af_id\" ] || af_id=$(grep_key_value \"$app_dir/databases\" 'AF_INSTALLATION|appsflyer_id|appsFlyerId|af_id|af_uid|uid');\n");
+        sh.append("  done;\n");
+        sh.append("  for ext_dir in $external_files; do [ -d \"$ext_dir\" ] || continue; [ -n \"$af_id\" ] || af_id=$(file_value \"$ext_dir/AF_INSTALLATION\"); [ -n \"$af_id\" ] || af_id=$(grep_key_value \"$ext_dir\" 'AF_INSTALLATION|appsflyer_id|appsFlyerId|af_id|af_uid|uid'); done\n");
         sh.append("  if [ -z \"$af_id\" ]; then af_id=$(file_value \"$data/files/AF_INSTALLATION\"); fi\n");
         sh.append("  if [ -z \"$af_id\" ]; then af_id=$(file_value \"$user_data/files/AF_INSTALLATION\"); fi\n");
         sh.append("  if [ -n \"$af_id\" ]; then af_found=1; fi\n");
@@ -200,16 +212,13 @@ final class RootAttributionScanner {
         sh.append("  if [ \"$af_found\" = 1 ] || [ -n \"$af_id\" ]; then printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"; fi\n");
         sh.append("  if [ -n \"$af_id\" ]; then\n");
         // FULL EXPORT AID: only this app's SSAID or its own androidIdCached value.
-        sh.append("    app_android_id=$(grep -F \"package=\\\"$pkg\\\"\" \"$SSAID_FILE\" 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1)\n");
+        sh.append("    for ssaid_path in \"$SSAID_FILE\" /data/system/users/*/settings_ssaid.xml; do [ -f \"$ssaid_path\" ] || continue; app_android_id=$(grep -F \"package=\\\"$pkg\\\"\" \"$ssaid_path\" 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1); [ -n \"$app_android_id\" ] && break; done\n");
         sh.append("    [ -n \"$app_android_id\" ] || app_android_id=$(clean_value \"$af_cached\")\n");
         // WebView/cache traversal and dumpsys are reserved for the fallback pass.
         // Emit the direct AppsFlyer result before slow fallback traversal so timeouts retain it.
         sh.append("    if [ -n \"$af_id\" ]; then record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
         if (deepScan) {
-            sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/app_webview\"); fi\n");
-            sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$data/cache\"); fi\n");
-            sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$user_data/app_webview\"); fi\n");
-            sh.append("    if [ -z \"$ua\" ]; then ua=$(read_ua_dir \"$user_data/cache\"); fi\n");
+            sh.append("    for app_dir in $APP_DIRS; do [ -n \"$ua\" ] || ua=$(read_ua_dir \"$app_dir/app_webview\"); [ -n \"$ua\" ] || ua=$(read_ua_dir \"$app_dir/cache\"); done\n");
         }
         sh.append("    record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"\n");
         sh.append("  fi\n");
@@ -266,7 +275,6 @@ final class RootAttributionScanner {
         int slash = value.lastIndexOf('/');
         return slash <= 0 ? "/" : value.substring(0, slash);
     }
-
     private static String shellQuote(String value) {
         String safe = value == null ? "" : value;
         return "'" + safe.replace("'", "'\"'\"'") + "'";
@@ -274,11 +282,9 @@ final class RootAttributionScanner {
     static Report parseOutput(String output, int exitCode) {
         return parseOutput(output, "", exitCode, false);
     }
-
     static Report parseOutput(String output, int exitCode, boolean timedOut) {
         return parseOutput(output, "", exitCode, timedOut);
     }
-
     static Report parseOutput(String output, String stderr, int exitCode, boolean timedOut) {
         Map<String, Set<String>> providers = new LinkedHashMap<>();
         Map<String, Map<String, String>> records = new LinkedHashMap<>();
