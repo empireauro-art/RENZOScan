@@ -16,6 +16,7 @@ public final class RootAttributionScannerTest {
         testRawInstallationFallbackAndCachedAid();
         testBinarySsaidUsesAbx2XmlWhenAvailable();
         testDeepScanDiscoversSingularInstallId();
+        testSingularBase64Payload();
         System.out.println("RootAttributionScannerTest: OK");
     }
 
@@ -250,12 +251,41 @@ public final class RootAttributionScannerTest {
 
             String sdid = "8f7d9c31-1e3b-4f45-a9b0-4e245aa32c18";
             String installId = "1a6f2c9d-8a42-4c31-9d77-3c9d8c6a1b24";
-            String encodedPrefs = "%7B%22singular_id%22%3A%22" + sdid
-                    + "%22%7D";
-            write(new File(files, "unity-state.cfg"), encodedPrefs);
-            write(new File(databases, "singular_events.db"), "event=install;install_id=" + installId);
+            String encodedPrefs = "%7B%22singular_id%22%3A%22" + sdid + "%22%7D";
+            StringBuilder playerPrefs = new StringBuilder(170000)
+                    .append("<map><string name=\\"unity_state\\">")
+                    .append(encodedPrefs).append("</string><string name=\\"noise\\">");
+            for (int i = 0; i < 150000; i++) playerPrefs.append('x');
+            playerPrefs.append("</string></map>");
+            write(new File(prefs, pkg + ".v2.playerprefs.xml"), playerPrefs.toString());
+
+            for (int i = 0; i < 25; i++) {
+                write(new File(files, "cache-" + i + ".bin"), "cache-entry-" + i);
+            }
             write(new File(noBackup, "custom-values.txt"),
                     "custom_user_id=99999999-9999-4999-8999-999999999999");
+
+            // Build a real SQLite database whose __INSTALL__ JSON payload exceeds 128KB.
+            String sqliteScript = "import sqlite3,sys; "
+                    + "db=sqlite3.connect(sys.argv[1]); "
+                    + "db.execute('CREATE TABLE singular_events (event_name TEXT, payload TEXT)'); "
+                    + "payload='{\\"event\\":\\"__INSTALL__\\",\\"install_id\\":\\"'+sys.argv[2]"
+                    + "+'\\",\\"sdid\\":\\"'+sys.argv[3]+'\\",\\"filler\\":\\"'+'x'*150000+'\\"}'; "
+                    + "db.execute('INSERT INTO singular_events VALUES (?,?)',('__INSTALL__',payload)); "
+                    + "db.commit(); db.close()";
+            Process sqlite = new ProcessBuilder("python3", "-c", sqliteScript,
+                    new File(databases, "singular-1.db").getAbsolutePath(), installId, sdid)
+                    .redirectErrorStream(true).start();
+            byte[] sqliteOutput = sqlite.getInputStream().readAllBytes();
+            int sqliteExit = sqlite.waitFor();
+            check(sqliteExit == 0, "Python sqlite3 fixture creation must succeed: "
+                    + new String(sqliteOutput, StandardCharsets.UTF_8));
+            check(new File(databases, "singular-1.db").length() > 131072L,
+                    "SQLite fixture must exceed the old 128KB scan limit");
+
+            write(new File(databases, "singular-1.db-wal"),
+                    "{\\"event\\":\\"session_start\\",\\"install_receipt_id\\":\\""
+                            + installId + "\\"}");
 
             String command = RootAttributionScanner.buildCommandForPaths(
                     Collections.singletonList(pkg),
@@ -266,10 +296,12 @@ public final class RootAttributionScannerTest {
                     new File(root, "gms").getAbsolutePath(),
                     new File(root, "secure.xml").getAbsolutePath(),
                     false, Provider.SINGULAR, true);
+            check(command.contains("4194304") && !command.contains("count=$((count+1))"),
+                    "deep scan must allow unlimited file count up to 4MB per file");
             check(command.contains("find " + (char) 34 + "$d/shared_prefs" + (char) 34)
                             && command.contains("databases")
                             && command.contains("sqlite3 -readonly"),
-                    "deep mode must search scoped app folders and inspect SQLite when available");
+                    "deep mode must search Unity PlayerPrefs, SQLite and database sidecars");
             String quickCommand = RootAttributionScanner.buildCommandForPaths(
                     Collections.singletonList(pkg),
                     new File(root, "data").getAbsolutePath(),
@@ -283,7 +315,7 @@ public final class RootAttributionScannerTest {
                     "normal quick scans must remain free of recursive file discovery");
 
             RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
-                    new String[]{"sh", "-c", command}, 5000L);
+                    new String[]{"sh", "-c", command}, 12000L);
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
                     shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
                     Collections.singletonList(pkg), Provider.SINGULAR, true);
@@ -291,9 +323,9 @@ public final class RootAttributionScannerTest {
             check(records != null && records.containsKey(Provider.SINGULAR),
                     "deep scan should detect a Singular provider record");
             check(sdid.equals(SelectionExport.singularSdid(records.get(Provider.SINGULAR))),
-                    "URL-encoded Unity state must yield the Singular SDID");
+                    "URL-encoded Unity PlayerPrefs / SQLite payload must yield SDID");
             check(installId.equals(SelectionExport.singularInstallId(records.get(Provider.SINGULAR))),
-                    "database payload must yield a separate Singular Install ID");
+                    "SQLite __INSTALL__ payload must yield the separate Install ID");
             check(!"99999999-9999-4999-8999-999999999999".equals(
                             SelectionExport.singularSdid(records.get(Provider.SINGULAR)))
                             && !"99999999-9999-4999-8999-999999999999".equals(
@@ -303,6 +335,43 @@ public final class RootAttributionScannerTest {
             deleteTree(root);
         }
     }
+
+    private static void testSingularBase64Payload() throws Exception {
+        File root = Files.createTempDirectory("renzo-singular-base64").toFile();
+        try {
+            String pkg = "com.example.base64game";
+            File app = new File(new File(root, "data"), pkg);
+            File prefs = new File(app, "shared_prefs");
+            check(prefs.mkdirs(), "Base64 fixture shared preferences should be created");
+            String installId = "2b7d3e41-6f85-4c11-a8a7-12d2b3219c44";
+            String json = "{\\"singular_install_id\\":\\"" + installId + "\\"}";
+            String encoded = java.util.Base64.getEncoder().encodeToString(
+                    json.getBytes(StandardCharsets.UTF_8));
+            write(new File(prefs, "com.singular.sdk.prefs.xml"),
+                    "<map><string name=\\"state\\">" + encoded + "</string></map>");
+
+            String command = RootAttributionScanner.buildCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(root, "data").getAbsolutePath(),
+                    new File(root, "user").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(),
+                    new File(root, "secure.xml").getAbsolutePath(),
+                    false, Provider.SINGULAR, true);
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", command}, 4000L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), Provider.SINGULAR, true);
+            String record = report.recordsByPackage.get(pkg).get(Provider.SINGULAR);
+            check(installId.equals(SelectionExport.singularInstallId(record)),
+                    "Base64-wrapped SDK JSON must yield the Singular Install ID");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
 
     private static byte[] createAbxSsaid(String packageName, String ssaid) throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
