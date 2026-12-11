@@ -92,12 +92,12 @@ public final class RootAttributionScannerTest {
             String af = records.get(Provider.APPSFLYER);
             check("1796949126029-1637629618168457246".equals(SelectionExport.appsFlyerId(af)),
                     "AppsFlyer ID must be parsed from AF_INSTALLATION in the raw XML");
-            check("per-app-ssa-id-12345678".equals(SelectionExport.androidId(af)),
-                    "per-app SSAID must take precedence over androidIdCached");
+            check("cached-android-id-12345678".equals(SelectionExport.androidId(af)),
+                    "androidIdCached must take precedence over per-app SSAID when present");
             check(SelectionExport.userAgent(af).startsWith("Mozilla/5.0"),
                     "real User-Agent must be preserved from the raw file");
             check(("55062214-6f9f-47ca-8740-222d6a6e12bb"
-                    + "|1796949126029-1637629618168457246|per-app-ssa-id-12345678|"
+                    + "|1796949126029-1637629618168457246|cached-android-id-12345678|"
                     + SelectionExport.userAgent(af)).equals(SelectionExport.build(report.deviceGaid, af)),
                     "Full Export must remain GAID|AppsFlyer ID|AID|UA");
 
