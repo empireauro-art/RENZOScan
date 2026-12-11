@@ -12,6 +12,7 @@ import java.util.Map;
 public final class RootAttributionScannerTest {
     public static void main(String[] args) throws Exception {
         testCommandIsShortAndOnlyReadsFiles();
+        testArrowsCommandStaysBelowArgumentLimit();
         testJavaParsesAppsFlyerAndSingularFiles();
         testRawInstallationFallbackAndCachedAid();
         testBinarySsaidUsesAbx2XmlWhenAvailable();
@@ -32,16 +33,40 @@ public final class RootAttributionScannerTest {
                 "/data/system/users/0/settings_secure.xml",
                 true, Provider.APPSFLYER, false);
 
-        check(command.length() < 3000, "single-app su -c command must remain compact");
-        check(command.contains("cat \"$f\""), "shell must only cat the selected files");
+        check(command.length() < 2000, "single-app su -c command must stay below 2KB");
         check(command.contains("RENZO_FILE_BEGIN") && command.contains("RENZO_FILE_END"),
-                "raw files must be delimited for Java parsing");
+                "file snippets must be delimited for Java parsing");
+        check(command.contains("RENZO_FILE_BASE64_BEGIN"),
+                "small files and ABX files must use lossless Base64 transport");
+        check(command.contains("grep -aoE") && command.contains("head -c 4096"),
+                "large files must stream only bounded SDK-key snippets");
         check(command.contains("exit 0"), "command must end explicitly");
         check(!command.contains("dumpsys") && !command.contains("find ")
-                        && !command.contains("grep ") && !command.contains("sed ")
-                        && !command.contains("sh -s"),
-                "the direct scan must not run discovery or parsing tools in shell");
+                        && !command.contains("sqlite3 -readonly") && !command.contains("sh -s"),
+                "quick path must avoid recursive traversal and full database dumps");
         check(command.contains("/data/user_de/0"), "Device Encrypted app storage must be included");
+    }
+
+    private static void testArrowsCommandStaysBelowArgumentLimit() {
+        String command = RootAttributionScanner.buildCommandForPaths(
+                Collections.singletonList("com.ecffri.arrows"),
+                "/data/data", "/data/user/0", "/data/user_de/0",
+                "/data/system/users/0/settings_ssaid.xml",
+                "/data/data/com.google.android.gms",
+                "/data/system/users/0/settings_secure.xml",
+                true, Provider.SINGULAR, true);
+        check(command.length() < 2000,
+                "com.ecffri.arrows full scan command must remain below 2KB");
+        check(command.indexOf("RENZO_ROOT_OK") < command.indexOf("emit(){"),
+                "UID 0 confirmation must be emitted before file traversal");
+        check(command.contains("grep -aoE") && command.contains("head -c 4096"),
+                "Unity and SQLite files must stream only bounded keyword snippets");
+        check(command.contains("41425800") && command.contains("65536"),
+                "ABX and files under 64KB must use lossless binary transport");
+        check(!command.contains("sqlite3 -readonly") && !command.contains(".dump"),
+                "the command must never dump entire SQLite databases");
+        check(RootAttributionScanner.installIdScanTimeoutMs() == 60000L,
+                "the dedicated Install ID scan must use the 60-second timeout");
     }
 
     private static void testJavaParsesAppsFlyerAndSingularFiles() throws Exception {
@@ -299,12 +324,16 @@ public final class RootAttributionScannerTest {
                     new File(root, "gms").getAbsolutePath(),
                     new File(root, "secure.xml").getAbsolutePath(),
                     false, Provider.SINGULAR, true);
+            check(command.length() < 2000,
+                    "one-app deep scan must not inflate the su -c command");
             check(command.contains("4194304") && !command.contains("count=$((count+1))"),
-                    "deep scan must allow unlimited file count up to 4MB per file");
-            check(command.contains("find " + (char) 34 + "$d/shared_prefs" + (char) 34)
+                    "deep scan must keep the 4MB per-file limit without a file-count limit");
+            check(command.contains("find " + (char) 34 + "$q" + (char) 34)
                             && command.contains("databases")
-                            && command.contains("sqlite3 -readonly"),
-                    "deep mode must search Unity PlayerPrefs, SQLite and database sidecars");
+                            && command.contains("grep -aoE") && command.contains("head -c 4096"),
+                    "deep mode must search Unity PlayerPrefs, SQLite/WAL and bounded snippets");
+            check(!command.contains("sqlite3 -readonly") && !command.contains(".dump"),
+                    "deep mode must not serialize entire SQLite databases");
             String quickCommand = RootAttributionScanner.buildCommandForPaths(
                     Collections.singletonList(pkg),
                     new File(root, "data").getAbsolutePath(),

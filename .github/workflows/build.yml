@@ -45,6 +45,7 @@ jobs:
             app/src/main/java/com/renzo/idscanner/RootAttributionScanner.java \
             app/src/main/java/com/renzo/idscanner/RootShellExecutor.java \
             app/src/main/java/com/renzo/idscanner/SelectionExport.java \
+            app/src/main/java/com/renzo/idscanner/ScanStatus.java \
             app/src/main/java/com/renzo/idscanner/ProviderResolver.java \
             app/src/main/java/com/renzo/idscanner/SingularValueValidator.java \
             app/src/main/java/com/renzo/idscanner/ProviderRecordMerger.java \
@@ -56,13 +57,15 @@ jobs:
             tools/test/SdkScannerTest.java \
             tools/test/RootAttributionScannerTest.java \
             tools/test/RootShellExecutorTest.java \
-            tools/test/SelectionExportTest.java
+            tools/test/SelectionExportTest.java \
+            tools/test/ScanStatusTest.java
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.RecordFormatTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.ProviderSignatureDetectorTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.SdkScannerTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.RootAttributionScannerTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.RootShellExecutorTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.SelectionExportTest
+          java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.ScanStatusTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.ProviderResolverTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.SingularValueValidatorTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.ProviderRecordMergerTest

@@ -61,12 +61,12 @@ public final class SelectionExportTest {
                 "Singular AIFA/GAID fallback should be parsed when present");
         check(SelectionExport.singularGaid("sdid-12345678|install-12345678|not-a-gaid") == null,
                 "invalid Singular AIFA must not be exposed as a Google GAID");
-        check((gaid + "|singular-device-001").equals(
+        check((gaid + "|singular-device-001|singular-install-002").equals(
                         SelectionExport.buildSingular(gaid, singular)),
-                "Singular Full Export must be GAID|SDID");
-        check(("3caf7b4b-e84b-4c2a-911a-26a1fdc192dc|singular-device-001").equals(
+                "Singular Full Export must append the extracted Install ID when available");
+        check(("3caf7b4b-e84b-4c2a-911a-26a1fdc192dc|singular-device-001|singular-install-002").equals(
                         SelectionExport.buildSingular(null, singular)),
-                "Singular AIFA should be the fallback when the Play services GAID is unavailable");
+                "Singular AIFA fallback should retain the extracted Install ID");
         check(SelectionExport.buildSingular(gaid, "|singular-install-002|") == null,
                 "Singular Full Export must not substitute Install ID for missing SDID");
         String noLocalInstall = "native-sdid-202612||";
