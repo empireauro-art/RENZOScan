@@ -279,7 +279,7 @@ final class RootAttributionScanner {
                     .append("else cat \"$f\" 2>/dev/null; fi ;; ")
                     .append("*) cat \"$f\" 2>/dev/null ;; esac; ")
                     .append("printf '\\n").append(FILE_END).append("\\n'; ")
-                    .append("done; done; done; done; ");
+                    .append("done; done; done; ");
         }
 
         LinkedHashSet<String> systemFiles = new LinkedHashSet<>();
