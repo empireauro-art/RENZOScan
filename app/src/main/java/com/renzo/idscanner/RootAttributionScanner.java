@@ -164,6 +164,68 @@ final class RootAttributionScanner {
         return INSTALL_ID_SCAN_TIMEOUT_MS;
     }
 
+    static long installIdScanTimeoutMs() {
+        return INSTALL_ID_SCAN_TIMEOUT_MS;
+    }
+
+    static Report scanSingularFallback(List<String> packageNames, long timeoutMs)
+            throws IOException, InterruptedException {
+        String command = buildSingularFallbackCommand(packageNames);
+        RootShellExecutor.Result result = RootShellExecutor.executeDirect(command, timeoutMs);
+        return parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
+                packageNames, Provider.SINGULAR, false);
+    }
+
+    static String buildSingularFallbackCommand(List<String> packageNames) {
+        return buildSingularFallbackCommandForPaths(packageNames, java.util.Arrays.asList(
+                "/data/data", "/data/user/0", "/data/user_de/0",
+                "/sdcard/Android/data", "/storage/emulated/0/Android/data"), true);
+    }
+
+    static String buildSingularFallbackCommandForPaths(List<String> packageNames,
+                                                        List<String> dataRoots,
+                                                        boolean enforceRoot) {
+        List<String> packages = validPackages(packageNames);
+        StringBuilder command = new StringBuilder(1400);
+        if (enforceRoot) {
+            command.append("if [ \\"$(id -u 2>/dev/null)\\" = 0 ]; then ")
+                    .append("printf '").append(ROOT_MARKER).append("\\\\n'; ")
+                    .append("else printf 'RENZO_ROOT_DENIED\\\\n'; exit 77; fi; ");
+        } else {
+            command.append("printf '").append(ROOT_MARKER).append("\\\\n'; ");
+        }
+        String pattern = "(sdid|singular-id|singular_id|singular_device_id|singulardeviceid|"
+                + "singular_sdid|singular[.]sdid|install_id|singular_install_id|"
+                + "singular-install-id|singularinstallid|installid|siid|first_install_id|"
+                + "install_receipt_id|attribution_install_id)";
+        for (String pkg : packages) {
+            command.append("for base in ");
+            for (String root : dataRoots) {
+                if (root != null && !root.trim().isEmpty()) {
+                    command.append(shellQuote(trimTrailingSlash(root))).append(' ');
+                }
+            }
+            command.append("; do d=\\"$base/").append(pkg).append("\\"; [ -d \\"$d\\" ] || continue; ")
+                    .append("printf 'RENZO_APP_DIR\\\\t").append(pkg).append("\\\\n'; ")
+                    .append("hits=$(grep -rnaiE ").append(shellQuote(pattern))
+                    .append(" \\"$d/shared_prefs\\" \\"$d/databases\\" \\"$d/files\\" ")
+                    .append("\\"$d/no_backup\\" \\"$d/cache\\" 2>/dev/null | ")
+                    .append("cut -c1-512 | head -n 100); ")
+                    .append("if [ -n \\"$hits\\" ]; then ")
+                    .append("printf '\\\\n").append(FILE_BEGIN).append("\\\\t%s/RENZO_SINGULAR_DISCOVERY.txt\\\\n' \\"$d\\"; ")
+                    .append("printf '%s\\\\n' \\"$hits\\"; printf '\\\\n").append(FILE_END).append("\\\\n'; ")
+                    .append("else for q in \\"$d/shared_prefs\\" \\"$d/databases\\" \\"$d/files\\" ")
+                    .append("\\"$d/no_backup\\"; do [ -d \\"$q\\" ] || continue; ")
+                    .append("names=$(ls -1 \\"$q\\" 2>/dev/null | sed -n '1,40p'); ")
+                    .append("if [ -n \\"$names\\" ]; then ")
+                    .append("printf '\\\\n").append(FILE_BEGIN).append("\\\\t%s/RENZO_DISCOVERY_FILES.txt\\\\n' \\"$d\\"; ")
+                    .append("printf '%s\\\\n' \\"$names\\"; printf '\\\\n").append(FILE_END).append("\\\\n'; ")
+                    .append("fi; done; fi; done; ");
+        }
+        command.append("exit 0");
+        return command.toString();
+    }
+
     static String buildCommand(List<String> packageNames) {
         return buildCommand(packageNames, "all", false);
     }
@@ -258,13 +320,13 @@ final class RootAttributionScanner {
                 .append("s=$(wc -c < \"$f\" 2>/dev/null); ")
                 .append("case \"$s\" in ''|*[!0-9]*) return ;; esac; ")
                 .append("[ \"$s\" -le ").append(DEEP_FILE_LIMIT_BYTES).append(" ] || return; ")
-                .append("m=$(od -An -tx1 -N4 \"$f\" 2>/dev/null | tr -d ' \\n'); ")
-                .append("if [ \"$m\" = 41425800 ] || [ \"$s\" -le 65536 ]; then ")
+                .append("magic=$(dd if=\"$f\" bs=4 count=1 2>/dev/null | base64 2>/dev/null | tr -d '\\r\\n'); ")
+                .append("if [ \"$magic\" = QUJYAA== ] || [ \"$s\" -le 65536 ]; then ")
                 .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
                 .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
                 .append("else printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
                 .append("grep -aoE ").append(shellQuote(keywordPattern))
-                .append(" \"$f\" 2>/dev/null | head -c 4096; fi; ")
+                .append(" \"$f\" 2>/dev/null | head -n 24; fi; ")
                 .append("printf '\\n").append(FILE_END).append("\\n'; }\n");
 
         if (!packages.isEmpty()) {
@@ -487,12 +549,13 @@ final class RootAttributionScanner {
                         new String[]{"sdid", "singular-id", "singular_id",
                                 "singular_device_id", "singularDeviceId", "singular_sdid",
                                 "singular.sdid", "device_id"});
-                String installId = firstSingularValue(files,
+                String installId = deepScan ? firstSingularValue(files,
                         new String[]{"install_id", "singular_install_id", "singular-install-id",
                                 "singularInstallId", "installId", "siid", "first_install_id",
                                 "first_install", "first_install_time", "singular_first_install",
                                 "singular_first_install_id", "singular.install_id",
-                                "install_receipt_id", "attribution_install_id", "install_time", "i"});
+                                "install_receipt_id", "attribution_install_id", "install_time", "i"})
+                        : null;
                 String singularGaid = firstValidValue(files,
                         new String[]{"aifa", "gaid", "advertising_id", "google_aid"},
                         SingularValueValidator::isValidGaid);
@@ -508,6 +571,22 @@ final class RootAttributionScanner {
 
             if (hasAdjustStorage && !hasSingularStorage && !hasAppsFlyerStorage) {
                 addProvider(providers, pkg, Provider.ADJUST);
+            }
+        }
+
+        if (Provider.SINGULAR.equals(requestedProvider) && !deepScan) {
+            boolean hasSdid = records.values().stream().anyMatch(map ->
+                    SelectionExport.singularSdid(map.get(Provider.SINGULAR)) != null);
+            if (!hasSdid) {
+                for (Map<String, String> files : appFiles.values()) {
+                    String listing = firstFileEnding(files, "/RENZO_DISCOVERY_FILES.txt");
+                    if (listing != null && !listing.trim().isEmpty()) {
+                        String concise = listing.replaceAll("[\\r\\n\\t]+", " ").trim();
+                        if (concise.length() > 700) concise = concise.substring(0, 700);
+                        diagnostic = "SINGULAR DISCOVERY FILES • " + concise;
+                        break;
+                    }
+                }
             }
         }
 
