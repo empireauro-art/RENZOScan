@@ -34,6 +34,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.webkit.WebSettings;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -141,6 +142,7 @@ public class MainActivity extends Activity {
     private MetricCard providerCard;
     private MetricCard fullExportCard;
     private volatile String gaidValue;
+    private volatile String defaultAppsFlyerUserAgent;
     private String selectedGaidValue;
     private Item selectedItem;
     private String selectedProvider;
@@ -175,10 +177,43 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(host);
 
+        // Warm Android's actual WebView default UA during the intro, without blocking UI.
+        preloadDefaultAppsFlyerUserAgent();
         // Enumerate launcher apps and classify their APK SDKs during the intro.
         // Private app-data extraction is deferred until one app is selected.
         preloadStartupCatalog();
         showBrandIntro();
+    }
+
+    private void preloadDefaultAppsFlyerUserAgent() {
+        workers.execute(() -> {
+            try {
+                String value = WebSettings.getDefaultUserAgent(getApplicationContext());
+                if (!TextUtils.isEmpty(value) && value.startsWith("Mozilla/5.0")) {
+                    defaultAppsFlyerUserAgent = value;
+                }
+            } catch (RuntimeException ignored) {
+                // Keep UA unavailable rather than constructing a synthetic value.
+            }
+        });
+    }
+
+    /** Applies a real Android WebView default UA only when the selected app stores no UA. */
+    private String completeAppsFlyerUserAgent(String provider, String record) {
+        if (!Provider.APPSFLYER.equals(provider) || TextUtils.isEmpty(record)
+                || !TextUtils.isEmpty(SelectionExport.userAgent(record))) return record;
+        String fallback = defaultAppsFlyerUserAgent;
+        if (TextUtils.isEmpty(fallback)) {
+            try {
+                fallback = WebSettings.getDefaultUserAgent(getApplicationContext());
+                if (!TextUtils.isEmpty(fallback) && fallback.startsWith("Mozilla/5.0")) {
+                    defaultAppsFlyerUserAgent = fallback;
+                }
+            } catch (RuntimeException ignored) {
+                return record;
+            }
+        }
+        return SelectionExport.withDefaultUserAgent(record, fallback);
     }
 
     private void showBrandIntro() {
@@ -1480,7 +1515,8 @@ public class MainActivity extends Activity {
                     Map<String, String> records = report.recordsByPackage.get(item.pkg);
                     if (records != null) {
                         for (Map.Entry<String, String> entry : records.entrySet()) {
-                            store.save(item.pkg, entry.getKey(), entry.getValue());
+                            String value = completeAppsFlyerUserAgent(entry.getKey(), entry.getValue());
+                            store.save(item.pkg, entry.getKey(), value);
                         }
                     }
                     prewarmedProviderKeys.add(key);
@@ -1613,7 +1649,8 @@ public class MainActivity extends Activity {
             }
             for (Map.Entry<String, Map<String, String>> appEntry : report.recordsByPackage.entrySet()) {
                 for (Map.Entry<String, String> record : appEntry.getValue().entrySet()) {
-                    store.save(appEntry.getKey(), record.getKey(), record.getValue());
+                    String value = completeAppsFlyerUserAgent(record.getKey(), record.getValue());
+                    store.save(appEntry.getKey(), record.getKey(), value);
                 }
             }
             if (report.timedOut) {

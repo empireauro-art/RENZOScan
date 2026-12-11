@@ -230,7 +230,11 @@ final class RootAttributionScanner {
             for (String path : systemFiles) command.append(shellQuote(path)).append(' ');
             command.append("; do [ -r \"$f\" ] || continue; ")
                     .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                    .append("cat \"$f\" 2>/dev/null; ")
+                    .append("case \"$f\" in *settings_ssaid.xml) ")
+                    .append("if command -v abx2xml >/dev/null 2>&1; then ")
+                    .append("abx2xml \"$f\" - 2>/dev/null || cat \"$f\" 2>/dev/null; ")
+                    .append("else cat \"$f\" 2>/dev/null; fi ;; ")
+                    .append("*) cat \"$f\" 2>/dev/null ;; esac; ")
                     .append("printf '\\n").append(FILE_END).append("\\n'; done; ");
         }
         command.append("exit 0");
@@ -442,6 +446,11 @@ final class RootAttributionScanner {
         return null;
     }
 
+    /**
+     * Reads the target package's SSAID from plain XML or XML text produced by abx2xml.
+     * Never substitutes "settings get secure android_id" from a root shell: that query
+     * executes as UID 0 and is not the selected application's per-app SSAID.
+     */
     private static String readPerAppSsaid(Map<String, String> systemFiles, String packageName) {
         for (Map.Entry<String, String> entry : systemFiles.entrySet()) {
             if (!normalizePath(entry.getKey()).endsWith("/settings_ssaid.xml")) continue;

@@ -11,7 +11,23 @@ public final class SelectionExportTest {
         check("1795537734637-697428527267811949".equals(
                 SelectionExport.appsFlyerId(record)), "AppsFlyer ID should be field one");
         check("48f0acf8d7d01217".equals(SelectionExport.androidId(record)),
-                "AID should use the per-app SSAID field when present");
+                "AID should use androidIdCached when present before per-app SSAID");
+
+        String cachedFirstRecord = "af-id|cached-aid-12345678|app-ssaid-12345678|";
+        check("cached-aid-12345678".equals(SelectionExport.androidId(cachedFirstRecord)),
+                "androidIdCached must be preferred over per-app SSAID");
+        String fallbackUa = "Mozilla/5.0 (Linux; Android 17; Test Device) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36";
+        String completedRecord = SelectionExport.withDefaultUserAgent(cachedFirstRecord, fallbackUa);
+        check(fallbackUa.equals(SelectionExport.userAgent(completedRecord)),
+                "real WebSettings default UA must fill a missing app UA");
+        check(("5de02817-44cf-4d4b-88cc-c672addd8d83|af-id|cached-aid-12345678|" + fallbackUa)
+                        .equals(SelectionExport.build("5de02817-44cf-4d4b-88cc-c672addd8d83", completedRecord)),
+                "Full Export must complete when a real default UA is available");
+        check(record.equals(SelectionExport.withDefaultUserAgent(record, fallbackUa)),
+                "an actual UA from app storage must never be overwritten");
+        check(cachedFirstRecord.equals(
+                        SelectionExport.withDefaultUserAgent(cachedFirstRecord, "not-a-user-agent")),
+                "a fabricated or malformed fallback must not be accepted");
         check(SelectionExport.userAgent(record).startsWith("Mozilla/5.0"),
                 "UA should be field four");
         check((gaid + "|1795537734637-697428527267811949|48f0acf8d7d01217|"

@@ -12,14 +12,31 @@ final class SelectionExport {
     static String androidId(String record) {
         String[] fields = fields(record);
         if (fields == null) return null;
-        // AppsFlyer record: AF_INSTALLATION | androidIdCached | app SSAID | UA.
-        String value = nonEmpty(fields[2]);
-        return value != null ? value : nonEmpty(fields[1]);
+        // Prefer the app's own AppsFlyer androidIdCached, then exact per-app SSAID.
+        String value = nonEmpty(fields[1]);
+        return value != null ? value : nonEmpty(fields[2]);
     }
 
     static String userAgent(String record) {
         String[] fields = fields(record);
         return fields == null ? null : nonEmpty(fields[3]);
+    }
+
+    /**
+     * Fills a missing app-stored UA with Android WebView's real runtime default.
+     * It never overwrites an actual UA found inside the selected app's files.
+     */
+    static String withDefaultUserAgent(String record, String defaultUserAgent) {
+        String[] values = fields(record);
+        if (values == null || nonEmpty(values[3]) != null) return record;
+        String candidate = nonEmpty(defaultUserAgent);
+        if (candidate == null || !candidate.startsWith("Mozilla/5.0")
+                || candidate.indexOf('|') >= 0) return record;
+        for (int i = 0; i < candidate.length(); i++) {
+            if (Character.isISOControl(candidate.charAt(i))) return record;
+        }
+        values[3] = candidate;
+        return String.join("|", values);
     }
 
     /** Returns GAID|AppsFlyer ID|AID|UA only when all four fields are known. */

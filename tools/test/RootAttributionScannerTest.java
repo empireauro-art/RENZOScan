@@ -12,6 +12,7 @@ public final class RootAttributionScannerTest {
         testCommandIsShortAndOnlyReadsFiles();
         testJavaParsesAppsFlyerAndSingularFiles();
         testRawInstallationFallbackAndCachedAid();
+        testBinarySsaidUsesAbx2XmlWhenAvailable();
         System.out.println("RootAttributionScannerTest: OK");
     }
 
@@ -147,6 +148,66 @@ public final class RootAttributionScannerTest {
                     "androidIdCached must remain a valid AID fallback");
             check(SelectionExport.userAgent(record).startsWith("Mozilla/5.0"),
                     "UA must be read without synthesizing a device User-Agent");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void testBinarySsaidUsesAbx2XmlWhenAvailable() throws Exception {
+        File root = Files.createTempDirectory("renzo-abx-ssaid").toFile();
+        try {
+            String pkg = "com.example.abxgame";
+            File app = new File(new File(root, "data"), pkg);
+            File prefs = new File(app, "shared_prefs");
+            File system = new File(root, "system");
+            File gmsPrefs = new File(new File(root, "gms"), "shared_prefs");
+            File fakeBin = new File(root, "bin");
+            check(prefs.mkdirs() && system.mkdirs() && gmsPrefs.mkdirs() && fakeBin.mkdirs(),
+                    "ABX fixture directories should be created");
+
+            write(new File(prefs, "appsflyer-data.xml"),
+                    "<map><string name=\"AF_INSTALLATION\">1796949126029-1637629618168457246</string></map>");
+            // The file contents are binary in the fixture; the fake converter represents AOSP abx2xml.
+            Files.write(new File(system, "settings_ssaid.xml").toPath(),
+                    new byte[]{'A', 'B', 'X', 1, 0, 7, 3, 99, 0, 0});
+            File converted = new File(root, "decoded-ssaid.xml");
+            write(converted, "<settings><setting id=\"12\" name=\"android_id\" package=\""
+                    + pkg + "\" value=\"bc08b04e44dbfb73\" /></settings>");
+            write(new File(gmsPrefs, "adid_settings.xml"),
+                    "<map><string name=\"adid_key\">55062214-6f9f-47ca-8740-222d6a6e12bb</string></map>");
+
+            File converter = new File(fakeBin, "abx2xml");
+            write(converter, "#!/bin/sh\ncat '" + converted.getAbsolutePath().replace("'", "'\\''") + "'\n");
+            check(converter.setExecutable(true), "fake abx2xml must be executable");
+
+            String command = RootAttributionScanner.buildCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(root, "data").getAbsolutePath(),
+                    new File(root, "user").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(system, "settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(),
+                    new File(system, "settings_secure.xml").getAbsolutePath(),
+                    false, "all", false);
+            check(command.contains("command -v abx2xml")
+                            && command.contains("abx2xml \"$f\" -"),
+                    "SSAID reader must conditionally decode ABX with AOSP abx2xml");
+
+            ProcessBuilder builder = new ProcessBuilder("sh", "-c", command).redirectErrorStream(false);
+            String path = builder.environment().get("PATH");
+            builder.environment().put("PATH", fakeBin.getAbsolutePath() + File.pathSeparator
+                    + (path == null ? "" : path));
+            Process process = builder.start();
+            String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+            int exit = process.waitFor();
+            Report report = RootAttributionScanner.parseOutput(
+                    stdout, stderr, exit, false, Collections.singletonList(pkg));
+            String record = report.recordsByPackage.get(pkg).get(Provider.APPSFLYER);
+            check("bc08b04e44dbfb73".equals(SelectionExport.androidId(record)),
+                    "decoded ABX settings_ssaid.xml must yield the selected package's AID");
+            check(!command.contains("settings get secure android_id"),
+                    "root's device-wide Android ID must never be substituted for a package SSAID");
         } finally {
             deleteTree(root);
         }
