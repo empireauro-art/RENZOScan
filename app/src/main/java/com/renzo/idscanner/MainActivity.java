@@ -129,6 +129,8 @@ public class MainActivity extends Activity {
     private GridLayout appGrid;
     private TextView appCount;
     private TextView scanStatus;
+    private LinearLayout statusPanel;
+    private TextView scanStatusIcon;
     private TextView updateAppsButton;
     private TextView checkRootButton;
     private TextView selectedAppText;
@@ -377,7 +379,7 @@ public class MainActivity extends Activity {
                             }
                         }
                         if (progress == total && selectedItem == null && scanStatus != null) {
-                            scanStatus.setText(ScanStatus.READY);
+                            setScanStatus(ScanStatus.READY);
                         }
                         requestBackgroundPrewarm();
                     } else if (rootGateVisible && gateStatus != null) {
@@ -623,7 +625,7 @@ public class MainActivity extends Activity {
             renderSelection();
             loadAppIconsInBackground(preparedItems);
             if (scanStatus != null) {
-                scanStatus.setText(ScanStatus.READY);
+                setScanStatus(ScanStatus.READY);
             }
         }
         if (state.getBoolean(ROOT_VERIFIED, false) && TextUtils.isEmpty(gaidValue)) {
@@ -740,27 +742,36 @@ public class MainActivity extends Activity {
     }
 
     private void buildUpdateRow() {
-        LinearLayout statusPanel = new LinearLayout(this);
+        statusPanel = new LinearLayout(this);
+        statusPanel.setOrientation(LinearLayout.HORIZONTAL);
         statusPanel.setGravity(Gravity.CENTER);
-        statusPanel.setPadding(dp(10), dp(4), dp(10), dp(4));
-        statusPanel.setBackground(glassDrawable(false));
+        statusPanel.setPadding(dp(12), dp(4), dp(12), dp(4));
         LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
         statusLp.topMargin = dp(5);
         statusLp.bottomMargin = dp(4);
+        scanStatusIcon = new TextView(this);
+        scanStatusIcon.setText("•");
+        scanStatusIcon.setTextSize(12f);
+        scanStatusIcon.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        iconLp.rightMargin = dp(7);
+        statusPanel.addView(scanStatusIcon, iconLp);
         scanStatus = new TextView(this);
-        scanStatus.setText(ScanStatus.READY);
-        scanStatus.setTextColor(MUTED);
+        setScanStatus(ScanStatus.READY);
         scanStatus.setTextSize(10.5f);
-        scanStatus.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        scanStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         scanStatus.setGravity(Gravity.CENTER);
         scanStatus.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
-        scanStatus.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
-        scanStatus.setMaxLines(2);
+        scanStatus.setTextDirection(View.TEXT_DIRECTION_LTR);
+        scanStatus.setMaxLines(1);
         scanStatus.setEllipsize(TextUtils.TruncateAt.END);
         statusPanel.addView(scanStatus, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         page.addView(statusPanel, statusLp);
+        setScanStatus(ScanStatus.READY);
+
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(2), 0, dp(3));
@@ -782,33 +793,73 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
         rootLp.rightMargin = dp(5);
         row.addView(checkRootButton, rootLp);
-
         updateAppsButton = new TextView(this);
         updateAppsButton.setText("⟳  UPDATE APPS");
         updateAppsButton.setTextColor(WHITE);
-        updateAppsButton.setTextSize(10.5f);
+        updateAppsButton.setTextSize(10);
         updateAppsButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         updateAppsButton.setGravity(Gravity.CENTER);
-        updateAppsButton.setPadding(dp(12), 0, dp(12), 0);
+        updateAppsButton.setPadding(dp(9), 0, dp(9), 0);
         updateAppsButton.setBackground(glassDrawable(true));
         updateAppsButton.setElevation(dp(3));
         updateAppsButton.setClickable(true);
         updateAppsButton.setFocusable(true);
-        // Refresh the launcher app/game list. Only missing or changed APKs need SDK reclassification;
-        // this action never reads private app data, fetches GAID, or runs Root extraction.
         updateAppsButton.setOnClickListener(v -> refreshInstalledApps());
+        appCount = new TextView(this);
+        appCount.setTextColor(MUTED);
+        appCount.setTextSize(9);
+        appCount.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
+        LinearLayout.LayoutParams countLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        countLp.leftMargin = dp(6);
+        row.addView(appCount, countLp);
         row.addView(updateAppsButton, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
         page.addView(row);
-
-        appCount = new TextView(this);
-        appCount.setText("0 APPS");
-        appCount.setTextColor(MUTED);
-        appCount.setTextSize(10);
-        appCount.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        page.addView(appCount, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(17)));
     }
+
+    private void setScanStatus(String value) {
+        if (scanStatus == null || statusPanel == null || scanStatusIcon == null) return;
+        String status = value == null ? ScanStatus.READY : value;
+        int background;
+        int border;
+        int foreground;
+        String icon;
+        if (ScanStatus.COMPLETED.equals(status)) {
+            background = 0xFF161D18;
+            border = 0xFF10B981;
+            foreground = 0xFF34D399;
+            icon = "✓";
+        } else if (ScanStatus.FAILED.equals(status)) {
+            background = 0xFF221416;
+            border = 0xFFEF4444;
+            foreground = 0xFFF87171;
+            icon = "!";
+        } else if (ScanStatus.SCANNING.equals(status)) {
+            background = 0xFF1C1A12;
+            border = 0xFFD4AF37;
+            foreground = 0xFFF5D061;
+            icon = "◌";
+        } else {
+            background = 0xFF101010;
+            border = 0xFF353535;
+            foreground = MUTED;
+            icon = "◆";
+        }
+        GradientDrawable banner = new GradientDrawable();
+        banner.setColor(background);
+        banner.setCornerRadius(dp(13));
+        banner.setStroke(dp(1), border);
+        statusPanel.setBackground(banner);
+        scanStatusIcon.setText(icon);
+        scanStatusIcon.setTextColor(foreground);
+        scanStatus.setText(status);
+        scanStatus.setTextColor(foreground);
+        scanStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        scanStatus.setLetterSpacing(0.08f);
+        scanStatus.setTextDirection(View.TEXT_DIRECTION_LTR);
+        scanStatus.setGravity(Gravity.CENTER);
+    }
+
 
     private void buildSelectedInfo() {
         selectedAppText = new TextView(this);
@@ -1041,7 +1092,7 @@ public class MainActivity extends Activity {
             updateAppsButton.setAlpha(1f);
             updateAppsButton.setText("⟳  UPDATE APPS");
         }
-        if (scanStatus != null) scanStatus.setText(ScanStatus.SCANNING);
+        if (scanStatus != null) setScanStatus(ScanStatus.SCANNING);
 
         // Snapshot existing tiles on the UI thread. Existing icons and SDK findings are reused.
         Map<String, Item> previous = new HashMap<>();
@@ -1072,10 +1123,10 @@ public class MainActivity extends Activity {
                     // Classify every launcher app in the background immediately after the
                     // list appears; users should not have to tap each tile to discover its SDK.
                     scanProvidersForAllApps(new ArrayList<>(items));
-                    if (scanStatus != null) scanStatus.setText(ScanStatus.COMPLETED);
+                    if (scanStatus != null) setScanStatus(ScanStatus.COMPLETED);
                 } else {
                     if (scanStatus != null) {
-                        scanStatus.setText(ScanStatus.FAILED);
+                        setScanStatus(ScanStatus.FAILED);
                     }
                     resumeBackgroundPrewarm();
                 }
@@ -1126,7 +1177,7 @@ public class MainActivity extends Activity {
         rootCheckInProgress = true;
         checkRootButton.setEnabled(false);
         checkRootButton.setText("CHECKING…");
-        scanStatus.setText(ScanStatus.SCANNING);
+        setScanStatus(ScanStatus.SCANNING);
 
         workers.execute(() -> {
             boolean hasRoot = RootAttributionScanner.checkRoot();
@@ -1139,18 +1190,18 @@ public class MainActivity extends Activity {
                     checkRootButton.setVisibility(View.GONE);
                     Item currentSelection = selectedItem;
                     if (currentSelection != null) {
-                        scanStatus.setText(ScanStatus.COMPLETED);
+                        setScanStatus(ScanStatus.COMPLETED);
                         long requestId = ++selectionGeneration;
                         startSelectedAppScan(currentSelection, requestId);
                     } else {
-                        scanStatus.setText(ScanStatus.COMPLETED);
+                        setScanStatus(ScanStatus.COMPLETED);
                         resumeBackgroundPrewarm();
                     }
                 } else {
                     state.edit().putBoolean(ROOT_VERIFIED, false).apply();
                     checkRootButton.setVisibility(View.VISIBLE);
                     checkRootButton.setText("CHECK AGAIN");
-                    scanStatus.setText(ScanStatus.FAILED);
+                    setScanStatus(ScanStatus.FAILED);
                     Toast.makeText(this,
                             "Root unavailable. SDK detection remains available.", Toast.LENGTH_LONG).show();
                 }
@@ -1295,7 +1346,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (!appScreenVisible || isFinishing() || isDestroyed()) return;
                 if (scanStatus != null && selectedItem == null) {
-                    scanStatus.setText(ScanStatus.READY);
+                    setScanStatus(ScanStatus.READY);
                 }
                 if (!wasInterrupted && (activeSelectionTask == null || activeSelectionTask.isDone())) {
                     resumeBackgroundPrewarm();
@@ -1377,9 +1428,21 @@ public class MainActivity extends Activity {
                 // Inspect all known fast paths once; actual app-private artifacts decide identity.
                 String scanProvider = "all";
 
-                // The selected app gets a full scan immediately, without a second manual action.
+                // First tap reads compact, known SDK files only. No recursive scan for every app.
                 rootScanSucceeded = runRootExtraction(
-                        Collections.singletonList(scanTarget), packagesToRead, scanProvider, true);
+                        Collections.singletonList(scanTarget), packagesToRead, scanProvider, false);
+
+                // A missing SDID gets a recursive fallback only for a confirmed Singular primary.
+                String resolvedPrimary = ProviderResolver.preferred(detected,
+                        store.getRootProviders(packageName), store.getForPackage(packageName), gaidValue);
+                String quickSingularRecord = store.get(packageName, Provider.SINGULAR);
+                if (rootScanSucceeded && Provider.SINGULAR.equals(resolvedPrimary)
+                        && SelectionExport.singularSdid(quickSingularRecord) == null) {
+                    rootScanSucceeded = runRootExtraction(
+                            Collections.singletonList(scanTarget), packagesToRead,
+                            Provider.SINGULAR, false, 8000L, true);
+                }
+
                 if (rootScanSucceeded && !lastRootDiagnostic.contains("TIME LIMIT")) {
                     for (String provider : new String[]{
                             Provider.APPSFLYER, Provider.SINGULAR, Provider.ADJUST}) {
@@ -1423,7 +1486,7 @@ public class MainActivity extends Activity {
                 boolean scanCompleted = rootAttemptedResult && rootSucceededResult
                         && !lastRootDiagnostic.contains("TIME LIMIT")
                         && !lastRootDiagnostic.contains("SHELL EXIT");
-                scanStatus.setText(scanCompleted && selectedHasData
+                setScanStatus(scanCompleted && selectedHasData
                         ? ScanStatus.COMPLETED : ScanStatus.FAILED);
                 renderSecondaryProviderAction();
                 resumeBackgroundPrewarm();
@@ -1654,8 +1717,16 @@ public class MainActivity extends Activity {
 
     private boolean runRootExtraction(List<Item> loaded, List<String> packages,
                                       String onlyProvider, boolean deepScan, long timeoutMs) {
+        return runRootExtraction(loaded, packages, onlyProvider, deepScan, timeoutMs, false);
+    }
+
+    private boolean runRootExtraction(List<Item> loaded, List<String> packages,
+                                      String onlyProvider, boolean deepScan, long timeoutMs,
+                                      boolean singularFallback) {
         try {
-            RootAttributionScanner.Report report = timeoutMs > 0
+            RootAttributionScanner.Report report = singularFallback
+                    ? RootAttributionScanner.scanSingularFallback(packages, timeoutMs)
+                    : timeoutMs > 0
                     ? RootAttributionScanner.scan(packages, onlyProvider, deepScan, timeoutMs)
                     : RootAttributionScanner.scan(packages, onlyProvider, deepScan);
             lastRootScannedPackages = report.scannedPackages;
@@ -1673,7 +1744,7 @@ public class MainActivity extends Activity {
             }
             if (report.timedOut || !report.commandSucceeded) {
                 lastRootDiagnostic = report.diagnostic;
-            } else if (deepScan && !TextUtils.isEmpty(report.diagnostic)) {
+            } else if ((deepScan || singularFallback) && !TextUtils.isEmpty(report.diagnostic)) {
                 lastRootDiagnostic = report.diagnostic;
             } else if (report.scannedPackages == 0 && !TextUtils.isEmpty(report.deviceGaid)) {
                 lastRootDiagnostic = "ROOT OK  •  DEVICE GAID READ";
@@ -1712,6 +1783,9 @@ public class MainActivity extends Activity {
             if (report.timedOut) {
                 lastRootDiagnostic = "ROOT SCAN TIME LIMIT • PARTIAL RESULTS PRESERVED";
             }
+            if (singularFallback && !TextUtils.isEmpty(report.diagnostic)) {
+                android.util.Log.i("RENZO_SINGULAR_DISCOVERY", report.diagnostic);
+            }
             return true;
         } catch (IOException | SecurityException e) {
             lastRootDiagnostic = "ROOT COMMAND ERROR • " + e.getClass().getSimpleName().toUpperCase()
@@ -1727,7 +1801,7 @@ public class MainActivity extends Activity {
     private void startSingularInstallIdExtraction() {
         if (selectedItem == null || !Provider.SINGULAR.equals(selectedProvider)) return;
         if (!state.getBoolean(ROOT_VERIFIED, false)) {
-            scanStatus.setText(ScanStatus.FAILED);
+            setScanStatus(ScanStatus.FAILED);
             Toast.makeText(this, "Root access is required to read app-private data",
                     Toast.LENGTH_SHORT).show();
             return;
@@ -1740,7 +1814,7 @@ public class MainActivity extends Activity {
         Future<?> previousTask = activeSelectionTask;
         if (previousTask != null) previousTask.cancel(true);
 
-        scanStatus.setText(ScanStatus.SCANNING);
+        setScanStatus(ScanStatus.SCANNING);
         singularInstallValue.setText(ScanStatus.SCANNING);
         activeSelectionTask = selectionWorker.submit(() -> {
             if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
@@ -1768,7 +1842,7 @@ public class MainActivity extends Activity {
                 } else {
                     singularInstallValue.setText(installId);
                 }
-                scanStatus.setText(!TextUtils.isEmpty(installId)
+                setScanStatus(!TextUtils.isEmpty(installId)
                         ? ScanStatus.COMPLETED : ScanStatus.FAILED);
                 updateTileVisuals();
                 resumeBackgroundPrewarm();
@@ -1934,7 +2008,7 @@ public class MainActivity extends Activity {
         if (item == null || !appScreenVisible) return;
         pauseBackgroundPrewarm();
         if (appListRefreshRunning && scanStatus != null) {
-            scanStatus.setText(ScanStatus.SCANNING);
+            setScanStatus(ScanStatus.SCANNING);
         }
         String previousPackage = selectedItem == null ? null : selectedItem.pkg;
         String previousProvider = selectedProvider;
@@ -1983,7 +2057,7 @@ public class MainActivity extends Activity {
                 Provider.displayName(selectedProvider).toUpperCase() + " • UPDATING"));
         selectedAppText.setTextColor(0xFFFFD86B);
         renderSecondaryProviderAction();
-        if (scanStatus != null) scanStatus.setText(ScanStatus.SCANNING);
+        if (scanStatus != null) setScanStatus(ScanStatus.SCANNING);
     }
 
     private void renderProviderSelector(List<String> available) {
@@ -2185,7 +2259,7 @@ public class MainActivity extends Activity {
                     renderSelection();
                     updateTileVisuals();
                     if (scanStatus != null && selectedItem == null) {
-                        scanStatus.setText(ScanStatus.COMPLETED);
+                        setScanStatus(ScanStatus.COMPLETED);
                     }
                 });
             } catch (IOException | InterruptedException error) {
