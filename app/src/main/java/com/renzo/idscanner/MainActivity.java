@@ -110,6 +110,7 @@ public class MainActivity extends Activity {
     private volatile Future<?> activeSelectionTask;
     private volatile Future<?> activePrewarmTask;
     private volatile boolean prewarmPauseRequested;
+    private volatile long prewarmGeneration;
     private final Set<String> prewarmedProviderKeys =
             Collections.synchronizedSet(new HashSet<>());
     // Catalog and APK SDK classification run while the branded intro is playing.
@@ -340,7 +341,7 @@ public class MainActivity extends Activity {
                         if (progress == total && selectedItem == null && scanStatus != null) {
                             scanStatus.setText("APP LIST READY • SDK DETECTION COMPLETE");
                         }
-                        if (progress == total) requestBackgroundPrewarm();
+                        resumeBackgroundPrewarm();
                     } else if (rootGateVisible && gateStatus != null) {
                         gateStatus.setText("PREPARING APP INDEX  •  " + progress + "/" + total);
                     }
@@ -1010,7 +1011,7 @@ public class MainActivity extends Activity {
                     if (scanStatus != null) {
                         scanStatus.setText("APP LIST UPDATE FAILED  •  TRY AGAIN");
                     }
-                    requestBackgroundPrewarm();
+                    resumeBackgroundPrewarm();
                 }
 
                 appListRefreshRunning = false;
@@ -1232,7 +1233,9 @@ public class MainActivity extends Activity {
                             ? "APP LIST READY • SDK CLASSIFICATION PAUSED"
                             : "APP LIST READY • SDK DETECTION COMPLETE");
                 }
-                if (!wasInterrupted) requestBackgroundPrewarm();
+                if (!wasInterrupted && (activeSelectionTask == null || activeSelectionTask.isDone())) {
+                    resumeBackgroundPrewarm();
+                }
             });
         });
     }
@@ -1317,7 +1320,8 @@ public class MainActivity extends Activity {
                 // Read only direct provider preferences here. Singular deep-file research is deferred.
                 rootScanSucceeded = runRootExtraction(
                         Collections.singletonList(scanTarget), packagesToRead, scanProvider, false);
-                if (rootScanSucceeded && (Provider.APPSFLYER.equals(scanProvider)
+                if (rootScanSucceeded && !lastRootDiagnostic.contains("TIME LIMIT")
+                        && (Provider.APPSFLYER.equals(scanProvider)
                         || Provider.SINGULAR.equals(scanProvider))) {
                     prewarmedProviderKeys.add(prewarmKey(item, scanProvider));
                 }
@@ -1375,7 +1379,7 @@ public class MainActivity extends Activity {
                 } else {
                     scanStatus.setText(lastRootDiagnostic);
                 }
-                requestBackgroundPrewarm();
+                resumeBackgroundPrewarm();
             });
         });
     }
@@ -1386,8 +1390,8 @@ public class MainActivity extends Activity {
 
     /** Called on the UI thread after SDK classification or a foreground scan completes. */
     private void requestBackgroundPrewarm() {
-        if (!appScreenVisible || isFinishing() || isDestroyed() || state == null
-                || !state.getBoolean(ROOT_VERIFIED, false) || items.isEmpty()) return;
+        if (prewarmPauseRequested || !appScreenVisible || isFinishing() || isDestroyed()
+                || state == null || !state.getBoolean(ROOT_VERIFIED, false) || items.isEmpty()) return;
         Future<?> running = activePrewarmTask;
         if (running != null && !running.isDone()) return;
 
@@ -1400,17 +1404,39 @@ public class MainActivity extends Activity {
             copy.firstInstallTime = source.firstInstallTime;
             copy.detectedProviders = new ArrayList<>(source.detectedProviders);
             copy.scanComplete = true;
-            snapshot.add(copy);
+            boolean hasPendingProvider = false;
+            for (String provider : copy.detectedProviders) {
+                if ((Provider.APPSFLYER.equals(provider) || Provider.SINGULAR.equals(provider))
+                        && !prewarmedProviderKeys.contains(prewarmKey(copy, provider))) {
+                    hasPendingProvider = true;
+                    break;
+                }
+            }
+            if (hasPendingProvider) snapshot.add(copy);
         }
         if (snapshot.isEmpty()) return;
 
+        final long generation = ++prewarmGeneration;
+        activePrewarmTask = bgPrewarmExecutor.submit(() -> {
+            runBackgroundPrewarm(snapshot);
+            runOnUiThread(() -> {
+                if (generation != prewarmGeneration) return;
+                activePrewarmTask = null;
+                if (!prewarmPauseRequested) requestBackgroundPrewarm();
+            });
+        });
+    }
+
+    /** Restarts the next background batch only after foreground work has finished. */
+    private void resumeBackgroundPrewarm() {
         prewarmPauseRequested = false;
-        activePrewarmTask = bgPrewarmExecutor.submit(() -> runBackgroundPrewarm(snapshot));
+        requestBackgroundPrewarm();
     }
 
     /** Cancels the current su process; the selected-app worker then gets the root-scan lock. */
     private void pauseBackgroundPrewarm() {
         prewarmPauseRequested = true;
+        prewarmGeneration++;
         Future<?> running = activePrewarmTask;
         if (running != null && !running.isDone()) running.cancel(true);
     }
@@ -1436,9 +1462,13 @@ public class MainActivity extends Activity {
                             Collections.singletonList(item.pkg), provider, false);
                     if (!report.rootAvailable) {
                         // Permission may have been revoked. Do not repeatedly trigger root prompts.
+                        prewarmPauseRequested = true;
                         return;
                     }
-                    if (!report.commandSucceeded || report.timedOut) continue;
+                    if (!report.commandSucceeded || report.timedOut) {
+                        prewarmedProviderKeys.add(key);
+                        continue;
+                    }
 
                     Set<String> foundProviders = report.providersByPackage.get(item.pkg);
                     if (foundProviders != null) {
@@ -1467,11 +1497,13 @@ public class MainActivity extends Activity {
                         });
                     }
                 } catch (IOException error) {
+                    prewarmedProviderKeys.add(key);
                     // A failed package is isolated; continue with the remaining installed apps.
                 } catch (InterruptedException error) {
                     Thread.currentThread().interrupt();
                     return;
                 } catch (SecurityException error) {
+                    prewarmedProviderKeys.add(key);
                     // A package-specific read failure must not block other installed apps.
                 }
             }
