@@ -48,7 +48,7 @@ final class RootAttributionScanner {
                         running.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = buffered.readLine()) != null) {
-                        if (!line.trim().isEmpty()) result.append(line.trim()).append('\\n');
+                        if (!line.trim().isEmpty()) result.append(line.trim());
                     }
                 } catch (IOException ignored) {
                     // A root manager may close the stream after denial.
