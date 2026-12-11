@@ -361,14 +361,7 @@ final class RootAttributionScanner {
             command.append("for f in ");
             for (String path : systemFiles) command.append(shellQuote(path)).append(' ');
             command.append("; do [ -r \"$f\" ] || continue; case \"$f\" in *settings_ssaid.xml) ")
-                    .append("if command -v abx2xml >/dev/null 2>&1; then ")
-                    .append("decoded=$(abx2xml \"$f\" - 2>/dev/null); decode_status=$?; ")
-                    .append("if [ \"$decode_status\" = 0 ]; then ")
-                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                    .append("printf '%s\\n' \"$decoded\"; ")
-                    .append("printf '\\n").append(FILE_END).append("\\n'; ")
-                    .append("else emit_encoded_ssaid \"$f\"; fi; ")
-                    .append("else emit_encoded_ssaid \"$f\"; fi ;; ")
+                    .append("emit_encoded_ssaid \"$f\" ;; ")
                     .append("*) printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
                     .append("cat \"$f\" 2>/dev/null; ")
                     .append("printf '\\n").append(FILE_END).append("\\n' ;; esac; done; ");
@@ -756,7 +749,7 @@ final class RootAttributionScanner {
     }
 
     /**
-     * Reads the target package's SSAID from plain XML or XML text produced by abx2xml.
+     * Reads the target package's SSAID from plain XML or Java-decoded Android Binary XML.
      * Never substitutes "settings get secure android_id" from a root shell: that query
      * executes as UID 0 and is not the selected application's per-app SSAID.
      */
