@@ -341,7 +341,7 @@ public class MainActivity extends Activity {
                         if (progress == total && selectedItem == null && scanStatus != null) {
                             scanStatus.setText("APP LIST READY • SDK DETECTION COMPLETE");
                         }
-                        resumeBackgroundPrewarm();
+                        requestBackgroundPrewarm();
                     } else if (rootGateVisible && gateStatus != null) {
                         gateStatus.setText("PREPARING APP INDEX  •  " + progress + "/" + total);
                     }
