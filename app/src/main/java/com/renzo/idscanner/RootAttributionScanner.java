@@ -293,14 +293,14 @@ final class RootAttributionScanner {
                 diagnostic = "Root permission denied";
                 continue;
             }
-            if (line.startsWith("RENZO_APP_DIR\\t")) {
+            if (line.startsWith("RENZO_APP_DIR\t")) {
                 String[] fields = line.split("\\t", 2);
                 if (fields.length == 2 && PACKAGE_NAME.matcher(fields[1]).matches()) {
                     scannedPackages.add(fields[1]);
                 }
                 continue;
             }
-            if (line.startsWith(FILE_BEGIN + "\\t")) {
+            if (line.startsWith(FILE_BEGIN + "\t")) {
                 String path = line.substring(FILE_BEGIN.length() + 1);
                 StringBuilder body = new StringBuilder();
                 boolean ended = false;
@@ -536,7 +536,7 @@ final class RootAttributionScanner {
 
         String quotedKey = Pattern.quote(key);
         Pattern json = Pattern.compile("[\\\"']?" + quotedKey
-                + "[\\\"']?\\\\s*:\\\\s*[\\\"']?([^\\\"'\\\\s,}\\\\]]+)",
+                + "[\\\"']?\\s*:\\s*[\\\"']?([^\\\"'\\s,}\\]]+)",
                 Pattern.CASE_INSENSITIVE);
         Matcher jsonMatch = json.matcher(decoded);
         if (jsonMatch.find()) {
@@ -544,8 +544,8 @@ final class RootAttributionScanner {
             if (candidate != null) return candidate;
         }
 
-        Pattern property = Pattern.compile("(?im)(?:^|[\\\\s;,{])" + quotedKey
-                + "\\\\s*[=:]\\\\s*[\\\"']?([^\\\"'\\\\s,;}<>]+)",
+        Pattern property = Pattern.compile("(?im)(?:^|[\\s;,{])" + quotedKey
+                + "\\s*[=:]\\s*[\\\"']?([^\\\"'\\s,;}<>]+)",
                 Pattern.CASE_INSENSITIVE);
         Matcher propertyMatch = property.matcher(decoded);
         if (propertyMatch.find()) return cleanCandidate(propertyMatch.group(1));
@@ -554,8 +554,8 @@ final class RootAttributionScanner {
 
     private static String xmlAttribute(String tagAttributes, String name) {
         if (tagAttributes == null || name == null) return null;
-        Pattern attribute = Pattern.compile("\\\\b" + Pattern.quote(name)
-                + "\\\\s*=\\\\s*([\\\"'])(.*?)\\\\1",
+        Pattern attribute = Pattern.compile("\\b" + Pattern.quote(name)
+                + "\\s*=\\s*([\\\"'])(.*?)\\1",
                 Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
         Matcher matcher = attribute.matcher(tagAttributes);
         return matcher.find() ? cleanCandidate(matcher.group(2)) : null;
@@ -596,13 +596,13 @@ final class RootAttributionScanner {
 
     private static String cleanField(String value) {
         if (value == null) return "";
-        return value.replace('|', ' ').replace('\\t', ' ')
-                .replace('\\r', ' ').replace('\\n', ' ').trim();
+        return value.replace('|', ' ').replace('\t', ' ')
+                .replace('\r', ' ').replace('\n', ' ').trim();
     }
 
     private static String diagnosticSuffix(String stderr) {
         if (stderr == null || stderr.trim().isEmpty()) return "";
-        String cleaned = stderr.replaceAll("[\\\\r\\\\n\\\\t]+", " ").trim();
+        String cleaned = stderr.replaceAll("[\\r\\n\\t]+", " ").trim();
         if (cleaned.length() > 260) cleaned = cleaned.substring(0, 260);
         return " • " + cleaned;
     }

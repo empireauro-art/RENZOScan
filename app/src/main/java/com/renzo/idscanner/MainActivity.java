@@ -1468,7 +1468,8 @@ public class MainActivity extends Activity {
                         return;
                     }
                     if (!report.commandSucceeded || report.timedOut) {
-                        // Do not mark a failed read complete; a later foreground tap can retry it.
+                        // Avoid an automatic retry loop; a foreground tap can retry this package.
+                        prewarmedProviderKeys.add(key);
                         continue;
                     }
 
@@ -1497,12 +1498,14 @@ public class MainActivity extends Activity {
                         });
                     }
                 } catch (IOException error) {
-                    // Keep the package retryable; continue with the remaining installed apps.
+                    prewarmedProviderKeys.add(key);
+                    // A foreground tap can retry this package without blocking the rest of pre-warm.
                 } catch (InterruptedException error) {
                     Thread.currentThread().interrupt();
                     return;
                 } catch (SecurityException error) {
-                    // Keep the package retryable; a foreground tap can still retry it.
+                    prewarmedProviderKeys.add(key);
+                    // A foreground tap can still retry this package.
                 }
             }
         }
