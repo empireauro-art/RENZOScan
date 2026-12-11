@@ -147,7 +147,7 @@ final class RootAttributionScanner {
         if (enforceRoot) {
             sh.append("root_uid=$(id -u 2>&1); if [ \"$root_uid\" != \"0\" ]; then printf 'RENZO_ROOT_DENIED\\t%s\\n' \"$root_uid\"; exit 77; fi\n");
         } else {
-            sh.append("true\\n");
+            sh.append("true\n");
         }
         sh.append("printf '%s\\n' ").append(shellQuote(ROOT_MARKER)).append('\n');
         sh.append("scanned=0\n");
