@@ -255,7 +255,7 @@ public final class RootAttributionScannerTest {
             write(new File(files, "unity-state.cfg"), encodedPrefs);
             write(new File(databases, "singular_events.db"), "event=install;install_id=" + installId);
             write(new File(noBackup, "custom-values.txt"),
-                    "{\\"custom_user_id\\":\\"99999999-9999-4999-8999-999999999999\\"}");
+                    "custom_user_id=99999999-9999-4999-8999-999999999999");
 
             String command = RootAttributionScanner.buildCommandForPaths(
                     Collections.singletonList(pkg),
