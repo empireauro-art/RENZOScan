@@ -465,7 +465,7 @@ public final class RootAttributionScannerTest {
             String sdid = "externalsdid-202612";
             String installId = "externalinstall-202612";
             write(new File(appFiles, "singular_state"),
-                    "{\\"sdid\\":\\"" + sdid + "\\",\\"install_time\\":\\"" + installId + "\\"}");
+                    "{\"sdid\":\"" + sdid + "\",\"install_time\":\"" + installId + "\"}");
 
             String command = RootAttributionScanner.buildCommandForPaths(
                     Collections.singletonList(pkg),
