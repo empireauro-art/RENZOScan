@@ -678,7 +678,20 @@ final class RootAttributionScanner {
     private static String readDeviceGaid(Map<String, String> systemFiles) {
         for (Map.Entry<String, String> entry : systemFiles.entrySet()) {
             if (!normalizePath(entry.getKey()).endsWith("/adid_settings.xml")) continue;
-            String candidate = extractValue(entry.getValue(), "adid_key");
+            String content = entry.getValue();
+            if (content == null) continue;
+            if (content.startsWith(BASE64_PAYLOAD_PREFIX)) {
+                byte[] bytes = decodeBase64Payload(
+                        content.substring(BASE64_PAYLOAD_PREFIX.length()));
+                if (bytes == null) continue;
+                content = new String(bytes, StandardCharsets.UTF_8);
+            } else if (content.startsWith(HEX_PAYLOAD_PREFIX)) {
+                byte[] bytes = decodeHexPayload(
+                        content.substring(HEX_PAYLOAD_PREFIX.length()));
+                if (bytes == null) continue;
+                content = new String(bytes, StandardCharsets.UTF_8);
+            }
+            String candidate = extractValue(content, "adid_key");
             if (SingularValueValidator.isValidGaid(candidate)) return candidate;
         }
         return null;
