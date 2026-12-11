@@ -292,14 +292,15 @@ final class RootAttributionScanner {
                         "shared_prefs/singular_install_id.xml",
                         "shared_prefs/singular_pref.xml",
                         "shared_prefs/com.singular.sdk.prefs.xml",
-                        "shared_prefs/$pkg.v2.playerprefs.xml",
                         "shared_prefs/AdjustIoActivityState.xml",
                         "shared_prefs/AdjustIoPackageQueue.xml",
                         "shared_prefs/AdjustAttribution.xml",
                         "shared_prefs/adjust.xml"}) {
                     command.append(shellQuote(relative)).append(' ');
                 }
-                command.append("; do f=\"$d/$rel\"; [ -r \"$f\" ] && emit \"$f\"; done; ");
+                command.append("; do f=\"$d/$rel\"; [ -r \"$f\" ] && emit \"$f\"; done; ")
+                        .append("f=\"$d/shared_prefs/$pkg.v2.playerprefs.xml\"; ")
+                        .append("[ -r \"$f\" ] && emit \"$f\"; ");
             }
             command.append("done; done; ");
         }
