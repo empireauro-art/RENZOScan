@@ -250,7 +250,7 @@ final class RootAttributionScanner {
         sh.append("fi\n");
         sh.append("done\n");
         sh.append("printf 'RENZO_SCANNED\\t%s\\n' \"$scanned\"\n");
-        sh.append("exit 0\\n");
+        sh.append("exit 0\n");
         return sh.toString();
     }
     private static String parentPath(String value) {

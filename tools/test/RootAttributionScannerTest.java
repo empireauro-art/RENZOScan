@@ -100,7 +100,7 @@ public final class RootAttributionScannerTest {
                         && !command.contains("RENZO_APPSFLYER_FALLBACK")
                         && command.indexOf("RENZO_FAST_SINGULAR_OUTPUT") < command.indexOf("RENZO_SINGULAR_FALLBACK"),
                 "AppsFlyer must emit from direct files and only Singular may use conditional fallback");
-        check(command.endsWith("exit 0\\n"),
+        check(command.endsWith("exit 0\n"),
                 "the root script must terminate explicitly with exit 0");
 
         check(command.contains("if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi"),

@@ -14,7 +14,7 @@ public final class RootShellExecutorTest {
     }
 
     private static void testSuCommandUsesShortDirectCommand() throws Exception {
-        String script = "printf 'RENZO_ROOT_OK\\n'\\nprintf 'direct-script-reached\\n'\\nexit 0\\n";
+        String script = "printf 'RENZO_ROOT_OK\\n'\nprintf 'direct-script-reached\\n'\nexit 0\n";
         File scriptFile = RootShellExecutor.createScriptFile(script);
         try {
             String[] suCommand = RootShellExecutor.buildSuCommand(scriptFile);
