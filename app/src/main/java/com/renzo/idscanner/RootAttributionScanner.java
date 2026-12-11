@@ -206,6 +206,17 @@ final class RootAttributionScanner {
                                        String userDataRoot, String userDeRoot, String ssaidFile,
                                        String gmsDataRoot, String secureSettingsFile,
                                        boolean enforceRoot, String onlyProvider, boolean deepScan) {
+        return buildCommandForPaths(packageNames, dataRoot, userDataRoot, userDeRoot,
+                ssaidFile, gmsDataRoot, secureSettingsFile, enforceRoot, onlyProvider, deepScan,
+                deepScan ? java.util.Arrays.asList("/sdcard/Android/data",
+                        "/storage/emulated/0/Android/data") : Collections.emptyList());
+    }
+
+    static String buildCommandForPaths(List<String> packageNames, String dataRoot,
+                                       String userDataRoot, String userDeRoot, String ssaidFile,
+                                       String gmsDataRoot, String secureSettingsFile,
+                                       boolean enforceRoot, String onlyProvider, boolean deepScan,
+                                       List<String> externalAppDataRoots) {
         String provider = Provider.isSupported(onlyProvider) ? onlyProvider : "all";
         List<String> packages = validPackages(packageNames);
         LinkedHashSet<String> appBases = new LinkedHashSet<>();
@@ -241,17 +252,16 @@ final class RootAttributionScanner {
                     .append("printf 'RENZO_ROOT_DENIED\\t%s\\n' \"$uid\"; exit 77; fi; ");
         }
         command.append("printf '").append(ROOT_MARKER).append("\\n'; ");
-        command.append("emit_app_file() { f=\"$1\"; case \"$f\" in ")
-                .append("*.xml|*.db|*.sqlite|*.sqlite3|*-wal|*-journal|*.bin|*.dat) ")
+        command.append("emit_app_file() { f=\"$1\"; ")
                 .append("if command -v base64 >/dev/null 2>&1; then ")
                 .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
                 .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
                 .append("elif command -v od >/dev/null 2>&1; then ")
                 .append("printf '\\n").append(FILE_HEX_BEGIN).append("\\t%s\\n' \"$f\"; ")
                 .append("od -An -v -tx1 \"$f\" 2>/dev/null | tr -d ' \\r\\n'; ")
-                .append("else printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; cat \"$f\" 2>/dev/null; fi ;; ")
-                .append("*) printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; cat \"$f\" 2>/dev/null ;; ")
-                .append("esac; printf '\\n").append(FILE_END).append("\\n'; }\n");
+                .append("else printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                .append("cat \"$f\" 2>/dev/null; fi; ")
+                .append("printf '\\n").append(FILE_END).append("\\n'; }\n");
 
         if (!packages.isEmpty() && !relativeFiles.isEmpty()) {
             command.append("for pkg in ");
@@ -274,8 +284,16 @@ final class RootAttributionScanner {
                 || Provider.ADJUST.equals(provider) || "all".equals(provider))) {
             command.append("for pkg in ");
             for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
+            LinkedHashSet<String> deepBases = new LinkedHashSet<>(appBases);
+            if (externalAppDataRoots != null) {
+                for (String externalRoot : externalAppDataRoots) {
+                    if (externalRoot != null && !externalRoot.trim().isEmpty()) {
+                        deepBases.add(trimTrailingSlash(externalRoot));
+                    }
+                }
+            }
             command.append("; do for base in ");
-            for (String base : appBases) {
+            for (String base : deepBases) {
                 if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
             }
             command.append("; do d=\"$base/$pkg\"; [ -d \"$d\" ] || continue; ")
@@ -470,7 +488,7 @@ final class RootAttributionScanner {
                 if (looksAdjustStorage(normalized)) hasAdjustStorage = true;
             }
 
-            if (hasAppsFlyerStorage || (deepScan && Provider.APPSFLYER.equals(requestedProvider))) {
+            if (hasAppsFlyerStorage || deepScan) {
                 String appsFlyerId = firstValidValue(files,
                         new String[]{"AF_INSTALLATION", "uid", "appsflyer_id",
                                 "af_uid", "appsFlyerId", "af_id"},
@@ -501,7 +519,7 @@ final class RootAttributionScanner {
                 if (hasAppsFlyerStorage) addProvider(providers, pkg, Provider.APPSFLYER);
             }
 
-            if (hasSingularStorage || (deepScan && Provider.SINGULAR.equals(requestedProvider))) {
+            if (hasSingularStorage || deepScan) {
                 String sdid = firstSingularValue(files,
                         new String[]{"sdid", "singular-id", "singular_id",
                                 "singular_device_id", "singularDeviceId", "singular_sdid",
@@ -509,8 +527,9 @@ final class RootAttributionScanner {
                 String installId = firstSingularValue(files,
                         new String[]{"install_id", "singular_install_id", "singular-install-id",
                                 "singularInstallId", "installId", "siid", "first_install_id",
-                                "singular.install_id", "singular_first_install_id",
-                                "install_receipt_id", "attribution_install_id"});
+                                "first_install", "first_install_time", "singular_first_install",
+                                "singular_first_install_id", "singular.install_id",
+                                "install_receipt_id", "attribution_install_id", "install_time", "i"});
                 String singularGaid = firstValidValue(files,
                         new String[]{"aifa", "gaid", "advertising_id", "google_aid"},
                         SingularValueValidator::isValidGaid);
@@ -943,6 +962,8 @@ final class RootAttributionScanner {
                 String content = decodeUrlEncoded(decodeXml(entry.getValue()));
                 if (!isSingularSearchSource(path, content)) continue;
                 if ("device_id".equals(key) && !hasExplicitSingularContext(path, content)) continue;
+                if (("i".equals(key) || "install_time".equals(key))
+                        && !isSingularInstallEvent(path, content)) continue;
 
                 String candidate = extractSingularCandidate(content, key);
                 if (SingularValueValidator.isValidIdentifier(candidate)) return candidate.trim();
@@ -1000,6 +1021,14 @@ final class RootAttributionScanner {
         return path.contains("singular") || lower.contains("singular")
                 || lower.contains("sdid") || lower.contains("singular_id")
                 || lower.contains("singular-id");
+    }
+
+    private static boolean isSingularInstallEvent(String path, String content) {
+        String lowerPath = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
+        String lower = content == null ? "" : content.toLowerCase(java.util.Locale.ROOT);
+        return lowerPath.contains("singular") || lowerPath.contains("database")
+                || lower.contains("singular") || lower.contains("__install__")
+                || lower.contains("session_start");
     }
 
     private static boolean looksSingularPayload(String path, String content) {
