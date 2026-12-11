@@ -128,6 +128,14 @@ final class RootAttributionScanner {
                                        String userDataRoot, String ssaidFile,
                                        String gmsDataRoot, String secureSettingsFile,
                                        boolean enforceRoot, String onlyProvider, boolean deepScan) {
+        return buildCommandForPaths(packageNames, dataRoot, userDataRoot, "/data/user_de/0",
+                ssaidFile, gmsDataRoot, secureSettingsFile, enforceRoot, onlyProvider, deepScan);
+    }
+
+    static String buildCommandForPaths(List<String> packageNames, String dataRoot,
+                                       String userDataRoot, String userDeRoot, String ssaidFile,
+                                       String gmsDataRoot, String secureSettingsFile,
+                                       boolean enforceRoot, String onlyProvider, boolean deepScan) {
         StringBuilder safePackages = new StringBuilder();
         if (packageNames != null) {
             for (String pkg : packageNames) {
@@ -146,6 +154,9 @@ final class RootAttributionScanner {
         sh.append("scanned=0\n");
         sh.append("DATA_ROOT=").append(shellQuote(dataRoot)).append('\n');
         sh.append("USER_DATA_ROOT=").append(shellQuote(userDataRoot)).append('\n');
+        sh.append("USER_DATA_BASE=").append(shellQuote(parentPath(userDataRoot))).append('\n');
+        sh.append("USER_DE_ROOT=").append(shellQuote(userDeRoot)).append('\n');
+        sh.append("USER_DE_BASE=").append(shellQuote(parentPath(userDeRoot))).append('\n');
         sh.append("SSAID_FILE=").append(shellQuote(ssaidFile)).append('\n');
         sh.append("GMS_DATA_ROOT=").append(shellQuote(gmsDataRoot)).append('\n');
         sh.append("SECURE_SETTINGS_FILE=").append(shellQuote(secureSettingsFile)).append('\n');
@@ -246,6 +257,12 @@ final class RootAttributionScanner {
         sh.append("printf 'RENZO_SCANNED\\t%s\\n' \"$scanned\"\n");
         return sh.toString();
     }
+    private static String parentPath(String value) {
+        if (value == null || value.isEmpty()) return "/";
+        int slash = value.lastIndexOf('/');
+        return slash <= 0 ? "/" : value.substring(0, slash);
+    }
+
     private static String shellQuote(String value) {
         String safe = value == null ? "" : value;
         return "'" + safe.replace("'", "'\"'\"'") + "'";
