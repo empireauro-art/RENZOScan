@@ -11,9 +11,8 @@ import java.util.Map;
 
 public final class RootAttributionScannerTest {
     public static void main(String[] args) throws Exception {
-        testCommandIsShortAndOnlyReadsFiles();
-        testArrowsCommandStaysBelowArgumentLimit();
-        testSingularFallbackFindsCustomUnityStorage();
+        testCommandIsShortAndReadsCompleteFiles();
+        testArrowsQuickAndDeepCommandsStayCompact();
         testQuickSingularReadDoesNotExtractInstallId();
         testJavaParsesAppsFlyerAndSingularFiles();
         testRawInstallationFallbackAndCachedAid();
@@ -22,96 +21,66 @@ public final class RootAttributionScannerTest {
         testSingularBase64Payload();
         testAppBinaryXmlSingularValues();
         testAdjustArtifactsAreDetectedWithoutFirstPartyIds();
+        testGenericUnityFilesDoNotMasqueradeAsSingular();
         testExternalAndroidDataExtensionlessSingularFile();
         System.out.println("RootAttributionScannerTest: OK");
     }
 
-    private static void testCommandIsShortAndOnlyReadsFiles() {
+    private static void testCommandIsShortAndReadsCompleteFiles() {
         String command = RootAttributionScanner.buildCommandForPaths(
                 Collections.singletonList("com.example.game"),
                 "/data/data", "/data/user/0", "/data/user_de/0",
                 "/data/system/users/0/settings_ssaid.xml",
                 "/data/data/com.google.android.gms",
                 "/data/system/users/0/settings_secure.xml",
-                true, Provider.APPSFLYER, false);
-
-        check(command.length() < 2000, "single-app su -c command must stay below 2KB");
-        check(command.contains("RENZO_FILE_BEGIN") && command.contains("RENZO_FILE_END"),
-                "file snippets must be delimited for Java parsing");
-        check(command.contains("RENZO_FILE_BASE64_BEGIN"),
-                "small files and ABX files must use lossless Base64 transport");
-        check(command.contains("grep -aoE") && command.contains("head -n 24"),
-                "large files must stream bounded SDK-key snippets with line-count head");
-        check(command.contains("dd if=") && command.contains("QUJYAA=="),
-                "ABX detection must use a short dd/base64 signature check");
-        check(!command.contains("head -c"),
-                "quick shell path must not rely on byte-count head");
+                true, "all", false);
+        check(command.length() < 3000, "single-app su -c command must remain compact");
+        check(command.contains("RENZO_FILE_BASE64_BEGIN")
+                        && command.contains("RENZO_FILE_HEX_BEGIN")
+                        && command.contains("RENZO_FILE_END"),
+                "complete app files must be transported losslessly to Java");
+        check(command.contains("emit_app_file") && command.contains("base64")
+                        && command.contains("cat"),
+                "shell must transport whole files rather than truncated snippets");
         check(command.contains("exit 0"), "command must end explicitly");
-        check(!command.contains("dumpsys") && !command.contains("find ")
-                        && !command.contains("sqlite3 -readonly") && !command.contains("sh -s"),
-                "quick path must avoid recursive traversal and full database dumps");
-        check(command.contains("/data/user_de/0"), "Device Encrypted app storage must be included");
+        check(!command.contains("grep -aoE") && !command.contains("head -c")
+                        && !command.contains("find ") && !command.contains("sh -s"),
+                "quick path must not grep snippets or recursively walk the app");
+        check(command.contains("/data/user_de/0"),
+                "Device Encrypted app storage must be included");
     }
 
-    private static void testArrowsCommandStaysBelowArgumentLimit() {
-        String command = RootAttributionScanner.buildCommandForPaths(
+    private static void testArrowsQuickAndDeepCommandsStayCompact() {
+        String quick = RootAttributionScanner.buildCommandForPaths(
                 Collections.singletonList("com.ecffri.arrows"),
                 "/data/data", "/data/user/0", "/data/user_de/0",
                 "/data/system/users/0/settings_ssaid.xml",
                 "/data/data/com.google.android.gms",
                 "/data/system/users/0/settings_secure.xml",
                 true, Provider.SINGULAR, false);
-        check(command.length() < 2000,
-                "com.ecffri.arrows first-tap su -c command must stay below 2KB");
-        check(command.indexOf("RENZO_ROOT_OK") < command.indexOf("emit(){"),
-                "UID 0 confirmation must be emitted before file reads");
-        check(command.contains("grep -aoE") && command.contains("head -n 24"),
-                "known large PlayerPrefs files must use bounded key snippets");
-        check(command.contains("QUJYAA==") && command.contains("65536"),
-                "ABX and small preference files must use lossless Base64 transport");
-        check(!command.contains("find ") && !command.contains("head -c"),
-                "first tap must not recurse or use byte-count head");
+        check(quick.length() < 3000, "Arrows quick command must remain compact");
+        check(quick.indexOf("RENZO_ROOT_OK") >= 0
+                        && quick.indexOf("RENZO_ROOT_OK") < quick.indexOf("emit_app_file"),
+                "root confirmation must precede selected-file reads");
+        check(quick.contains("base64") && !quick.contains("grep -aoE")
+                        && !quick.contains("head -c") && !quick.contains("find "),
+                "quick scan must transport whole known files without shell discovery");
         check(RootAttributionScanner.installIdScanTimeoutMs() == 60000L,
                 "Install ID scan must use the 60-second timeout");
 
-        String fallback = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+        String deep = RootAttributionScanner.buildCommandForPaths(
                 Collections.singletonList("com.ecffri.arrows"),
-                Arrays.asList("/data/data", "/data/user/0", "/sdcard/Android/data"), true);
-        check(fallback.length() < 2000, "Singular fallback command must stay below 2KB");
-        check(fallback.contains("grep -rnaiE") && fallback.contains("head -n 100"),
-                "fallback must search recursively only after quick SDID failure");
-        check(fallback.contains("ls -1") && fallback.contains("RENZO_DISCOVERY_FILES.txt"),
-                "no-match fallback must return real file names");
-        check(!fallback.contains("head -c"), "fallback must not use byte-count head");
-    }
-
-    private static void testSingularFallbackFindsCustomUnityStorage() throws Exception {
-        File root = Files.createTempDirectory("renzo-singular-grep-fallback").toFile();
-        try {
-            String pkg = "com.example.arrowsfallback";
-            File dataRoot = new File(root, "data");
-            File files = new File(new File(dataRoot, pkg), "files");
-            check(files.mkdirs(), "custom Unity files directory should be created");
-            String sdid = "6e3f41d2-7b58-4d19-a51a-31e6f1a3d5e7";
-            write(new File(files, "telemetry_state"),
-                    "{\"provider\":\"singular\",\"sdid\":\"" + sdid + "\"}");
-
-            String command = RootAttributionScanner.buildSingularFallbackCommandForPaths(
-                    Collections.singletonList(pkg),
-                    Collections.singletonList(dataRoot.getAbsolutePath()), false);
-            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
-                    new String[]{"sh", "-c", command}, 5000L);
-            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
-                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
-                    Collections.singletonList(pkg), Provider.SINGULAR, false);
-            String record = report.recordsByPackage.get(pkg).get(Provider.SINGULAR);
-            check(sdid.equals(SelectionExport.singularSdid(record)),
-                    "recursive fallback must extract SDID from an extensionless Unity file");
-            check(SelectionExport.singularInstallId(record) == null,
-                    "fallback must leave Install ID to the explicit card action");
-        } finally {
-            deleteTree(root);
-        }
+                "/data/data", "/data/user/0", "/data/user_de/0",
+                "/data/system/users/0/settings_ssaid.xml",
+                "/data/data/com.google.android.gms",
+                "/data/system/users/0/settings_secure.xml",
+                true, Provider.SINGULAR, true);
+        check(deep.length() < 3000, "Arrows deep command must remain compact");
+        check(deep.contains("4194304") && deep.contains("find ")
+                        && deep.contains("databases") && deep.contains("base64"),
+                "deep scan must cover Unity/SQLite trees and use full-file transport");
+        check(deep.contains("sqlite3 -readonly") && !deep.contains("grep -aoE"),
+                "SQLite must use sqlite dump when available, not regex snippets");
     }
 
     private static void testQuickSingularReadDoesNotExtractInstallId() {
@@ -131,6 +100,12 @@ public final class RootAttributionScannerTest {
                 "quick scan must return SDID");
         check(SelectionExport.singularInstallId(record) == null,
                 "quick scan must defer Install ID until its card is pressed");
+        RootAttributionScanner.Report clickReport = RootAttributionScanner.parseOutput(
+                output, "", 0, false, Collections.singletonList(pkg),
+                Provider.SINGULAR, true, true);
+        String clickRecord = clickReport.recordsByPackage.get(pkg).get(Provider.SINGULAR);
+        check("install-quick-123456".equals(SelectionExport.singularInstallId(clickRecord)),
+                "explicit INSTALL ID scan must extract the stored Install ID");
     }
 
 
@@ -362,12 +337,11 @@ public final class RootAttributionScannerTest {
                     "one-app deep scan must not inflate the su -c command");
             check(command.contains("4194304") && !command.contains("count=$((count+1))"),
                     "deep scan must keep the 4MB per-file limit without a file-count limit");
-            check(command.contains("find " + (char) 34 + "$q" + (char) 34)
-                            && command.contains("databases")
-                            && command.contains("grep -aoE") && command.contains("head -n 24"),
-                    "deep mode must search Unity PlayerPrefs, SQLite/WAL and bounded snippets");
-            check(!command.contains("sqlite3 -readonly") && !command.contains(".dump"),
-                    "deep mode must not serialize entire SQLite databases");
+            check(command.contains("find " + (char) 34 + "$d/shared_prefs" + (char) 34)
+                            && command.contains("databases") && command.contains("emit_app_file"),
+                    "deep mode must search Unity PlayerPrefs and SQLite using whole-file transport");
+            check(command.contains("sqlite3 -readonly") && !command.contains("grep -aoE"),
+                    "SQLite must use sqlite dump when available, not regex snippets");
             String quickCommand = RootAttributionScanner.buildCommandForPaths(
                     Collections.singletonList(pkg),
                     new File(root, "data").getAbsolutePath(),
@@ -390,8 +364,14 @@ public final class RootAttributionScannerTest {
                     "deep scan should detect a Singular provider record");
             check(sdid.equals(SelectionExport.singularSdid(records.get(Provider.SINGULAR))),
                     "URL-encoded Unity PlayerPrefs / SQLite payload must yield SDID");
-            check(installId.equals(SelectionExport.singularInstallId(records.get(Provider.SINGULAR))),
-                    "SQLite __INSTALL__ payload must yield the separate Install ID");
+            check(SelectionExport.singularInstallId(records.get(Provider.SINGULAR)) == null,
+                    "automatic deep scan must keep Install ID click-only");
+            RootAttributionScanner.Report clickReport = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), Provider.SINGULAR, true, true);
+            Map<String, String> clickRecords = clickReport.recordsByPackage.get(pkg);
+            check(installId.equals(SelectionExport.singularInstallId(clickRecords.get(Provider.SINGULAR))),
+                    "explicit Install ID scan must parse SQLite __INSTALL__ payload");
             check(!"99999999-9999-4999-8999-999999999999".equals(
                             SelectionExport.singularSdid(records.get(Provider.SINGULAR)))
                             && !"99999999-9999-4999-8999-999999999999".equals(
@@ -429,7 +409,7 @@ public final class RootAttributionScannerTest {
                     new String[]{"sh", "-c", command}, 4000L);
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
                     shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
-                    Collections.singletonList(pkg), Provider.SINGULAR, true);
+                    Collections.singletonList(pkg), Provider.SINGULAR, true, true);
             String record = report.recordsByPackage.get(pkg).get(Provider.SINGULAR);
             check(installId.equals(SelectionExport.singularInstallId(record)),
                     "Base64-wrapped SDK JSON must yield the Singular Install ID");
@@ -459,10 +439,10 @@ public final class RootAttributionScannerTest {
                     new String[]{"sh", "-c", command}, 5000L);
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
                     shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
-                    Collections.singletonList(pkg), Provider.SINGULAR, true);
+                    Collections.singletonList(pkg), Provider.SINGULAR, true, true);
             String record = report.recordsByPackage.get(pkg).get(Provider.SINGULAR);
             check(sdid.equals(SelectionExport.singularSdid(record)), "ABX must decode SDID");
-            check(installId.equals(SelectionExport.singularInstallId(record)), "ABX must decode Install ID");
+            check(installId.equals(SelectionExport.singularInstallId(record)), "explicit card scan must decode Install ID");
         } finally {
             deleteTree(root);
         }
@@ -487,6 +467,52 @@ public final class RootAttributionScannerTest {
         output.writeByte(0x11);
         output.flush();
         return bytes.toByteArray();
+    }
+
+    private static void testGenericUnityFilesDoNotMasqueradeAsSingular() throws Exception {
+        File root = Files.createTempDirectory("renzo-adjust-vs-generic-unity").toFile();
+        try {
+            String pkg = "com.example.adjustunity";
+            File app = new File(new File(root, "data"), pkg);
+            File prefs = new File(app, "shared_prefs");
+            File databases = new File(app, "databases");
+            File files = new File(app, "files");
+            check(prefs.mkdirs() && databases.mkdirs() && files.mkdirs(),
+                    "generic Unity fixture folders should be created");
+            write(new File(prefs, "appsflyer-data.xml"), "<map/>");
+            write(new File(prefs, "pref-singular-id.xml"), "<map/>");
+            write(new File(prefs, pkg + ".v2.playerprefs.xml"),
+                    "<map><string name=\"player_state\">active</string></map>");
+            write(new File(databases, "game.db"),
+                    "{\"device_id\":\"generic-device-123456\",\"install_id\":\"generic-install-123456\"}");
+            write(new File(files, "generic.bin"),
+                    "{\"session_id\":\"generic-session-123456\",\"value\":1}");
+            write(new File(prefs, "AdjustIoActivityState.xml"),
+                    "<map><string name=\"trackerEnabled\">true</string></map>");
+
+            String command = RootAttributionScanner.buildCommandForPaths(
+                    Collections.singletonList(pkg), new File(root, "data").getAbsolutePath(),
+                    new File(root, "user").getAbsolutePath(), new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(), new File(root, "secure.xml").getAbsolutePath(),
+                    false, "all", true);
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", command}, 8000L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), "all", true);
+            java.util.Set<String> found = report.providersByPackage.get(pkg);
+            check(found != null && found.contains(Provider.ADJUST),
+                    "real Adjust file evidence must be retained");
+            check(!found.contains(Provider.APPSFLYER) && !found.contains(Provider.SINGULAR),
+                    "empty first-party prefs and generic Unity files must not create fake providers");
+            Map<String, String> records = report.recordsByPackage.get(pkg);
+            check(records == null || (!records.containsKey(Provider.APPSFLYER)
+                            && !records.containsKey(Provider.SINGULAR)),
+                    "generic device_id/install_id/session_id values must not become attribution IDs");
+        } finally {
+            deleteTree(root);
+        }
     }
 
     private static void testAdjustArtifactsAreDetectedWithoutFirstPartyIds() throws Exception {
@@ -528,7 +554,8 @@ public final class RootAttributionScannerTest {
             String sdid = "externalsdid-202612";
             String installId = "externalinstall-202612";
             write(new File(appFiles, "singular_state"),
-                    "{\"sdid\":\"" + sdid + "\",\"install_time\":\"" + installId + "\"}");
+                    "{\"provider\":\"singular\",\"event\":\"__INSTALL__\","
+                            + "\"sdid\":\"" + sdid + "\",\"install_time\":\"" + installId + "\"}");
 
             String command = RootAttributionScanner.buildCommandForPaths(
                     Collections.singletonList(pkg),
@@ -551,8 +578,14 @@ public final class RootAttributionScannerTest {
             check(record != null, "extensionless external file must be discovered as Singular data");
             check(sdid.equals(SelectionExport.singularSdid(record)),
                     "external extensionless file must yield Singular SDID");
-            check(installId.equals(SelectionExport.singularInstallId(record)),
-                    "install_time inside a Singular file must be accepted as the local Install ID");
+            check(SelectionExport.singularInstallId(record) == null,
+                    "automatic external scan must keep Install ID click-only");
+            RootAttributionScanner.Report clickReport = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), "all", true, true);
+            check(installId.equals(SelectionExport.singularInstallId(
+                            clickReport.recordsByPackage.get(pkg).get(Provider.SINGULAR))),
+                    "explicit Install ID scan must read extensionless external Unity files");
         } finally {
             deleteTree(root);
         }

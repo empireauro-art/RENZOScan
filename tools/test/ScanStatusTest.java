@@ -2,6 +2,8 @@ package com.renzo.idscanner;
 
 public final class ScanStatusTest {
     public static void main(String[] args) {
+        check("READY • SELECT AN APP".equals(ScanStatus.READY),
+                "idle state must not claim an app scan has completed");
         check("SCANNING...".equals(ScanStatus.SCANNING), "scan state text must be exact");
         check("SCAN COMPLETED BY RENZORETO".equals(ScanStatus.COMPLETED),
                 "success state text must be exact");
