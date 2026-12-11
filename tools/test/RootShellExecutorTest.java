@@ -1,11 +1,15 @@
 package com.renzo.idscanner;
 
+import java.io.File;
+import java.nio.file.Files;
+
 public final class RootShellExecutorTest {
     public static void main(String[] args) throws Exception {
         testLargeScriptIsWrittenToStdin();
         testFallbackShellIsUsedWhenPrimaryExitsWithoutMarker();
         testStderrIsCapturedSeparately();
         testTimeoutIsReported();
+        testCancellationKillsTheShellProcess();
         System.out.println("RootShellExecutorTest: OK");
     }
 
@@ -44,6 +48,46 @@ public final class RootShellExecutorTest {
         RootShellExecutor.Result result = RootShellExecutor.executeWithCommands(
                 new String[]{"sh", "-s"}, null, "sleep 2\n", 150L);
         check(result.timedOut, "slow shell must report timeout");
+    }
+
+
+    private static void testCancellationKillsTheShellProcess() throws Exception {
+        File pidFile = File.createTempFile("renzo-su-process", ".pid");
+        pidFile.delete();
+        try {
+            String script = "printf '%s\\n' \\"$\\" > '" + pidFile.getAbsolutePath()
+                    + "'\\nexec sleep 30\\n";
+            Thread runner = new Thread(() -> {
+                try {
+                    RootShellExecutor.executeWithCommands(
+                            new String[]{"sh", "-s"}, null, script, 30000L);
+                } catch (InterruptedException expected) {
+                    Thread.currentThread().interrupt();
+                } catch (Exception error) {
+                    throw new AssertionError(error);
+                }
+            }, "root-shell-cancellation-test");
+            runner.start();
+
+            long deadline = System.currentTimeMillis() + 2500L;
+            while (!pidFile.isFile() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10L);
+            }
+            check(pidFile.isFile(), "shell process must start before cancellation");
+            long pid = Long.parseLong(Files.readString(pidFile.toPath()).trim());
+
+            runner.interrupt();
+            runner.join(2500L);
+            check(!runner.isAlive(), "cancelled root worker must return promptly");
+
+            for (int i = 0; i < 30 && ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false); i++) {
+                Thread.sleep(20L);
+            }
+            check(!ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false),
+                    "interrupting a selected-app scan must forcibly stop its shell process");
+        } finally {
+            Files.deleteIfExists(pidFile.toPath());
+        }
     }
 
     private static void check(boolean condition, String message) {
