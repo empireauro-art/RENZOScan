@@ -1339,7 +1339,8 @@ public class MainActivity extends Activity {
                     String raw = store.get(packageName, selectedProvider);
                     boolean hasId = hasExtractedIdentifier(selectedProvider, raw);
                     String providerName = Provider.displayName(selectedProvider).toUpperCase();
-                    if (lastRootDiagnostic.contains("TIME LIMIT")) {
+                    if (lastRootDiagnostic.contains("TIME LIMIT")
+                            || lastRootDiagnostic.contains("SHELL EXIT")) {
                         scanStatus.setText(lastRootDiagnostic);
                     } else if (!hasId) {
                         scanStatus.setText(lastRootDiagnostic);
@@ -1431,7 +1432,7 @@ public class MainActivity extends Activity {
                         ? "ROOT PERMISSION DENIED OR SHELL FAILED" : report.diagnostic.toUpperCase();
                 return false;
             }
-            if (report.timedOut) {
+            if (report.timedOut || !report.commandSucceeded) {
                 lastRootDiagnostic = report.diagnostic;
             } else if (report.scannedPackages == 0 && !TextUtils.isEmpty(report.deviceGaid)) {
                 lastRootDiagnostic = "ROOT OK  •  DEVICE GAID READ";
