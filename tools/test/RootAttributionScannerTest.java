@@ -201,7 +201,7 @@ public final class RootAttributionScannerTest {
             String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
             int exit = process.waitFor();
-            Report report = RootAttributionScanner.parseOutput(
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
                     stdout, stderr, exit, false, Collections.singletonList(pkg));
             String record = report.recordsByPackage.get(pkg).get(Provider.APPSFLYER);
             check("bc08b04e44dbfb73".equals(SelectionExport.androidId(record)),
