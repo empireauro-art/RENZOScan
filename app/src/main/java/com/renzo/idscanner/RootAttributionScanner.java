@@ -235,17 +235,28 @@ final class RootAttributionScanner {
         sh.append("    [ -n \"$singular_gaid\" ] || singular_gaid=$(first_value \"$sf\" aifa gaid advertising_id google_aid)\n");
         sh.append("    if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
         sh.append("  done\n");
+        sh.append("  for app_dir in \"$user_de\" $extra_user_dirs \"$dumpsys_dir\"; do [ -d \"$app_dir\" ] || continue;\n");
+        sh.append("    for sf in \"$app_dir/shared_prefs/pref-singular-id.xml\" \"$app_dir/shared_prefs/singular-pref-session.xml\" \"$app_dir/shared_prefs/singular_install_id.xml\" \"$app_dir/shared_prefs/\"*.xml \"$app_dir/no_backup/\"*.xml; do [ -f \"$sf\" ] || continue;\n");
+        sh.append("      case \"$sf\" in *singular*|*Singular*) singular_found=1 ;; esac;\n");
+        sh.append("      [ -n \"$singular_sdid\" ] || singular_sdid=$(first_value \"$sf\" sdid singular-id singular_device_id singularDeviceId singular_sdid singular.sdid);\n");
+        sh.append("      case \"$sf\" in *singular*|*Singular*) [ -n \"$singular_sdid\" ] || singular_sdid=$(first_value \"$sf\" device_id);; esac;\n");
+        sh.append("      [ -n \"$singular_install\" ] || singular_install=$(first_value \"$sf\" install_id singular_install_id singularInstallId installId siid first_install_id singular.install_id);\n");
+        sh.append("      [ -n \"$singular_gaid\" ] || singular_gaid=$(first_value \"$sf\" aifa gaid advertising_id google_aid);\n");
+        sh.append("      if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi;\n");
+        sh.append("    done;\n");
+        sh.append("  done;\n");
         // Emit direct SharedPreferences IDs before searching files and databases.
         sh.append("    if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ]; then printf 'RENZO_PROVIDER\\t%s\\tsingular\\n' \"$pkg\"; record=\"$(clean_value \"$singular_sdid\")|$(clean_value \"$singular_install\")|$(clean_value \"$singular_gaid\")\"; printf 'RENZO_DATA\\t%s\\tsingular\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
         if (deepScan) {
         // Deep scan every bounded app-private file, including extensionless queues and SQLite sidecars.
-        sh.append("  for datadir in \"$data/files\" \"$user_data/files\" \"$data/no_backup\" \"$user_data/no_backup\"; do\n");
+        sh.append("  for app_dir in $APP_DIRS; do\n");
+        sh.append("    for datadir in \"$app_dir/files\" \"$app_dir/no_backup\" \"$app_dir/cache\"; do\n");
         sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_key_value \"$datadir\" 'sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|singular\\.sdid'); fi\n");
         sh.append("    if [ -z \"$singular_install\" ]; then singular_install=$(grep_key_value \"$datadir\" 'install_id|singular_install_id|singularInstallId|installId|siid|first_install_id|singular\\.install_id'); fi\n");
         sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_singular_device_id \"$datadir\"); fi\n");
         sh.append("  done\n");
-        sh.append("  for dbdir in \"$data/databases\" \"$user_data/databases\"; do\n");
-        sh.append("    [ -d \"$dbdir\" ] || continue\n");
+        sh.append("  done\n");
+        sh.append("  for app_dir in $APP_DIRS; do dbdir=\"$app_dir/databases\"; [ -d \"$dbdir\" ] || continue\n");
         sh.append("    if command -v sqlite3 >/dev/null 2>&1; then\n");
         sh.append("      for db in \"$dbdir\"/*.db \"$dbdir\"/*.sqlite \"$dbdir\"/*.sqlite3; do\n");
         sh.append("        [ -f \"$db\" ] || continue\n");
