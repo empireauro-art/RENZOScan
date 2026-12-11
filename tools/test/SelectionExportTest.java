@@ -69,6 +69,12 @@ public final class SelectionExportTest {
                 "Singular AIFA should be the fallback when the Play services GAID is unavailable");
         check(SelectionExport.buildSingular(gaid, "|singular-install-002|") == null,
                 "Singular Full Export must not substitute Install ID for missing SDID");
+        String noLocalInstall = "native-sdid-202612||";
+        check(SelectionExport.singularInstallId(noLocalInstall) == null,
+                "missing local Install ID must remain unavailable, not be fabricated");
+        check((gaid + "|native-sdid-202612").equals(
+                        SelectionExport.buildSingular(gaid, noLocalInstall)),
+                "GAID|SDID export must remain ready without a locally stored Install ID");
         check("adjust-adid-01".equals(SelectionExport.adjustId("adjust-adid-01")),
                 "Adjust advertising ID should be parsed");
 

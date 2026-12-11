@@ -19,6 +19,7 @@ public final class RootAttributionScannerTest {
         testSingularBase64Payload();
         testAppBinaryXmlSingularValues();
         testAdjustArtifactsAreDetectedWithoutFirstPartyIds();
+        testExternalAndroidDataExtensionlessSingularFile();
         System.out.println("RootAttributionScannerTest: OK");
     }
 
@@ -449,6 +450,46 @@ public final class RootAttributionScannerTest {
             check(!report.providersByPackage.get(pkg).contains(Provider.APPSFLYER)
                             && !report.providersByPackage.get(pkg).contains(Provider.SINGULAR),
                     "Adjust-only storage must not be mislabeled as first-party providers");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void testExternalAndroidDataExtensionlessSingularFile() throws Exception {
+        File root = Files.createTempDirectory("renzo-external-android-data").toFile();
+        try {
+            String pkg = "com.example.externalgame";
+            File externalRoot = new File(root, "Android/data");
+            File appFiles = new File(new File(externalRoot, pkg), "files");
+            check(appFiles.mkdirs(), "external Android/data app files should be created");
+            String sdid = "externalsdid-202612";
+            String installId = "externalinstall-202612";
+            write(new File(appFiles, "singular_state"),
+                    "{\\"sdid\\":\\"" + sdid + "\\",\\"install_time\\":\\"" + installId + "\\"}");
+
+            String command = RootAttributionScanner.buildCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(root, "data").getAbsolutePath(),
+                    new File(root, "user").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(),
+                    new File(root, "secure.xml").getAbsolutePath(),
+                    false, "all", true,
+                    Collections.singletonList(externalRoot.getAbsolutePath()));
+            check(command.contains(externalRoot.getAbsolutePath()),
+                    "deep command must include external Android/data app files");
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", command}, 6000L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), "all", true);
+            String record = report.recordsByPackage.get(pkg).get(Provider.SINGULAR);
+            check(record != null, "extensionless external file must be discovered as Singular data");
+            check(sdid.equals(SelectionExport.singularSdid(record)),
+                    "external extensionless file must yield Singular SDID");
+            check(installId.equals(SelectionExport.singularInstallId(record)),
+                    "install_time inside a Singular file must be accepted as the local Install ID");
         } finally {
             deleteTree(root);
         }

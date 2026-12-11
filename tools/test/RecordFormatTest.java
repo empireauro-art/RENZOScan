@@ -15,6 +15,10 @@ public class RecordFormatTest {
         check("provider export accepts opaque SDK identifier", true, RecordFormat.isValidExportRecord("adjust-test-adid-001"));
         check("provider export accepts Singular record", true, RecordFormat.isValidExportRecord("singular-device-id-001|" + ua));
         check("trailing newline rejected", false, RecordFormat.isValidExportRecord(ok + "\n"));
+        check("opaque short provider IDs accepted", true,
+                RecordFormat.isValidExportRecord("sdid-7|install-x|55062214-6f9f-47ca-8740-222d6a6e12bb"));
+        check("long SDK records accepted within the safe bound", true,
+                RecordFormat.isValidExportRecord(new String(new char[6000]).replace('\0', 'x')));
         check("control character rejected", false, RecordFormat.isValidExportRecord("abc\u0001def"));
         check("empty record rejected", false, RecordFormat.isValidExportRecord(""));
         check("oversized record rejected", false, RecordFormat.isValidExportRecord(new String(new char[4097]).replace('\0', 'x')));

@@ -1418,12 +1418,14 @@ public class MainActivity extends Activity {
                             || lastRootDiagnostic.contains("SHELL EXIT")) {
                         scanStatus.setText("انتهت مهلة الفحص • تم الاحتفاظ بالنتائج الجزئية");
                     } else if (!hasId && Provider.SINGULAR.equals(selectedProvider)) {
-                        boolean foundFiles = current.rootProviders.contains(Provider.SINGULAR);
+                        boolean foundFiles = current.rootProviders != null
+                                && current.rootProviders.contains(Provider.SINGULAR);
                         scanStatus.setText(foundFiles
                                 ? "Singular • عُثر على ملفات تخزين دون معرّف صالح"
                                 : "Singular • لم يتم العثور على ملفات تخزين (تأكد من تشغيل اللعبة)");
                     } else if (!hasId && Provider.APPSFLYER.equals(selectedProvider)) {
-                        scanStatus.setText(current.rootProviders.contains(Provider.APPSFLYER)
+                        scanStatus.setText(current.rootProviders != null
+                                && current.rootProviders.contains(Provider.APPSFLYER)
                                 ? "AppsFlyer • عُثر على ملفات دون AppsFlyer ID صالح"
                                 : "AppsFlyer • لم يتم العثور على ملفات تخزين (تأكد من تشغيل اللعبة)");
                     } else if (Provider.SINGULAR.equals(selectedProvider)
@@ -1701,7 +1703,11 @@ public class MainActivity extends Activity {
             // Never erase previously confirmed provider markers when a scan timed out
             // or the shell failed after UID 0 was confirmed but before the command completed.
             if (report.commandSucceeded) {
-                for (String pkg : packages) store.clearRootProviders(pkg);
+                for (String pkg : packages) {
+                    store.clearRootProviders(pkg);
+                    Item item = findInList(loaded, pkg);
+                    if (item != null) item.rootProviders = new ArrayList<>();
+                }
             }
             for (Map.Entry<String, Set<String>> entry : report.providersByPackage.entrySet()) {
                 Item item = findInList(loaded, entry.getKey());
@@ -1867,7 +1873,8 @@ public class MainActivity extends Activity {
             String record = records.get(provider);
             boolean found = hasExtractedIdentifier(provider, record);
             if (Provider.ADJUST.equals(provider)) {
-                found = item.rootProviders.contains(Provider.ADJUST)
+                found = item.rootProviders != null
+                        && item.rootProviders.contains(Provider.ADJUST)
                         && SingularValueValidator.isValidGaid(gaidValue);
             }
             if (found && !stored.contains(provider)) stored.add(provider);
