@@ -176,8 +176,12 @@ final class RootAttributionScanner {
         sh.append("if [ -z \"$device_gaid\" ]; then device_gaid=$(settings get secure advertising_id 2>/dev/null | tr -d '\\r\\n'); fi\n");
         sh.append("if printf '%s' \"$device_gaid\" | grep -qE '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'; then printf 'RENZO_DEVICE_GAID\\t%s\\n' \"$(clean_value \"$device_gaid\")\"; fi\n");
         sh.append("for pkg in $PACKAGES; do\n");
-        sh.append("  data=\"$DATA_ROOT/$pkg\"; user_data=\"$USER_DATA_ROOT/$pkg\"\n");
-        sh.append("  if [ -d \"$data\" ] || [ -d \"$user_data\" ]; then scanned=$((scanned+1)); fi\n");
+        sh.append("  data=\"$DATA_ROOT/$pkg\"; user_data=\"$USER_DATA_ROOT/$pkg\"; user_de=\"$USER_DE_ROOT/$pkg\"\n");
+        sh.append("  extra_user_dirs=''; for candidate in \"$USER_DATA_BASE\"/*/\"$pkg\" \"$USER_DE_BASE\"/*/\"$pkg\"; do [ -d \"$candidate\" ] || continue; extra_user_dirs=\"$extra_user_dirs $candidate\"; done\n");
+        sh.append("  dumpsys_dir=$(dumpsys package \"$pkg\" 2>/dev/null | sed -n 's/.*dataDir=//p' | head -n 1); [ -d \"$dumpsys_dir\" ] || dumpsys_dir=''\n");
+        sh.append("  APP_DIRS=\"$data $user_data $user_de $extra_user_dirs $dumpsys_dir\"\n");
+        sh.append("  external_files=\"/sdcard/Android/data/$pkg/files /storage/emulated/0/Android/data/$pkg/files\"\n");
+        sh.append("  app_dirs_found=0; for app_dir in $APP_DIRS; do [ -d \"$app_dir\" ] && app_dirs_found=1; done; for ext_dir in $external_files; do [ -d \"$ext_dir\" ] && app_dirs_found=1; done; [ \"$app_dirs_found\" = 1 ] && scanned=$((scanned+1))\n");
         sh.append("if [ \"$ONLY_PROVIDER\" = 'all' ] || [ \"$ONLY_PROVIDER\" = 'appsflyer' ]; then\n");
         // AppsFlyer: exact XML paths, raw AF_INSTALLATION files, and requested fallbacks.
         sh.append("  af_found=0; af_id=''; af_cached=''; app_android_id=''; ua=''\n");
