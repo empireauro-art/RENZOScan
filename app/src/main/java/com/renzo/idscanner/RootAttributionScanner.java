@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 /** Local root-assisted scan of attribution preferences and bounded app-private fallback files. */
 final class RootAttributionScanner {
     private static final Pattern PACKAGE_NAME = Pattern.compile("[A-Za-z0-9_.]+");
+    static final long SCAN_TIMEOUT_MS = 25000L;
     private static final String ROOT_MARKER = "RENZO_ROOT_OK";
     static final class Report {
         final boolean rootAvailable;
@@ -90,7 +91,7 @@ final class RootAttributionScanner {
             throws IOException, InterruptedException {
         String script = buildCommand(packageNames, onlyProvider, deepScan);
         // Keep su's -c argument short; stream the complete shell script through stdin.
-        RootShellExecutor.Result result = RootShellExecutor.execute(script, 6000L);
+        RootShellExecutor.Result result = RootShellExecutor.execute(script, SCAN_TIMEOUT_MS);
         return parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut);
     }
     private static boolean waitForProcess(Process process, long timeoutMs) throws InterruptedException {
@@ -168,9 +169,7 @@ final class RootAttributionScanner {
         sh.append("scanned=0\n");
         sh.append("DATA_ROOT=").append(shellQuote(dataRoot)).append('\n');
         sh.append("USER_DATA_ROOT=").append(shellQuote(userDataRoot)).append('\n');
-        sh.append("USER_DATA_BASE=").append(shellQuote(parentPath(userDataRoot))).append('\n');
         sh.append("USER_DE_ROOT=").append(shellQuote(userDeRoot)).append('\n');
-        sh.append("USER_DE_BASE=").append(shellQuote(parentPath(userDeRoot))).append('\n');
         sh.append("SSAID_FILE=").append(shellQuote(ssaidFile)).append('\n');
         sh.append("GMS_DATA_ROOT=").append(shellQuote(gmsDataRoot)).append('\n');
         sh.append("SECURE_SETTINGS_FILE=").append(shellQuote(secureSettingsFile)).append('\n');
@@ -181,21 +180,18 @@ final class RootAttributionScanner {
         sh.append("xml_value() { f=\"$1\"; k=\"$2\"; [ -f \"$f\" ] || return; c=$(tr '\\r\\n' '  ' < \"$f\" 2>/dev/null | sed -e 's/&quot;/\"/g' -e 's/&amp;/\\&/g'); json_pat='\"?'$k'\"?[[:space:]]*:[[:space:]]*\"?[A-Za-z0-9._:-]{8,128}'; v=$(printf '%s' \"$c\" | sed -nE \"s/.*<(string|long|int|float|boolean)[^>]*name=[\\\"']$k[\\\"'][^>]*>([^<]*)<.*/\\\\2/p\" | head -n 1); [ -n \"$v\" ] || v=$(printf '%s' \"$c\" | sed -nE \"s/.*<(long|int|float|boolean)[^>]*name=[\\\"']$k[\\\"'][^>]*value=[\\\"']([^\\\"']*)[\\\"'][^>]*\\\\/>.*/\\\\2/p\" | head -n 1); if [ -n \"$v\" ]; then embedded=$(printf '%s' \"$v\" | grep -aoE \"$json_pat\" | head -n 1 | sed -E 's/^[^:]*:[[:space:]]*\"?//'); [ -n \"$embedded\" ] && v=$embedded; fi; [ -n \"$v\" ] || v=$(printf '%s' \"$c\" | grep -aoE \"$json_pat\" | head -n 1 | sed -E 's/^[^:]*:[[:space:]]*\"?//'); printf '%s' \"$v\"; }\n");
         sh.append("first_value() { f=\"$1\"; shift; v=''; for k in \"$@\"; do v=$(xml_value \"$f\" \"$k\"); [ -n \"$v\" ] && break; done; printf '%s' \"$v\"; }\n");
         sh.append("file_value() { f=\"$1\"; [ -f \"$f\" ] || return; tr -d '\\r\n' < \"$f\" | head -c 256; }\n");
-        sh.append("read_ua_dir() { d=\"$1\"; [ -d \"$d\" ] || return; find \"$d\" -maxdepth 4 -type f -size -16M -exec grep -ahoE 'Mozilla/5\\.0[^<\"]*' {} + 2>/dev/null | head -n 1; }\n");
-        sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"(\\\"?($keys)\\\"?|name=[\\\"']?($keys)[\\\"']?)[[:space:]]*[=:>][[:space:]]*[\\\"']?[A-Za-z0-9._:-]{8,128}\"; find \"$d\" -maxdepth 4 -type f -size -16M -exec grep -ahoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E \"s/^(\\\"?($keys)\\\"?|name=[\\\"']?($keys)[\\\"']?)[[:space:]]*[=:>][[:space:]]*[\\\"']?//\"; }\n");
-        sh.append("sqlite_column_value() { db=\"$1\"; keys=\"$2\"; command -v sqlite3 >/dev/null 2>&1 || return; [ -f \"$db\" ] || return; tables=$(sqlite3 \"$db\" \"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';\" 2>/dev/null); for table in $tables; do printf '%s' \"$table\" | grep -qE '^[A-Za-z0-9_]+$' || continue; cols=$(sqlite3 \"$db\" \"PRAGMA table_info(\\\"$table\\\");\" 2>/dev/null | cut -d '|' -f 2); for col in $cols; do printf '%s' \"$col\" | grep -qE '^[A-Za-z0-9_]+$' || continue; lower=$(printf '%s' \"$col\" | tr '[:upper:]' '[:lower:]'); case \"|$keys|\" in *\"|$lower|\"*) ;; *) continue ;; esac; if [ \"$lower\" = 'device_id' ]; then case \"$db/$table\" in *singular*|*Singular*|*session*|*Session*) ;; *) continue ;; esac; fi; value=$(sqlite3 \"$db\" \"SELECT CAST(\\\"$col\\\" AS TEXT) FROM \\\"$table\\\" WHERE \\\"$col\\\" IS NOT NULL AND CAST(\\\"$col\\\" AS TEXT) != '' LIMIT 1;\" 2>/dev/null | head -n 1); [ -n \"$value\" ] && { printf '%s' \"$value\"; return; }; done; done; }\n");
-        sh.append("grep_singular_device_id() { d=\"$1\"; [ -d \"$d\" ] || return; pat='(device_id)[[:space:]]*[=:>][[:space:]]*\"?[A-Za-z0-9._:-]{8,128}'; find \"$d\" -maxdepth 4 -type f -iname '*singular*' -size -16M -exec grep -ahoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E 's/^[^:=>]*[=:>][[:space:]]*\"?//'; }\n");
+        sh.append("read_ua_dir() { d=\"$1\"; [ -d \"$d\" ] || return; find \"$d\" -maxdepth 2 -type f -size -16M -exec grep -ahoE 'Mozilla/5\\.0[^<\"]*' {} + 2>/dev/null | head -n 1; }\n");
+        sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"(\\\"?($keys)\\\"?|name=[\\\"']?($keys)[\\\"']?)[[:space:]]*[=:>][[:space:]]*[\\\"']?[A-Za-z0-9._:-]{8,128}\"; find \"$d\" -maxdepth 2 -type f -size -16M -exec grep -ahoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E \"s/^(\\\"?($keys)\\\"?|name=[\\\"']?($keys)[\\\"']?)[[:space:]]*[=:>][[:space:]]*[\\\"']?//\"; }\n");
+        sh.append("grep_singular_device_id() { d=\"$1\"; [ -d \"$d\" ] || return; pat='(device_id)[[:space:]]*[=:>][[:space:]]*\"?[A-Za-z0-9._:-]{8,128}'; find \"$d\" -maxdepth 2 -type f -iname '*singular*' -size -16M -exec grep -ahoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E 's/^[^:=>]*[=:>][[:space:]]*\"?//'; }\n");
         sh.append("device_gaid=$(first_value \"$GMS_DATA_ROOT/shared_prefs/adid_settings.xml\" adid_key advertising_id)\n");
         sh.append("if [ -z \"$device_gaid\" ]; then device_gaid=$(first_value \"$USER_DATA_ROOT/com.google.android.gms/shared_prefs/adid_settings.xml\" adid_key advertising_id); fi\n");
         sh.append("if [ -z \"$device_gaid\" ]; then device_gaid=$(settings get secure advertising_id 2>/dev/null | tr -d '\\r\\n'); fi\n");
         sh.append("if printf '%s' \"$device_gaid\" | grep -qE '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'; then printf 'RENZO_DEVICE_GAID\\t%s\\n' \"$(clean_value \"$device_gaid\")\"; fi\n");
+        sh.append("add_app_dir() { candidate=\"$1\"; [ -d \"$candidate\" ] || return; resolved=$(readlink -f \"$candidate\" 2>/dev/null); [ -n \"$resolved\" ] || resolved=$(cd \"$candidate\" 2>/dev/null && pwd -P); [ -n \"$resolved\" ] || resolved=\"$candidate\"; case \" $APP_DIRS \" in *\" $resolved \"*) return ;; esac; APP_DIRS=\"$APP_DIRS $resolved\"; }\n");
         sh.append("for pkg in $PACKAGES; do\n");
         sh.append("  data=\"$DATA_ROOT/$pkg\"; user_data=\"$USER_DATA_ROOT/$pkg\"; user_de=\"$USER_DE_ROOT/$pkg\"\n");
-        sh.append("  extra_user_dirs=''; for candidate in \"$USER_DATA_BASE\"/*/\"$pkg\" \"$USER_DE_BASE\"/*/\"$pkg\"; do [ -d \"$candidate\" ] || continue; extra_user_dirs=\"$extra_user_dirs $candidate\"; done\n");
-        sh.append("  dumpsys_dir=''; if [ ! -d \"$data\" ] && [ ! -d \"$user_data\" ] && [ ! -d \"$user_de\" ] && [ -z \"$extra_user_dirs\" ]; then dumpsys_dir=$(dumpsys package \"$pkg\" 2>/dev/null | sed -n 's/.*dataDir=//p' | head -n 1); fi; [ -d \"$dumpsys_dir\" ] || dumpsys_dir=''\n");
-        sh.append("  APP_DIRS=\"$data $user_data $user_de $extra_user_dirs $dumpsys_dir\"\n");
-        sh.append("  external_files=\"/sdcard/Android/data/$pkg/files /storage/emulated/0/Android/data/$pkg/files\"\n");
-        sh.append("  app_dirs_found=0; for app_dir in $APP_DIRS; do [ -d \"$app_dir\" ] && app_dirs_found=1; done; for ext_dir in $external_files; do [ -d \"$ext_dir\" ] && app_dirs_found=1; done; [ \"$app_dirs_found\" = 1 ] && scanned=$((scanned+1))\n");
+        sh.append("  APP_DIRS=''; add_app_dir \"$data\"; add_app_dir \"$user_data\"; add_app_dir \"$user_de\"\n");
+        sh.append("  [ -n \"$APP_DIRS\" ] && scanned=$((scanned+1))\n");
         sh.append("if [ \"$ONLY_PROVIDER\" = 'all' ] || [ \"$ONLY_PROVIDER\" = 'appsflyer' ]; then\n");
         // AppsFlyer: exact XML paths, raw AF_INSTALLATION files, and requested fallbacks.
         sh.append("  af_found=0; af_id=''; af_cached=''; app_android_id=''; ua=''\n");
@@ -219,7 +215,6 @@ final class RootAttributionScanner {
         sh.append("    [ -n \"$af_id\" ] || af_id=$(grep_key_value \"$app_dir/files\" 'AF_INSTALLATION|appsflyer_id|appsFlyerId|af_id|af_uid|uid');\n");
         sh.append("    [ -n \"$af_id\" ] || af_id=$(grep_key_value \"$app_dir/databases\" 'AF_INSTALLATION|appsflyer_id|appsFlyerId|af_id|af_uid|uid');\n");
         sh.append("  done;\n");
-        sh.append("  for ext_dir in $external_files; do [ -d \"$ext_dir\" ] || continue; [ -n \"$af_id\" ] || af_id=$(file_value \"$ext_dir/AF_INSTALLATION\"); [ -n \"$af_id\" ] || af_id=$(grep_key_value \"$ext_dir\" 'AF_INSTALLATION|appsflyer_id|appsFlyerId|af_id|af_uid|uid'); done\n");
         sh.append("  if [ -z \"$af_id\" ]; then af_id=$(file_value \"$data/files/AF_INSTALLATION\"); fi\n");
         sh.append("  if [ -z \"$af_id\" ]; then af_id=$(file_value \"$user_data/files/AF_INSTALLATION\"); fi\n");
         sh.append("  if [ -n \"$af_id\" ]; then af_found=1; fi\n");
