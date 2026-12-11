@@ -268,7 +268,7 @@ final class RootAttributionScanner {
                 .append("od -An -v -tx1 \"$f\" 2>/dev/null | tr -d ' \\r\\n'; ")
                 .append("else printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
                 .append("cat \"$f\" 2>/dev/null; fi; ")
-                .append("printf '\\n").append(FILE_END).append("\\n'; }\\n");
+                .append("printf '\\n").append(FILE_END).append("\\n'; }\n");
         if (!systemFiles.isEmpty()) {
             command.append("for f in ");
             for (String path : systemFiles) command.append(shellQuote(path)).append(' ');
