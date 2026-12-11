@@ -73,6 +73,12 @@ final class RecordStore {
         return out;
     }
 
+    void clearRecord(String pkg, String provider) {
+        if (pkg == null || pkg.isEmpty() || !Provider.isSupported(provider)) return;
+        String key = pkg + SEP + provider;
+        prefs.edit().remove(key).remove(key + APPSFLYER_UA_VERIFIED).commit();
+    }
+
     boolean markRootProvider(String pkg, String provider) {
         if (pkg == null || pkg.isEmpty() || !Provider.isSupported(provider)) return false;
         return prefs.edit().putBoolean(pkg + SEP + ROOT_FOUND + provider, true).commit();
