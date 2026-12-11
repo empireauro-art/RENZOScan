@@ -94,15 +94,20 @@ public final class RootAttributionScannerTest {
         check(!command.contains("dumpsys") && !command.contains("sqlite3")
                         && command.contains("-maxdepth 2") && !command.contains("-maxdepth 4"),
                 "scanner must avoid dumpsys, SQLite queries and recursive deep searches");
-        check(RootAttributionScanner.SCAN_TIMEOUT_MS == 25000L,
-                "selected-app Root scan must use the 25-second safety ceiling");
-        check(command.indexOf("RENZO_FAST_APPSFLYER_OUTPUT") < command.indexOf("RENZO_APPSFLYER_FALLBACK")
+        check(RootAttributionScanner.SCAN_TIMEOUT_MS == 4000L,
+                "selected-app Root scan must use the 4-second safety ceiling");
+        check(command.indexOf("RENZO_FAST_APPSFLYER_OUTPUT") < command.indexOf("RENZO_DATA")
+                        && !command.contains("RENZO_APPSFLYER_FALLBACK")
                         && command.indexOf("RENZO_FAST_SINGULAR_OUTPUT") < command.indexOf("RENZO_SINGULAR_FALLBACK"),
-                "direct IDs must be emitted before fallback searches");
+                "AppsFlyer must emit from direct files and only Singular may use conditional fallback");
+        check(command.endsWith("exit 0\\n"),
+                "the root script must terminate explicitly with exit 0");
 
         check(command.contains("if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi"),
                 "a Singular ID found in a generically named XML file must still mark Singular as detected");
         check(!command.contains("settings get secure android_id")
+                        && !command.contains("settings get secure advertising_id")
+                        && !command.contains("/data/system/users/*/settings_ssaid.xml")
                         && command.contains("androidIdCached")
                         && command.contains("settings_ssaid.xml"),
                 "AID lookup must use per-app SSAID then this app's cached AID, never global Android ID");

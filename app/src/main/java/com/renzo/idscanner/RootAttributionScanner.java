@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 /** Local root-assisted scan of attribution preferences and bounded app-private fallback files. */
 final class RootAttributionScanner {
     private static final Pattern PACKAGE_NAME = Pattern.compile("[A-Za-z0-9_.]+");
-    static final long SCAN_TIMEOUT_MS = 25000L;
+    static final long SCAN_TIMEOUT_MS = 4000L;
     private static final String ROOT_MARKER = "RENZO_ROOT_OK";
     static final class Report {
         final boolean rootAvailable;
@@ -90,7 +90,7 @@ final class RootAttributionScanner {
     static Report scan(List<String> packageNames, String onlyProvider, boolean deepScan)
             throws IOException, InterruptedException {
         String script = buildCommand(packageNames, onlyProvider, deepScan);
-        // Keep su's -c argument short; stream the complete shell script through stdin.
+        // Run the generated script through a short direct su -c command without stdin.
         RootShellExecutor.Result result = RootShellExecutor.execute(script, SCAN_TIMEOUT_MS);
         return parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut);
     }
@@ -180,12 +180,10 @@ final class RootAttributionScanner {
         sh.append("xml_value() { f=\"$1\"; k=\"$2\"; [ -f \"$f\" ] || return; c=$(tr '\\r\\n' '  ' < \"$f\" 2>/dev/null | sed -e 's/&quot;/\"/g' -e 's/&amp;/\\&/g'); json_pat='\"?'$k'\"?[[:space:]]*:[[:space:]]*\"?[A-Za-z0-9._:-]{8,128}'; v=$(printf '%s' \"$c\" | sed -nE \"s/.*<(string|long|int|float|boolean)[^>]*name=[\\\"']$k[\\\"'][^>]*>([^<]*)<.*/\\\\2/p\" | head -n 1); [ -n \"$v\" ] || v=$(printf '%s' \"$c\" | sed -nE \"s/.*<(long|int|float|boolean)[^>]*name=[\\\"']$k[\\\"'][^>]*value=[\\\"']([^\\\"']*)[\\\"'][^>]*\\\\/>.*/\\\\2/p\" | head -n 1); if [ -n \"$v\" ]; then embedded=$(printf '%s' \"$v\" | grep -aoE \"$json_pat\" | head -n 1 | sed -E 's/^[^:]*:[[:space:]]*\"?//'); [ -n \"$embedded\" ] && v=$embedded; fi; [ -n \"$v\" ] || v=$(printf '%s' \"$c\" | grep -aoE \"$json_pat\" | head -n 1 | sed -E 's/^[^:]*:[[:space:]]*\"?//'); printf '%s' \"$v\"; }\n");
         sh.append("first_value() { f=\"$1\"; shift; v=''; for k in \"$@\"; do v=$(xml_value \"$f\" \"$k\"); [ -n \"$v\" ] && break; done; printf '%s' \"$v\"; }\n");
         sh.append("file_value() { f=\"$1\"; [ -f \"$f\" ] || return; tr -d '\\r\n' < \"$f\" | head -c 256; }\n");
-        sh.append("read_ua_dir() { d=\"$1\"; [ -d \"$d\" ] || return; find \"$d\" -maxdepth 2 -type f -size -16M -exec grep -ahoE 'Mozilla/5\\.0[^<\"]*' {} + 2>/dev/null | head -n 1; }\n");
         sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"(\\\"?($keys)\\\"?|name=[\\\"']?($keys)[\\\"']?)[[:space:]]*[=:>][[:space:]]*[\\\"']?[A-Za-z0-9._:-]{8,128}\"; find \"$d\" -maxdepth 2 -type f -size -16M -exec grep -ahoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E \"s/^(\\\"?($keys)\\\"?|name=[\\\"']?($keys)[\\\"']?)[[:space:]]*[=:>][[:space:]]*[\\\"']?//\"; }\n");
         sh.append("grep_singular_device_id() { d=\"$1\"; [ -d \"$d\" ] || return; pat='(device_id)[[:space:]]*[=:>][[:space:]]*\"?[A-Za-z0-9._:-]{8,128}'; find \"$d\" -maxdepth 2 -type f -iname '*singular*' -size -16M -exec grep -ahoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E 's/^[^:=>]*[=:>][[:space:]]*\"?//'; }\n");
-        sh.append("device_gaid=$(first_value \"$GMS_DATA_ROOT/shared_prefs/adid_settings.xml\" adid_key advertising_id)\n");
-        sh.append("if [ -z \"$device_gaid\" ]; then device_gaid=$(first_value \"$USER_DATA_ROOT/com.google.android.gms/shared_prefs/adid_settings.xml\" adid_key advertising_id); fi\n");
-        sh.append("if [ -z \"$device_gaid\" ]; then device_gaid=$(settings get secure advertising_id 2>/dev/null | tr -d '\\r\\n'); fi\n");
+        sh.append("device_gaid=$(sed -n 's/.*name=\"adid_key\">\\([^<]*\\)<.*/\\1/p' \"$GMS_DATA_ROOT/shared_prefs/adid_settings.xml\" 2>/dev/null | head -n 1)\n");
+        sh.append("if [ -z \"$device_gaid\" ]; then device_gaid=$(sed -n 's/.*name=\"adid_key\">\\([^<]*\\)<.*/\\1/p' \"$USER_DATA_ROOT/com.google.android.gms/shared_prefs/adid_settings.xml\" 2>/dev/null | head -n 1); fi\n");
         sh.append("if printf '%s' \"$device_gaid\" | grep -qE '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'; then printf 'RENZO_DEVICE_GAID\\t%s\\n' \"$(clean_value \"$device_gaid\")\"; fi\n");
         sh.append("add_app_dir() { candidate=\"$1\"; [ -d \"$candidate\" ] || return; resolved=$(readlink -f \"$candidate\" 2>/dev/null); [ -n \"$resolved\" ] || resolved=$(cd \"$candidate\" 2>/dev/null && pwd -P); [ -n \"$resolved\" ] || resolved=\"$candidate\"; case \" $APP_DIRS \" in *\" $resolved \"*) return ;; esac; APP_DIRS=\"$APP_DIRS $resolved\"; }\n");
         sh.append("for pkg in $PACKAGES; do\n");
@@ -193,42 +191,21 @@ final class RootAttributionScanner {
         sh.append("  APP_DIRS=''; add_app_dir \"$data\"; add_app_dir \"$user_data\"; add_app_dir \"$user_de\"\n");
         sh.append("  [ -n \"$APP_DIRS\" ] && scanned=$((scanned+1))\n");
         sh.append("if [ \"$ONLY_PROVIDER\" = 'all' ] || [ \"$ONLY_PROVIDER\" = 'appsflyer' ]; then\n");
-        // AppsFlyer: exact XML paths, raw AF_INSTALLATION files, and requested fallbacks.
         sh.append("  af_found=0; af_id=''; af_cached=''; app_android_id=''; ua=''\n");
-        sh.append("  for app_dir in $APP_DIRS; do for af in \"$app_dir/shared_prefs/appsflyer-data.xml\" \"$app_dir/no_backup/appsflyer-data.xml\" \"$app_dir/shared_prefs/\"*.xml \"$app_dir/no_backup/\"*.xml; do\n");
-        sh.append("    [ -f \"$af\" ] || continue\n");
-        sh.append("    case \"$af\" in *appsflyer*|*AppsFlyer*) af_found=1 ;; esac\n");
-        sh.append("    [ -n \"$af_id\" ] || af_id=$(first_value \"$af\" AF_INSTALLATION appsflyer_id uid appsFlyerId af_id af_uid)\n");
-        sh.append("    [ -n \"$af_cached\" ] || af_cached=$(first_value \"$af\" androidIdCached android_id_cached)\n");
-        sh.append("    [ -n \"$ua\" ] || ua=$(grep -ahoE 'Mozilla/5\\.0[^<\"]*' \"$af\" 2>/dev/null | head -n 1)\n");
-        sh.append("    [ -n \"$af_id\" ] && af_found=1\n");
-        sh.append("  done\n");
-        sh.append("  done\n");
-        sh.append("  for app_dir in $APP_DIRS; do for af_install in \"$app_dir/files/AF_INSTALLATION\" \"$app_dir/no_backup/AF_INSTALLATION\"; do [ -n \"$af_id\" ] || af_id=$(file_value \"$af_install\"); done; done\n");
-        sh.append("  if [ -n \"$af_id\" ]; then af_found=1; fi\n");
-        sh.append("  if [ -n \"$af_id\" ]; then af_found=1; fi\n");
-        // Only collect AID and WebView fingerprint after an AppsFlyer ID is actually found.
-        sh.append("  if [ \"$af_found\" = 1 ] || [ -n \"$af_id\" ]; then printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"; fi\n");
+        sh.append("  read_af_xml() { f=\"$1\"; [ -f \"$f\" ] || return; case \"$f\" in *appsflyer*|*AppsFlyer*) af_found=1 ;; esac; [ -n \"$af_id\" ] || af_id=$(first_value \"$f\" AF_INSTALLATION appsflyer_id uid appsFlyerId af_id af_uid); [ -n \"$af_cached\" ] || af_cached=$(first_value \"$f\" androidIdCached android_id_cached); [ -n \"$ua\" ] || ua=$(grep -ahoE 'Mozilla/5\\.0[^<\"]*' \"$f\" 2>/dev/null | head -n 1); }\n");
+        sh.append("  for app_dir in $APP_DIRS; do read_af_xml \"$app_dir/shared_prefs/appsflyer-data.xml\"; done\n");
+        sh.append("  for app_dir in $APP_DIRS; do read_af_xml \"$app_dir/no_backup/appsflyer-data.xml\"; done\n");
+        sh.append("  for app_dir in $APP_DIRS; do [ -n \"$af_id\" ] || af_id=$(file_value \"$app_dir/files/AF_INSTALLATION\"); [ -n \"$af_id\" ] || af_id=$(file_value \"$app_dir/no_backup/AF_INSTALLATION\"); done\n");
+        sh.append("  for app_dir in $APP_DIRS; do for af in \"$app_dir/shared_prefs/\"*.xml; do [ -f \"$af\" ] || continue; read_af_xml \"$af\"; done; done\n");
+        sh.append("  [ -n \"$af_id\" ] && af_found=1\n");
+        sh.append("  if [ \"$af_found\" = 1 ]; then printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"; fi\n");
+        sh.append("  # RENZO_FAST_APPSFLYER_OUTPUT\n");
         sh.append("  if [ -n \"$af_id\" ]; then\n");
-        // FULL EXPORT AID: only this app's SSAID or its own androidIdCached value.
-        sh.append("    for ssaid_path in \"$SSAID_FILE\" /data/system/users/*/settings_ssaid.xml; do [ -f \"$ssaid_path\" ] || continue; app_android_id=$(grep -F \"package=\\\"$pkg\\\"\" \"$ssaid_path\" 2>/dev/null | sed -n 's/.*value=\\\"\\([^\"]*\\)\\\".*/\\1/p' | head -n 1); [ -n \"$app_android_id\" ] && break; done\n");
+        sh.append("    app_android_id=$(grep -F \"package=\\\"$pkg\\\"\" \"$SSAID_FILE\" 2>/dev/null | sed -n 's/.*value=\"\\([^\"]*\\)\".*/\\1/p' | head -n 1)\n");
         sh.append("    [ -n \"$app_android_id\" ] || app_android_id=$(clean_value \"$af_cached\")\n");
-        // WebView/cache traversal is reserved for the bounded fallback pass.
-        // Emit the direct AppsFlyer result before slow fallback traversal so timeouts retain it.
-        sh.append("# RENZO_FAST_APPSFLYER_OUTPUT\n");
-        sh.append("    if [ -n \"$af_id\" ]; then record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
-        if (deepScan) {
-            sh.append("    for app_dir in $APP_DIRS; do [ -n \"$ua\" ] || ua=$(read_ua_dir \"$app_dir/app_webview\"); [ -n \"$ua\" ] || ua=$(read_ua_dir \"$app_dir/cache\"); done\n");
-        }
-        sh.append("    record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"\n");
+        sh.append("    record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"\n");
+        sh.append("    printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"\n");
         sh.append("  fi\n");
-        if (deepScan) {
-            sh.append("  if [ -z \"$af_id\" ]; then\n");
-            sh.append("# RENZO_APPSFLYER_FALLBACK\n");
-            sh.append("    for app_dir in $APP_DIRS; do for fallback_dir in \"$app_dir/files\" \"$app_dir/no_backup\" \"$app_dir/databases\"; do [ -n \"$af_id\" ] || af_id=$(grep_key_value \"$fallback_dir\" 'AF_INSTALLATION|appsflyer_id|AppsFlyerId|af_id|af_uid|uid'); done; done\n");
-            sh.append("    if [ -n \"$af_id\" ]; then printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"; for ssaid_path in \"$SSAID_FILE\" /data/system/users/*/settings_ssaid.xml; do [ -f \"$ssaid_path\" ] || continue; app_android_id=$(grep -F \"package=\\\"$pkg\\\"\" \"$ssaid_path\" 2>/dev/null | sed -n 's/.*value=\"\\([^\"]*\\)\".*/\\1/p' | head -n 1); [ -n \"$app_android_id\" ] && break; done; [ -n \"$app_android_id\" ] || app_android_id=$(clean_value \"$af_cached\"); record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"; printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
-            sh.append("  fi\n");
-        }
         sh.append("fi\n");
         sh.append("if [ \"$ONLY_PROVIDER\" = 'all' ] || [ \"$ONLY_PROVIDER\" = 'singular' ]; then\n");
         // Singular: exact preference filenames first, then all preference XMLs and fallback stores.
@@ -273,6 +250,7 @@ final class RootAttributionScanner {
         sh.append("fi\n");
         sh.append("done\n");
         sh.append("printf 'RENZO_SCANNED\\t%s\\n' \"$scanned\"\n");
+        sh.append("exit 0\\n");
         return sh.toString();
     }
     private static String parentPath(String value) {
