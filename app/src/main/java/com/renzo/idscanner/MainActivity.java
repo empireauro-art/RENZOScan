@@ -1660,7 +1660,13 @@ public class MainActivity extends Activity {
                 if (!succeeded) {
                     scanStatus.setText(providerLabel + " • تعذر إكمال الفحص");
                 } else if (activeHasMissingFields(target.pkg, provider)) {
-                    scanStatus.setText(providerLabel + " • لم يتم العثور على كل المعرّفات");
+                    if (lastRootDiagnostic.contains("NO SINGULAR STORAGE FILES")) {
+                        scanStatus.setText("لم يتم العثور على ملفات Singular داخل بيانات اللعبة");
+                    } else if (lastRootDiagnostic.contains("SINGULAR FILES FOUND")) {
+                        scanStatus.setText("عُثر على ملفات Singular لكن لم يُقرأ معرّف صالح؛ قد تكون البيانات مشفرة");
+                    } else {
+                        scanStatus.setText(providerLabel + " • لم يتم العثور على كل المعرّفات");
+                    }
                 } else {
                     scanStatus.setText(providerLabel + " • جاهز");
                 }
@@ -1738,6 +1744,8 @@ public class MainActivity extends Activity {
                 return false;
             }
             if (report.timedOut || !report.commandSucceeded) {
+                lastRootDiagnostic = report.diagnostic;
+            } else if (deepScan && !TextUtils.isEmpty(report.diagnostic)) {
                 lastRootDiagnostic = report.diagnostic;
             } else if (report.scannedPackages == 0 && !TextUtils.isEmpty(report.deviceGaid)) {
                 lastRootDiagnostic = "ROOT OK  •  DEVICE GAID READ";

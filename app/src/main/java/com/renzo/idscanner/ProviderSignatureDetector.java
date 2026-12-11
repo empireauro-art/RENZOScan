@@ -51,12 +51,32 @@ final class ProviderSignatureDetector {
     private ProviderSignatureDetector() {}
 
     static List<String> detect(InputStream dexStream) throws IOException {
-        Set<String> found = new LinkedHashSet<>();
+        Map<String, Integer> scores = detectScores(dexStream);
+        List<String> providers = new ArrayList<>(scores.keySet());
+        providers.sort((left, right) -> {
+            int scoreOrder = Integer.compare(scores.get(right), scores.get(left));
+            if (scoreOrder != 0) return scoreOrder;
+            return Integer.compare(primaryTieBreak(left), primaryTieBreak(right));
+        });
+        providers.removeIf(provider -> scores.get(provider) <= 0);
+        return providers;
+    }
+
+    static Map<String, Integer> detectScores(InputStream dexStream) throws IOException {
+        Map<String, Integer> scores = new LinkedHashMap<>();
+        Map<String, Set<String>> seen = new LinkedHashMap<>();
+        int markerCount = 0;
+        for (Map.Entry<String, String[]> entry : SIGNATURES.entrySet()) {
+            scores.put(entry.getKey(), 0);
+            seen.put(entry.getKey(), new LinkedHashSet<>());
+            markerCount += entry.getValue().length;
+        }
+
         byte[] readBuffer = new byte[8192];
         byte[] tail = new byte[Math.max(0, MAX_MARKER_LENGTH - 1)];
         int tailLength = 0;
         int count;
-
+        int matched = 0;
         while ((count = dexStream.read(readBuffer)) != -1) {
             if (count == 0) continue;
             byte[] window = new byte[tailLength + count];
@@ -64,28 +84,42 @@ final class ProviderSignatureDetector {
             System.arraycopy(readBuffer, 0, window, tailLength, count);
 
             for (Map.Entry<String, String[]> provider : SIGNATURES.entrySet()) {
-                if (found.contains(provider.getKey())) continue;
+                Set<String> providerSeen = seen.get(provider.getKey());
                 for (String signature : provider.getValue()) {
-                    byte[] marker = signature.getBytes(StandardCharsets.UTF_8);
-                    if (contains(window, marker)) {
-                        found.add(provider.getKey());
-                        break;
+                    if (providerSeen.contains(signature)) continue;
+                    if (contains(window, signature.getBytes(StandardCharsets.UTF_8))) {
+                        providerSeen.add(signature);
+                        scores.put(provider.getKey(),
+                                scores.get(provider.getKey()) + signatureWeight(signature));
+                        matched++;
                     }
                 }
             }
-            if (found.size() == SIGNATURES.size()) break;
+            if (matched >= markerCount) break;
 
             tailLength = Math.min(tail.length, window.length);
             if (tailLength > 0) {
                 System.arraycopy(window, window.length - tailLength, tail, 0, tailLength);
             }
         }
+        return scores;
+    }
 
-        List<String> ordered = new ArrayList<>();
-        for (String provider : Provider.ORDERED) {
-            if (found.contains(provider)) ordered.add(provider);
-        }
-        return ordered;
+    private static int signatureWeight(String signature) {
+        if (signature.endsWith("AppsFlyerLib;")
+                || signature.endsWith("Adjust;")
+                || signature.endsWith("Singular;")) return 6;
+        if (signature.endsWith("AdjustConfig;")
+                || signature.endsWith("SingularConfig;")) return 4;
+        if (signature.contains("/internal/")) return 2;
+        return 1;
+    }
+
+    private static int primaryTieBreak(String provider) {
+        if (Provider.SINGULAR.equals(provider)) return 0;
+        if (Provider.APPSFLYER.equals(provider)) return 1;
+        if (Provider.ADJUST.equals(provider)) return 2;
+        return 3;
     }
 
     private static boolean contains(byte[] source, byte[] target) {

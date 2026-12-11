@@ -16,11 +16,11 @@ final class ProviderResolver {
 
     static List<String> candidates(List<String> detected, List<String> rootProviders) {
         LinkedHashSet<String> result = new LinkedHashSet<>();
-        if (detected != null) result.addAll(detected);
-        if (rootProviders != null) result.addAll(rootProviders);
-        List<String> ordered = new ArrayList<>();
-        for (String provider : PRIMARY_ORDER) if (result.contains(provider)) ordered.add(provider);
-        return ordered;
+        if (detected != null) result.addAll(detected); // SdkScanner provides strongest-first DEX order.
+        if (rootProviders != null) {
+            for (String provider : PRIMARY_ORDER) if (rootProviders.contains(provider)) result.add(provider);
+        }
+        return new ArrayList<>(result);
     }
 
     /** Root-discovered files outrank DEX signatures. Exactly one primary provider is returned. */
@@ -36,10 +36,8 @@ final class ProviderResolver {
                 if (rootProviders.contains(provider)) return Collections.singletonList(provider);
             }
         }
-        if (detected != null) {
-            for (String provider : PRIMARY_ORDER) {
-                if (detected.contains(provider)) return Collections.singletonList(provider);
-            }
+        if (detected != null && !detected.isEmpty()) {
+            return Collections.singletonList(detected.get(0));
         }
         return Collections.emptyList();
     }

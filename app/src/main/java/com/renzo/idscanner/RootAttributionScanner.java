@@ -280,7 +280,7 @@ final class RootAttributionScanner {
             }
             command.append("; do d=\"$base/$pkg\"; [ -d \"$d\" ] || continue; ")
                     .append("find \"$d/shared_prefs\" \"$d/files\" \"$d/no_backup\" ")
-                    .append("\"$d/databases\" \"$d/cache\" -maxdepth 3 -type f 2>/dev/null | ")
+                    .append("\"$d/databases\" \"$d/cache\" -type f 2>/dev/null | ")
                     .append("while IFS= read -r f; do ")
                     .append("size=$(wc -c < \"$f\" 2>/dev/null | tr -d '[:space:]'); ")
                     .append("case \"$size\" in ''|*[!0-9]*) continue ;; esac; ")
