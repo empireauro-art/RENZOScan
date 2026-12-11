@@ -1573,7 +1573,6 @@ public class MainActivity extends Activity {
             return;
         }
         List<String> candidates = candidateProviders(selectedItem);
-        List<String> active = availableProviders(selectedItem);
         for (String provider : candidates) {
             if (Provider.ADJUST.equals(provider) || !needsDeepProviderFallback(
                     selectedItem.pkg, provider)) continue;
@@ -1610,6 +1609,9 @@ public class MainActivity extends Activity {
         }
         Item target = selectedItem;
         pauseBackgroundPrewarm();
+        Future<?> previousTask = activeSelectionTask;
+        if (previousTask != null) previousTask.cancel(true);
+        activeSelectionTask = null;
         selectedProvider = provider;
         selectedProviderManuallyChosen = true;
         long requestId = ++selectionGeneration;
@@ -2129,6 +2131,7 @@ public class MainActivity extends Activity {
             selectedFullExport = null;
             selectedAppText.setText(selectedItem.label + "  •  ADJUST");
             selectedAppText.setTextColor(WHITE);
+            renderDeepScanActions();
             return;
         } else {
             selectedAppText.setText(selectedItem.label);
