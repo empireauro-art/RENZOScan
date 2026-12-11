@@ -74,21 +74,31 @@ public final class RootAttributionScannerTest {
 
         String command = RootAttributionScanner.buildCommand(
                 Arrays.asList("com.example.game", "com.bad;touch /tmp/owned"));
-        check(command.contains("DATA_ROOT='/data/data'") && command.contains("$data/shared_prefs"),
-                "scanner must check the primary app shared-preferences path");
-        check(command.contains("USER_DATA_ROOT='/data/user/0'") && command.contains("$user_data/shared_prefs"),
-                "scanner must check the Android user-zero fallback path");
+        check(command.contains("DATA_ROOT='/data/data'")
+                        && command.contains("USER_DATA_ROOT='/data/user/0'")
+                        && command.contains("USER_DE_ROOT='/data/user_de/0'"),
+                "scanner must use the three direct Android app-data roots");
+        check(command.contains("add_app_dir") && command.contains("readlink -f")
+                        && command.contains("pwd -P"),
+                "aliased /data/data and /data/user/0 paths must be de-duplicated");
         check(command.contains("pref-singular-id.xml")
                         && command.contains("singular-pref-session.xml")
-                        && command.contains("$data/shared_prefs/\"*.xml")
-                        && command.contains("$user_data/shared_prefs/\"*.xml"),
-                "Singular scanning must inspect exact preference files and all XML preference fallbacks");
-        check(command.contains("AF_INSTALLATION") && command.contains("androidIdCached"),
-                "AppsFlyer keys must be checked");
-        check(command.contains("appsflyer-data.xml")
-                        && command.contains("$data/files/AF_INSTALLATION")
-                        && command.contains("$data/no_backup/appsflyer-data.xml"),
-                "AppsFlyer primary and fallback paths must be searched");
+                        && command.contains("singular_install_id.xml")
+                        && command.contains("$app_dir/shared_prefs/")
+                        && command.contains("$app_dir/no_backup/"),
+                "Singular must inspect exact preferences and all shared_prefs/no_backup XML");
+        check(command.contains("AF_INSTALLATION") && command.contains("androidIdCached")
+                        && command.contains("appsFlyerId") && command.contains("af_uid")
+                        && command.contains("$app_dir/files/AF_INSTALLATION"),
+                "AppsFlyer direct files and preference keys must be searched");
+        check(!command.contains("dumpsys") && !command.contains("sqlite3")
+                        && command.contains("-maxdepth 2") && !command.contains("-maxdepth 4"),
+                "scanner must avoid dumpsys, SQLite queries and recursive deep searches");
+        check(RootAttributionScanner.SCAN_TIMEOUT_MS == 25000L,
+                "selected-app Root scan must use the 25-second safety ceiling");
+        check(command.indexOf("RENZO_FAST_APPSFLYER_OUTPUT") < command.indexOf("RENZO_APPSFLYER_FALLBACK")
+                        && command.indexOf("RENZO_FAST_SINGULAR_OUTPUT") < command.indexOf("RENZO_SINGULAR_FALLBACK"),
+                "direct IDs must be emitted before fallback searches");
 
         check(command.contains("if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi"),
                 "a Singular ID found in a generically named XML file must still mark Singular as detected");
@@ -109,24 +119,21 @@ public final class RootAttributionScannerTest {
                         && command.contains("advertising_id") && command.contains("google_aid"),
                 "all requested Singular SDID/install ID/GAID keys must be checked");
         check(!command.contains("custom_user_id"), "custom user ID must never be treated as SDID");
-        check(command.contains("grep_singular_device_id") && command.contains("sqlite3")
-                        && command.contains("sqlite_column_value"),
-                "extensionless and SQLite fallback support must be present");
-        check(command.contains("-maxdepth 4") && command.contains("-size -16M"),
-                "Singular fallback scan must be bounded to depth four and files below 16 MiB");
+        check(command.contains("grep_singular_device_id") && command.contains("grep_key_value")
+                        && !command.contains("sqlite3"),
+                "extensionless and database sidecars must use bounded raw-file search");
+        check(command.contains("-maxdepth 2") && command.contains("-size -16M"),
+                "fallback search must be bounded to depth two and files below 16 MiB");
         check(command.contains("APP_DIRS=")
                         && command.contains("for app_dir in $APP_DIRS")
                         && command.contains("$app_dir/files")
                         && command.contains("$app_dir/databases")
                         && command.contains("$app_dir/no_backup")
                         && command.contains("grep_key_value"),
-                "Singular fallback must grep files, no_backup, cache and databases for every discovered app root");
-        check(command.contains("USER_DE_ROOT='/data/user_de/0'")
-                        && command.contains("USER_DATA_BASE='/data/user'")
-                        && command.contains("USER_DE_BASE='/data/user_de'")
-                        && command.contains("dumpsys package")
-                        && command.contains("dataDir="),
-                "all-user, Device Encrypted and PackageManager data roots must be discoverable");
+                "Singular fallback must search files, no_backup and databases only");
+        check(!command.contains("USER_DATA_BASE") && !command.contains("USER_DE_BASE")
+                        && !command.contains("dumpsys"),
+                "scanner must not enumerate extra users or call dumpsys");
         check(!command.contains("for adjust_file in")
                         && command.contains("RENZO_DEVICE_GAID"),
                 "Adjust mode uses the device GAID card and must not scrape arbitrary UUIDs as Adjust IDs");
@@ -340,7 +347,7 @@ public final class RootAttributionScannerTest {
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(output, exit);
 
             check(report.rootAvailable, "fixture scan should pass without the production UID guard");
-            check(report.scannedPackages == 14, "all fixture app data directories should be counted");
+            check(report.scannedPackages == 12, "all fixture app data directories should be counted");
             check(gaid.equals(report.deviceGaid), "device GAID should be read from GMS adid_settings.xml");
 
             Map<String, String> records = report.recordsByPackage.get(pkg);
@@ -387,10 +394,6 @@ public final class RootAttributionScannerTest {
                     "AppsFlyer must inspect Device Encrypted storage");
             assertSingular(report, userDePkg, "user-de-sdid-12345678", "user-de-install-12345678",
                     "Singular must inspect Device Encrypted storage");
-            assertSingular(report, otherUserPkg, "other-user-sdid-12345678", "other-user-install-12345678",
-                    "all active Android user data roots must be searched");
-            assertSingular(report, dumpsysPkg, "pkgmanager-sdid-12345678", "pkgmanager-install-12345678",
-                    "PackageManager dumpsys dataDir must be used as a fallback");
 
             assertSingular(report, jsonPrefsPkg, "json-pref-sdid-12345678", "json-pref-install-12345678",
                     "JSON stored in a generic XML string must be decoded");
@@ -416,7 +419,7 @@ public final class RootAttributionScannerTest {
                     ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
                     secureSettings.getAbsolutePath(), false, Provider.SINGULAR, false);
             check(!fastSingularCommand.contains("grep_key_value \"$datadir\""),
-                    "fast Singular scan must not walk files/no_backup/database fallback trees");
+                    "fast Singular scan must skip conditional fallback traversal");
             Process fastSingularProcess = fixtureShell(fastSingularCommand, fakeBin, dumpsysRoot);
             String fastSingularOutput = new String(
                     fastSingularProcess.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
