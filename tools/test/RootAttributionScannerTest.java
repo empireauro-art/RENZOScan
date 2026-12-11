@@ -130,7 +130,18 @@ public final class RootAttributionScannerTest {
             String pkg = "com.example.game";
             File dataRoot = new File(root, "data");
             File userRoot = new File(root, "user");
+            File userDeRoot = new File(new File(root, "user_de"), "0");
             File gmsRoot = new File(root, "gms");
+            File fakeBin = new File(root, "bin");
+            if (!fakeBin.mkdirs()) throw new AssertionError("could not create fake command directory");
+            File dumpsysScript = new File(fakeBin, "dumpsys");
+            Files.write(dumpsysScript.toPath(), ("#!/bin/sh\\n"
+                    + "if [ \\"$2\\" = \\"com.example.pkgmanager\\" ]; then "
+                    + "printf 'dataDir=%s/%s\\\\n' \\"$RENZO_TEST_DUMPSYS_ROOT\\" \\"$2\\"; fi\\n")
+                    .getBytes(StandardCharsets.UTF_8));
+            if (!dumpsysScript.setExecutable(true)) throw new AssertionError("could not make dumpsys fixture executable");
+            File dumpsysRoot = new File(root, "package_manager_data");
+            if (!dumpsysRoot.mkdirs()) throw new AssertionError("could not create dumpsys data root");
             File prefs = new File(new File(dataRoot, pkg), "shared_prefs");
             File gmsPrefs = new File(gmsRoot, "shared_prefs");
             if (!prefs.mkdirs() || !gmsPrefs.mkdirs()) {
@@ -240,6 +251,42 @@ public final class RootAttributionScannerTest {
                     "sdid=wal-only-sdid-12345678 install_id=wal-only-install-12345678"
                             .getBytes(StandardCharsets.UTF_8));
 
+            // Device Encrypted storage path (/data/user_de/0/<package>).
+            String userDePkg = "com.example.userde";
+            File userDePrefs = new File(new File(userDeRoot, userDePkg), "shared_prefs");
+            if (!userDePrefs.mkdirs()) throw new AssertionError("could not create user_de fixture");
+            Files.write(new File(userDePrefs, "appsflyer-data.xml").toPath(),
+                    "<map><string name=\\"AF_INSTALLATION\\">user-de-af-id-12345678</string></map>"
+                            .getBytes(StandardCharsets.UTF_8));
+            Files.write(new File(userDePrefs, "pref-singular-id.xml").toPath(),
+                    "<map><string name=\\"sdid\\">user-de-sdid-12345678</string></map>"
+                            .getBytes(StandardCharsets.UTF_8));
+            Files.write(new File(userDePrefs, "singular-pref-session.xml").toPath(),
+                    "<map><string name=\\"install_id\\">user-de-install-12345678</string></map>"
+                            .getBytes(StandardCharsets.UTF_8));
+
+            // An app installed under another Android user (/data/user/10/<package>).
+            String otherUserPkg = "com.example.otheruser";
+            File otherUserPrefs = new File(new File(new File(root, "10"), otherUserPkg), "shared_prefs");
+            if (!otherUserPrefs.mkdirs()) throw new AssertionError("could not create alternate-user fixture");
+            Files.write(new File(otherUserPrefs, "pref-singular-id.xml").toPath(),
+                    "<map><string name=\\"singular-id\\">other-user-sdid-12345678</string></map>"
+                            .getBytes(StandardCharsets.UTF_8));
+            Files.write(new File(otherUserPrefs, "singular-pref-session.xml").toPath(),
+                    "<map><string name=\\"install_id\\">other-user-install-12345678</string></map>"
+                            .getBytes(StandardCharsets.UTF_8));
+
+            // A package whose authoritative dataDir is supplied only by dumpsys package.
+            String dumpsysPkg = "com.example.pkgmanager";
+            File dumpsysPrefs = new File(new File(dumpsysRoot, dumpsysPkg), "shared_prefs");
+            if (!dumpsysPrefs.mkdirs()) throw new AssertionError("could not create PackageManager dataDir fixture");
+            Files.write(new File(dumpsysPrefs, "pref-singular-id.xml").toPath(),
+                    "<map><string name=\\"sdid\\">pkgmanager-sdid-12345678</string></map>"
+                            .getBytes(StandardCharsets.UTF_8));
+            Files.write(new File(dumpsysPrefs, "singular-pref-session.xml").toPath(),
+                    "<map><string name=\\"install_id\\">pkgmanager-install-12345678</string></map>"
+                            .getBytes(StandardCharsets.UTF_8));
+
             // Bounded files/ and singular* event-queue database fallbacks.
             String deepPkg = "com.example.deep";
             File deepFiles = new File(new File(dataRoot, deepPkg), "files");
@@ -257,20 +304,20 @@ public final class RootAttributionScannerTest {
             Files.write(noBackup.toPath(), "singular.sdid=no-backup-sdid-12345678".getBytes(StandardCharsets.UTF_8));
 
             List<String> packages = Arrays.asList(pkg, rawPkg, backupPkg, singularPkg, deepPkg,
-                    jsonPrefsPkg, nestedPkg, typedPkg, extensionlessPkg, noBackupPkg, walPkg);
+                    jsonPrefsPkg, nestedPkg, typedPkg, extensionlessPkg, noBackupPkg, walPkg,
+                    userDePkg, otherUserPkg, dumpsysPkg);
             String command = RootAttributionScanner.buildCommandForPaths(
                     packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
                     ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
                     secureSettings.getAbsolutePath(), false);
-            Process process = new ProcessBuilder("sh", "-c", command)
-                    .redirectErrorStream(true).start();
+            Process process = fixtureShell(command, fakeBin, dumpsysRoot);
             byte[] bytes = process.getInputStream().readAllBytes();
             int exit = process.waitFor();
             String output = new String(bytes, StandardCharsets.UTF_8);
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(output, exit);
 
             check(report.rootAvailable, "fixture scan should pass without the production UID guard");
-            check(report.scannedPackages == 11, "all fixture app data directories should be counted");
+            check(report.scannedPackages == 14, "all fixture app data directories should be counted");
             check(gaid.equals(report.deviceGaid), "device GAID should be read from GMS adid_settings.xml");
 
             Map<String, String> records = report.recordsByPackage.get(pkg);
@@ -310,6 +357,18 @@ public final class RootAttributionScannerTest {
             if (!report.recordsByPackage.containsKey(jsonPrefsPkg)) {
                 System.out.println("JSON_PREF_DIAGNOSTIC_OUTPUT: " + output);
             }
+            Map<String, String> userDeRecords = report.recordsByPackage.get(userDePkg);
+            check(userDeRecords != null
+                            && "user-de-af-id-12345678".equals(
+                                    SelectionExport.appsFlyerId(userDeRecords.get(Provider.APPSFLYER))),
+                    "AppsFlyer must inspect Device Encrypted storage");
+            assertSingular(report, userDePkg, "user-de-sdid-12345678", "user-de-install-12345678",
+                    "Singular must inspect Device Encrypted storage");
+            assertSingular(report, otherUserPkg, "other-user-sdid-12345678",
+                    "other-user-install-12345678", "all active Android user data roots must be searched");
+            assertSingular(report, dumpsysPkg, "pkgmanager-sdid-12345678",
+                    "pkgmanager-install-12345678", "PackageManager dumpsys dataDir must be used as a fallback");
+
             assertSingular(report, jsonPrefsPkg, "json-pref-sdid-12345678", "json-pref-install-12345678",
                     "JSON stored in a generic XML string must be decoded");
             assertSingular(report, nestedPkg, "nested-json-sdid-12345678", "123456789012345678",
@@ -335,8 +394,7 @@ public final class RootAttributionScannerTest {
                     secureSettings.getAbsolutePath(), false, Provider.SINGULAR, false);
             check(!fastSingularCommand.contains("grep_key_value \"$datadir\""),
                     "fast Singular scan must not walk files/no_backup/database fallback trees");
-            Process fastSingularProcess = new ProcessBuilder("sh", "-c", fastSingularCommand)
-                    .redirectErrorStream(true).start();
+            Process fastSingularProcess = fixtureShell(fastSingularCommand, fakeBin, dumpsysRoot);
             String fastSingularOutput = new String(
                     fastSingularProcess.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             RootAttributionScanner.Report fastSingular = RootAttributionScanner.parseOutput(
@@ -355,8 +413,7 @@ public final class RootAttributionScannerTest {
                     packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
                     ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
                     secureSettings.getAbsolutePath(), false, Provider.APPSFLYER);
-            Process appsFlyerOnlyProcess = new ProcessBuilder("sh", "-c", appsFlyerOnlyCommand)
-                    .redirectErrorStream(true).start();
+            Process appsFlyerOnlyProcess = fixtureShell(appsFlyerOnlyCommand, fakeBin, dumpsysRoot);
             String appsFlyerOnlyOutput = new String(
                     appsFlyerOnlyProcess.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             RootAttributionScanner.Report appsFlyerOnly = RootAttributionScanner.parseOutput(
@@ -371,8 +428,7 @@ public final class RootAttributionScannerTest {
                     packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
                     ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
                     secureSettings.getAbsolutePath(), false, Provider.SINGULAR);
-            Process singularOnlyProcess = new ProcessBuilder("sh", "-c", singularOnlyCommand)
-                    .redirectErrorStream(true).start();
+            Process singularOnlyProcess = fixtureShell(singularOnlyCommand, fakeBin, dumpsysRoot);
             String singularOnlyOutput = new String(
                     singularOnlyProcess.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             RootAttributionScanner.Report singularOnly = RootAttributionScanner.parseOutput(
@@ -388,8 +444,7 @@ public final class RootAttributionScannerTest {
                     userRoot.getAbsolutePath(), ssaid.getAbsolutePath(),
                     gmsRoot.getAbsolutePath(), secureSettings.getAbsolutePath(),
                     false, Provider.ADJUST);
-            Process gaidOnlyProcess = new ProcessBuilder("sh", "-c", gaidOnlyCommand)
-                    .redirectErrorStream(true).start();
+            Process gaidOnlyProcess = fixtureShell(gaidOnlyCommand, fakeBin, dumpsysRoot);
             String gaidOnlyOutput = new String(
                     gaidOnlyProcess.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             RootAttributionScanner.Report gaidOnly = RootAttributionScanner.parseOutput(
@@ -399,6 +454,18 @@ public final class RootAttributionScannerTest {
         } finally {
             deleteTree(root);
         }
+    }
+
+    private static Process fixtureShell(String command, File fakeBin, File dumpsysRoot)
+            throws IOException {
+        ProcessBuilder builder = new ProcessBuilder("sh", "-c", command)
+                .redirectErrorStream(true);
+        Map<String, String> environment = builder.environment();
+        String systemPath = environment.get("PATH");
+        environment.put("PATH", fakeBin.getAbsolutePath() + File.pathSeparator
+                + (systemPath == null ? "" : systemPath));
+        environment.put("RENZO_TEST_DUMPSYS_ROOT", dumpsysRoot.getAbsolutePath());
+        return builder.start();
     }
 
     private static void assertSingular(RootAttributionScanner.Report report, String pkg,
