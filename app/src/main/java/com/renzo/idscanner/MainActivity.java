@@ -1035,6 +1035,13 @@ public class MainActivity extends Activity {
 
     private void checkRootAccess() {
         if (rootCheckInProgress || checkRootButton == null) return;
+        // Invalidate an older selection immediately; after the user approves Root, only
+        // the app currently selected in the grid is re-read.
+        selectionGeneration++;
+        Future<?> previousSelection = activeSelectionTask;
+        if (previousSelection != null) previousSelection.cancel(true);
+        activeSelectionTask = null;
+
         rootCheckInProgress = true;
         checkRootButton.setEnabled(false);
         checkRootButton.setText("CHECKING…");
@@ -1049,10 +1056,14 @@ public class MainActivity extends Activity {
                 if (hasRoot) {
                     state.edit().putBoolean(ROOT_VERIFIED, true).apply();
                     checkRootButton.setVisibility(View.GONE);
-                    scanStatus.setText("ROOT READY  •  SELECT AN APP TO SCAN");
-                    // A newly granted Root permission triggers a single batch sweep
-                    // for every installed app, not a scan of only the currently selected tile.
-                    scanProvidersForAllApps(new ArrayList<>(items));
+                    Item currentSelection = selectedItem;
+                    if (currentSelection != null) {
+                        scanStatus.setText("ROOT READY • REFRESHING SELECTED APP");
+                        long requestId = ++selectionGeneration;
+                        startSelectedAppScan(currentSelection, requestId);
+                    } else {
+                        scanStatus.setText("ROOT READY • SELECT AN APP TO SCAN");
+                    }
                 } else {
                     state.edit().putBoolean(ROOT_VERIFIED, false).apply();
                     checkRootButton.setVisibility(View.VISIBLE);
@@ -1436,7 +1447,10 @@ public class MainActivity extends Activity {
 
             // Refresh provider-detection markers, but retain the last valid ID record
             // when this best-effort read cannot find a replacement. A new record overwrites it.
-            for (String pkg : packages) store.clearRootProviders(pkg);
+            // Never erase previously confirmed provider markers when a bounded scan timed out.
+            if (!report.timedOut) {
+                for (String pkg : packages) store.clearRootProviders(pkg);
+            }
             for (Map.Entry<String, Set<String>> entry : report.providersByPackage.entrySet()) {
                 Item item = findInList(loaded, entry.getKey());
                 if (item != null) item.rootProviders = new ArrayList<>(entry.getValue());
@@ -1452,7 +1466,8 @@ public class MainActivity extends Activity {
             }
             return true;
         } catch (IOException | SecurityException e) {
-            lastRootDiagnostic = "ROOT COMMAND ERROR  •  " + e.getClass().getSimpleName().toUpperCase();
+            lastRootDiagnostic = "ROOT COMMAND ERROR • " + e.getClass().getSimpleName().toUpperCase()
+                    + (TextUtils.isEmpty(e.getMessage()) ? "" : " • " + e.getMessage());
             return false;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
