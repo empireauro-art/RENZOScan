@@ -136,8 +136,8 @@ public final class RootAttributionScannerTest {
             if (!fakeBin.mkdirs()) throw new AssertionError("could not create fake command directory");
             File dumpsysScript = new File(fakeBin, "dumpsys");
             Files.write(dumpsysScript.toPath(), ("#!/bin/sh\\n"
-                    + "if [ \\"$2\\" = \\"com.example.pkgmanager\\" ]; then "
-                    + "printf 'dataDir=%s/%s\\\\n' \\"$RENZO_TEST_DUMPSYS_ROOT\\" \\"$2\\"; fi\\n")
+                    + "if [ \"$2\" = \"com.example.pkgmanager\" ]; then "
+                    + "printf 'dataDir=%s/%s\\\\n' \"$RENZO_TEST_DUMPSYS_ROOT\" \"$2\"; fi\\n")
                     .getBytes(StandardCharsets.UTF_8));
             if (!dumpsysScript.setExecutable(true)) throw new AssertionError("could not make dumpsys fixture executable");
             File dumpsysRoot = new File(root, "package_manager_data");
@@ -256,13 +256,13 @@ public final class RootAttributionScannerTest {
             File userDePrefs = new File(new File(userDeRoot, userDePkg), "shared_prefs");
             if (!userDePrefs.mkdirs()) throw new AssertionError("could not create user_de fixture");
             Files.write(new File(userDePrefs, "appsflyer-data.xml").toPath(),
-                    "<map><string name=\\"AF_INSTALLATION\\">user-de-af-id-12345678</string></map>"
+                    "<map><string name=\"AF_INSTALLATION\">user-de-af-id-12345678</string></map>"
                             .getBytes(StandardCharsets.UTF_8));
             Files.write(new File(userDePrefs, "pref-singular-id.xml").toPath(),
-                    "<map><string name=\\"sdid\\">user-de-sdid-12345678</string></map>"
+                    "<map><string name=\"sdid\">user-de-sdid-12345678</string></map>"
                             .getBytes(StandardCharsets.UTF_8));
             Files.write(new File(userDePrefs, "singular-pref-session.xml").toPath(),
-                    "<map><string name=\\"install_id\\">user-de-install-12345678</string></map>"
+                    "<map><string name=\"install_id\">user-de-install-12345678</string></map>"
                             .getBytes(StandardCharsets.UTF_8));
 
             // An app installed under another Android user (/data/user/10/<package>).
@@ -270,10 +270,10 @@ public final class RootAttributionScannerTest {
             File otherUserPrefs = new File(new File(new File(root, "10"), otherUserPkg), "shared_prefs");
             if (!otherUserPrefs.mkdirs()) throw new AssertionError("could not create alternate-user fixture");
             Files.write(new File(otherUserPrefs, "pref-singular-id.xml").toPath(),
-                    "<map><string name=\\"singular-id\\">other-user-sdid-12345678</string></map>"
+                    "<map><string name=\"singular-id\">other-user-sdid-12345678</string></map>"
                             .getBytes(StandardCharsets.UTF_8));
             Files.write(new File(otherUserPrefs, "singular-pref-session.xml").toPath(),
-                    "<map><string name=\\"install_id\\">other-user-install-12345678</string></map>"
+                    "<map><string name=\"install_id\">other-user-install-12345678</string></map>"
                             .getBytes(StandardCharsets.UTF_8));
 
             // A package whose authoritative dataDir is supplied only by dumpsys package.
@@ -281,10 +281,10 @@ public final class RootAttributionScannerTest {
             File dumpsysPrefs = new File(new File(dumpsysRoot, dumpsysPkg), "shared_prefs");
             if (!dumpsysPrefs.mkdirs()) throw new AssertionError("could not create PackageManager dataDir fixture");
             Files.write(new File(dumpsysPrefs, "pref-singular-id.xml").toPath(),
-                    "<map><string name=\\"sdid\\">pkgmanager-sdid-12345678</string></map>"
+                    "<map><string name=\"sdid\">pkgmanager-sdid-12345678</string></map>"
                             .getBytes(StandardCharsets.UTF_8));
             Files.write(new File(dumpsysPrefs, "singular-pref-session.xml").toPath(),
-                    "<map><string name=\\"install_id\\">pkgmanager-install-12345678</string></map>"
+                    "<map><string name=\"install_id\">pkgmanager-install-12345678</string></map>"
                             .getBytes(StandardCharsets.UTF_8));
 
             // Bounded files/ and singular* event-queue database fallbacks.
