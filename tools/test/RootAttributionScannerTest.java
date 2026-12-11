@@ -102,6 +102,20 @@ public final class RootAttributionScannerTest {
                 "AppsFlyer must emit from direct files and only Singular may use conditional fallback");
         check(command.endsWith("exit 0\n"),
                 "the root script must terminate explicitly with exit 0");
+        String fastAppsFlyerCommand = RootAttributionScanner.buildCommand(
+                Arrays.asList("com.example.game"), Provider.APPSFLYER, false);
+        check(fastAppsFlyerCommand.contains("RENZO_FAST_APPSFLYER_OUTPUT")
+                        && !fastAppsFlyerCommand.contains("find ")
+                        && !fastAppsFlyerCommand.contains("grep_key_value()")
+                        && !fastAppsFlyerCommand.contains("RENZO_SINGULAR_FALLBACK"),
+                "AppsFlyer pre-warm and foreground mode must contain only direct reads");
+        String fastSingularCommand = RootAttributionScanner.buildCommand(
+                Arrays.asList("com.example.game"), Provider.SINGULAR, false);
+        check(fastSingularCommand.contains("RENZO_FAST_SINGULAR_OUTPUT")
+                        && !fastSingularCommand.contains("find ")
+                        && !fastSingularCommand.contains("grep_key_value()")
+                        && !fastSingularCommand.contains("RENZO_SINGULAR_FALLBACK"),
+                "temporary Singular mode must use direct SharedPreferences reads only");
 
         check(command.contains("if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi"),
                 "a Singular ID found in a generically named XML file must still mark Singular as detected");
