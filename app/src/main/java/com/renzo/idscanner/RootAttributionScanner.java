@@ -138,11 +138,11 @@ final class RootAttributionScanner {
         }
         StringBuilder sh = new StringBuilder(13000);
         if (enforceRoot) {
-            sh.append("if [ \"$(id -u)\" != \"0\" ]; then echo RENZO_ROOT_DENIED; exit 77; fi\n");
+            sh.append("root_uid=$(id -u 2>&1); if [ \"$root_uid\" != \"0\" ]; then printf 'RENZO_ROOT_DENIED\\t%s\\n' \"$root_uid\"; exit 77; fi\n");
         } else {
-            sh.append("true\n");
+            sh.append("true\\n");
         }
-        sh.append("echo ").append(ROOT_MARKER).append('\n');
+        sh.append("printf '%s\\n' ").append(shellQuote(ROOT_MARKER)).append('\n');
         sh.append("scanned=0\n");
         sh.append("DATA_ROOT=").append(shellQuote(dataRoot)).append('\n');
         sh.append("USER_DATA_ROOT=").append(shellQuote(userDataRoot)).append('\n');
