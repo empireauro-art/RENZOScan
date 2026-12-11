@@ -31,10 +31,11 @@ final class RootAttributionScanner {
                     Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern USER_AGENT =
             Pattern.compile("Mozilla/5\\.0[^\\r\\n<\"]*", Pattern.CASE_INSENSITIVE);
+    private static final Pattern BASE64_TOKEN =
+            Pattern.compile("(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{20,}={0,2}(?![A-Za-z0-9+/=_-])");
     private static final long SCAN_TIMEOUT_MS = 3000L;
-    private static final long DEEP_SCAN_TIMEOUT_MS = 15000L;
-    private static final long DEEP_FILE_LIMIT_BYTES = 131072L;
-    private static final int DEEP_FILE_LIMIT = 20;
+    private static final long DEEP_SCAN_TIMEOUT_MS = 45000L;
+    private static final long DEEP_FILE_LIMIT_BYTES = 4L * 1024L * 1024L;
     private static final String ROOT_MARKER = "RENZO_ROOT_OK";
     private static final String FILE_BEGIN = "RENZO_FILE_BEGIN";
     private static final String FILE_BASE64_BEGIN = "RENZO_FILE_BASE64_BEGIN";
@@ -251,8 +252,8 @@ final class RootAttributionScanner {
                     .append("done; done; done; ");
         }
 
-        // Expensive discovery is opt-in and scoped to the selected app only.
-        // The fast path above remains a short list of direct cat calls.
+        // Exhaustive discovery is opt-in and scoped to the selected package only.
+        // Every regular file up to 4 MiB is examined; no arbitrary file-count ceiling.
         if (deepScan && !packages.isEmpty()
                 && (Provider.APPSFLYER.equals(provider) || Provider.SINGULAR.equals(provider)
                 || "all".equals(provider))) {
@@ -263,19 +264,16 @@ final class RootAttributionScanner {
                 if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
             }
             command.append("; do d=\"$base/$pkg\"; [ -d \"$d\" ] || continue; ")
-                    .append("count=0; find \"$d/shared_prefs\" \"$d/files\" \"$d/no_backup\" ")
-                    .append("\"$d/databases\" \"$d/cache\" -maxdepth 2 -type f 2>/dev/null | ")
-                    .append("while IFS= read -r f; do count=$((count+1)); ")
-                    .append("[ \"$count\" -le ").append(DEEP_FILE_LIMIT).append(" ] || break; ")
+                    .append("find \"$d/shared_prefs\" \"$d/files\" \"$d/no_backup\" ")
+                    .append("\"$d/databases\" \"$d/cache\" -maxdepth 3 -type f 2>/dev/null | ")
+                    .append("while IFS= read -r f; do ")
                     .append("size=$(wc -c < \"$f\" 2>/dev/null | tr -d '[:space:]'); ")
                     .append("case \"$size\" in ''|*[!0-9]*) continue ;; esac; ")
                     .append("[ \"$size\" -le ").append(DEEP_FILE_LIMIT_BYTES).append(" ] || continue; ")
                     .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
                     .append("case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
                     .append("if command -v sqlite3 >/dev/null 2>&1; then ")
-                    .append("dump=$(sqlite3 -readonly \"$f\" .dump 2>/dev/null); dump_status=$?; ")
-                    .append("if [ \"$dump_status\" = 0 ] && [ -n \"$dump\" ]; then ")
-                    .append("printf '%s\\n' \"$dump\"; else cat \"$f\" 2>/dev/null; fi; ")
+                    .append("sqlite3 -readonly \"$f\" .dump 2>/dev/null || cat \"$f\" 2>/dev/null; ")
                     .append("else cat \"$f\" 2>/dev/null; fi ;; ")
                     .append("*) cat \"$f\" 2>/dev/null ;; esac; ")
                     .append("printf '\\n").append(FILE_END).append("\\n'; ")
@@ -492,13 +490,14 @@ final class RootAttributionScanner {
             if (hasSingularStorage) {
                 addProvider(providers, pkg, Provider.SINGULAR);
                 String sdid = firstSingularValue(files,
-                        new String[]{"sdid", "singular-id", "singular_device_id",
-                                "singularDeviceId", "singular_sdid", "singular.sdid",
-                                "singular_id", "singularId", "device_id"});
+                        new String[]{"sdid", "singular-id", "singular_id",
+                                "singular_device_id", "singularDeviceId", "singular_sdid",
+                                "singular.sdid", "device_id"});
                 String installId = firstSingularValue(files,
-                        new String[]{"install_id", "singular_install_id", "singularInstallId",
-                                "installId", "siid", "first_install_id", "singular.install_id",
-                                "singular_installation_id", "installation_id"});
+                        new String[]{"install_id", "singular_install_id", "singular-install-id",
+                                "singularInstallId", "installId", "siid", "first_install_id",
+                                "singular.install_id", "singular_first_install_id",
+                                "install_receipt_id", "attribution_install_id"});
                 String singularGaid = firstValidValue(files,
                         new String[]{"aifa", "gaid", "advertising_id", "google_aid"},
                         SingularValueValidator::isValidGaid);
@@ -741,6 +740,8 @@ final class RootAttributionScanner {
             char c = encoded.charAt(i);
             if (c == '=') break;
             if (Character.isWhitespace(c)) continue;
+            if (c == '-') c = '+';
+            if (c == '_') c = '/';
             int value = alphabet.indexOf(c);
             if (value < 0) return null;
             buffer = (buffer << 6) | value;
@@ -792,21 +793,64 @@ final class RootAttributionScanner {
                 String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
                 String content = decodeUrlEncoded(decodeXml(entry.getValue()));
                 if (!isSingularSearchSource(path, content)) continue;
-                if ("device_id".equals(key) && !path.contains("singular")) continue;
-                String candidate = extractValue(content, key);
+                if ("device_id".equals(key) && !hasExplicitSingularContext(path, content)) continue;
+
+                String candidate = extractSingularCandidate(content, key);
                 if (SingularValueValidator.isValidIdentifier(candidate)) return candidate.trim();
+
+                Matcher encoded = BASE64_TOKEN.matcher(content);
+                while (encoded.find()) {
+                    String decoded = decodeBase64Text(encoded.group());
+                    if (decoded == null) continue;
+                    decoded = decodeUrlEncoded(decodeXml(decoded));
+                    candidate = extractSingularCandidate(decoded, key);
+                    if (SingularValueValidator.isValidIdentifier(candidate)) return candidate.trim();
+                }
             }
         }
         return null;
     }
 
+    private static String extractSingularCandidate(String content, String key) {
+        String raw = extractValue(content, key);
+        if (raw == null) return null;
+        String decoded = decodeBase64Text(raw);
+        if (SingularValueValidator.isValidIdentifier(decoded)) return decoded.trim();
+        return SingularValueValidator.isValidIdentifier(raw) ? raw.trim() : null;
+    }
+
+    private static String decodeBase64Text(String value) {
+        if (value == null) return null;
+        String token = value.trim();
+        if (token.length() < 12 || !token.matches("[A-Za-z0-9+/_=-]{12,}")) return null;
+        byte[] bytes = decodeBase64Payload(token.replace('-', '+').replace('_', '/'));
+        if (bytes == null || bytes.length == 0) return null;
+        String decoded = new String(bytes, StandardCharsets.UTF_8).trim();
+        if (decoded.isEmpty()) return null;
+        int printable = 0;
+        for (int i = 0; i < decoded.length(); i++) {
+            char c = decoded.charAt(i);
+            if (c == '\n' || c == '\r' || c == '\t' || c >= 0x20) printable++;
+        }
+        return printable * 100 >= decoded.length() * 85 ? decoded : null;
+    }
+
     private static boolean isSingularSearchSource(String path, String content) {
         String lower = content == null ? "" : content.toLowerCase(java.util.Locale.ROOT);
-        if (path.contains("singular") || path.contains("playerprefs")) return true;
-        if (lower.contains("singular") || lower.contains("sdid")
-                || lower.contains("singular_id") || lower.contains("singular-id")) return true;
-        // A deep scan is only offered for a package whose APK already contains Singular.
-        return lower.contains("install_id") || lower.contains("installation_id");
+        if (path.contains("singular") || path.contains("playerprefs")
+                || path.contains("/databases/") || path.contains("/files/")
+                || path.contains("/no_backup/") || path.contains("/cache/")) return true;
+        return lower.contains("singular") || lower.contains("sdid")
+                || lower.contains("singular_id") || lower.contains("singular-id")
+                || lower.contains("install_id") || lower.contains("installation_id")
+                || lower.contains("install_receipt_id") || lower.contains("attribution_install_id");
+    }
+
+    private static boolean hasExplicitSingularContext(String path, String content) {
+        String lower = content == null ? "" : content.toLowerCase(java.util.Locale.ROOT);
+        return path.contains("singular") || lower.contains("singular")
+                || lower.contains("sdid") || lower.contains("singular_id")
+                || lower.contains("singular-id");
     }
 
     private static boolean looksSingularPayload(String path, String content) {

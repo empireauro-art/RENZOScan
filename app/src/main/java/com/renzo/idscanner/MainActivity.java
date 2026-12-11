@@ -1579,7 +1579,8 @@ public class MainActivity extends Activity {
             if (Provider.ADJUST.equals(provider) || !needsDeepProviderFallback(
                     selectedItem.pkg, provider)) continue;
             TextView action = new TextView(this);
-            action.setText("⌕  DEEP SCAN • " + Provider.displayName(provider).toUpperCase());
+            action.setText("⌕  SEARCH " + Provider.displayName(provider).toUpperCase()
+                    + " IDS • DEEP SCAN");
             action.setTextColor(0xFFFFD86B);
             action.setTextSize(9.5f);
             action.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -1642,12 +1643,13 @@ public class MainActivity extends Activity {
                     renderSelection();
                     updateTileVisuals();
                 }
+                String providerLabel = Provider.displayName(provider).toUpperCase();
                 if (!succeeded) {
-                    scanStatus.setText("DEEP SCAN FAILED • " + lastRootDiagnostic);
+                    scanStatus.setText(providerLabel + " • DEEP SCAN FAILED");
                 } else if (activeHasMissingFields(target.pkg, provider)) {
-                    scanStatus.setText("SCAN FINISHED • SOME IDS NOT STORED");
+                    scanStatus.setText(providerLabel + " • SOME IDS NOT FOUND");
                 } else {
-                    scanStatus.setText("IDS EXTRACTED • " + Provider.displayName(provider).toUpperCase());
+                    scanStatus.setText(providerLabel + " • READY");
                 }
                 renderDeepScanActions();
                 resumeBackgroundPrewarm();
@@ -1913,7 +1915,7 @@ public class MainActivity extends Activity {
     /** Providers with an actual stored identifier; DEX signatures alone are not active. */
     private List<String> availableProviders(Item item) {
         if (item == null) return Collections.emptyList();
-        return ProviderResolver.activeProviders(item.detectedProviders, item.rootProviders,
+        return ProviderResolver.displayProviders(item.detectedProviders, item.rootProviders,
                 store.getForPackage(item.pkg), gaidValue);
     }
 
@@ -2212,7 +2214,7 @@ public class MainActivity extends Activity {
         }
         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         clipboard.setPrimaryClip(ClipData.newPlainText(label, value));
-        Toast.makeText(this, label + " copied", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Copied!", Toast.LENGTH_SHORT).show();
     }
 
     private Drawable glassDrawable(boolean strong) {

@@ -24,7 +24,7 @@ final class RootShellExecutor {
         }
     }
 
-    private static final int MAX_CAPTURE_CHARS = 4 * 1024 * 1024;
+    private static final int MAX_CAPTURE_CHARS = 32 * 1024 * 1024;
 
     private RootShellExecutor() {}
 

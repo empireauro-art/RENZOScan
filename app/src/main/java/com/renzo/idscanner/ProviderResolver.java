@@ -5,7 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
-/** Separates SDK signatures (candidates) from providers with usable extracted IDs (active). */
+/** Keeps first-party attribution SDKs primary when secondary SDKs are also bundled. */
 final class ProviderResolver {
     private ProviderResolver() {}
 
@@ -24,12 +24,29 @@ final class ProviderResolver {
         return new ArrayList<>(result);
     }
 
+    /** UI identity providers. Adjust is secondary whenever Singular or AppsFlyer is bundled. */
+    static List<String> displayProviders(List<String> detected, List<String> rootProviders,
+                                         Map<String, String> records, String deviceGaid) {
+        List<String> possible = candidates(detected, rootProviders);
+        List<String> firstParty = new ArrayList<>();
+        if (possible.contains(Provider.SINGULAR)) firstParty.add(Provider.SINGULAR);
+        if (possible.contains(Provider.APPSFLYER)) firstParty.add(Provider.APPSFLYER);
+        if (!firstParty.isEmpty()) return firstParty;
+        if (possible.contains(Provider.ADJUST)) {
+            return java.util.Collections.singletonList(Provider.ADJUST);
+        }
+        return java.util.Collections.emptyList();
+    }
+
     static List<String> activeProviders(List<String> detected, List<String> rootProviders,
                                         Map<String, String> records, String deviceGaid) {
         List<String> possible = candidates(detected, rootProviders);
+        boolean hasFirstParty = possible.contains(Provider.SINGULAR)
+                || possible.contains(Provider.APPSFLYER);
         List<String> active = new ArrayList<>();
         for (String provider : Provider.ORDERED) {
             if (!possible.contains(provider)) continue;
+            if (Provider.ADJUST.equals(provider) && hasFirstParty) continue;
             String record = records == null ? null : records.get(provider);
             if (hasUsableIdentifier(provider, record)
                     || (Provider.ADJUST.equals(provider)
@@ -47,22 +64,13 @@ final class ProviderResolver {
 
     static String preferred(List<String> detected, List<String> rootProviders,
                             Map<String, String> records, String deviceGaid) {
-        List<String> readableRecords = activeProviders(detected, rootProviders, records, deviceGaid);
-        if (readableRecords.isEmpty()) return null;
-        if (readableRecords.size() == 1) return readableRecords.get(0);
-
-        // A single root-reported provider breaks ties only when it is itself active.
-        if (rootProviders != null && rootProviders.size() == 1
-                && readableRecords.contains(rootProviders.get(0))) {
-            return rootProviders.get(0);
+        List<String> visible = displayProviders(detected, rootProviders, records, deviceGaid);
+        List<String> active = activeProviders(detected, rootProviders, records, deviceGaid);
+        for (String provider : visible) {
+            if (active.contains(provider)) return provider;
         }
-        // Preserve APK detection order when multiple providers have usable values.
-        if (detected != null) {
-            for (String provider : detected) {
-                if (readableRecords.contains(provider)) return provider;
-            }
-        }
-        return readableRecords.get(0);
+        // Keep the detected primary SDK identity visible while deeper extraction is pending.
+        return visible.isEmpty() ? null : visible.get(0);
     }
 
     static boolean hasUsableIdentifier(String provider, String record) {
