@@ -23,7 +23,8 @@ public final class ProviderResolverTest {
                 "AppsFlyer disk evidence must select AppsFlyer");
 
         records.clear();
-        List<String> detected = Arrays.asList(Provider.APPSFLYER, Provider.ADJUST, Provider.SINGULAR);
+        // Ranked order emitted by SdkScanner for this fixture (strong Singular first).
+        List<String> detected = Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER, Provider.ADJUST);
         check(ProviderResolver.displayProviders(detected, Collections.singletonList(Provider.SINGULAR),
                         records, "55062214-6f9f-47ca-8740-222d6a6e12bb")
                         .equals(Collections.singletonList(Provider.SINGULAR)),
