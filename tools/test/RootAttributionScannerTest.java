@@ -17,6 +17,8 @@ public final class RootAttributionScannerTest {
         testBinarySsaidUsesAbx2XmlWhenAvailable();
         testDeepScanDiscoversSingularInstallId();
         testSingularBase64Payload();
+        testAppBinaryXmlSingularValues();
+        testAdjustArtifactsAreDetectedWithoutFirstPartyIds();
         System.out.println("RootAttributionScannerTest: OK");
     }
 
@@ -372,6 +374,85 @@ public final class RootAttributionScannerTest {
         }
     }
 
+
+    private static void testAppBinaryXmlSingularValues() throws Exception {
+        File root = Files.createTempDirectory("renzo-singular-abx").toFile();
+        try {
+            String pkg = "com.example.abxgame";
+            File prefs = new File(new File(new File(root, "data"), pkg), "shared_prefs");
+            check(prefs.mkdirs(), "ABX app shared preferences should be created");
+            String sdid = "c871ca42-32fe-45e3-9f68-9cb311fd4d2e";
+            String installId = "ad34d8e1-8f11-4d37-bf43-79c873c1d650";
+            Files.write(new File(prefs, "singular-pref-session.xml").toPath(),
+                    createAbxPreferences(sdid, installId));
+            String command = RootAttributionScanner.buildCommandForPaths(
+                    Collections.singletonList(pkg), new File(root, "data").getAbsolutePath(),
+                    new File(root, "user").getAbsolutePath(), new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(), new File(root, "secure.xml").getAbsolutePath(),
+                    false, Provider.SINGULAR, true);
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", command}, 5000L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), Provider.SINGULAR, true);
+            String record = report.recordsByPackage.get(pkg).get(Provider.SINGULAR);
+            check(sdid.equals(SelectionExport.singularSdid(record)), "ABX must decode SDID");
+            check(installId.equals(SelectionExport.singularInstallId(record)), "ABX must decode Install ID");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static byte[] createAbxPreferences(String sdid, String installId) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream output = new DataOutputStream(bytes);
+        java.util.List<String> interned = new java.util.ArrayList<>();
+        output.write(new byte[]{0x41, 0x42, 0x58, 0x00});
+        output.writeByte(0x10);
+        writeAbxStartTag(output, interned, "map");
+        writeAbxStartTag(output, interned, "string");
+        writeAbxStringAttribute(output, interned, "name", "sdid");
+        output.writeByte(0x24); output.writeUTF(sdid);
+        writeAbxEndTag(output, interned, "string");
+        writeAbxStartTag(output, interned, "string");
+        writeAbxStringAttribute(output, interned, "name", "install_id");
+        output.writeByte(0x24); output.writeUTF(installId);
+        writeAbxEndTag(output, interned, "string");
+        writeAbxEndTag(output, interned, "map");
+        output.writeByte(0x11);
+        output.flush();
+        return bytes.toByteArray();
+    }
+
+    private static void testAdjustArtifactsAreDetectedWithoutFirstPartyIds() throws Exception {
+        File root = Files.createTempDirectory("renzo-adjust-storage").toFile();
+        try {
+            String pkg = "com.example.adjustonly";
+            File prefs = new File(new File(new File(root, "data"), pkg), "shared_prefs");
+            check(prefs.mkdirs(), "Adjust shared preferences should be created");
+            write(new File(prefs, "AdjustIoActivityState.xml"),
+                    "<map><string name=\\"trackerEnabled\\">true</string></map>");
+            String command = RootAttributionScanner.buildCommandForPaths(
+                    Collections.singletonList(pkg), new File(root, "data").getAbsolutePath(),
+                    new File(root, "user").getAbsolutePath(), new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(), new File(root, "secure.xml").getAbsolutePath(),
+                    false, "all", false);
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", command}, 5000L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), "all", false);
+            check(report.providersByPackage.get(pkg).contains(Provider.ADJUST),
+                    "Adjust app-private files must identify Adjust without DEX signatures");
+            check(!report.providersByPackage.get(pkg).contains(Provider.APPSFLYER)
+                            && !report.providersByPackage.get(pkg).contains(Provider.SINGULAR),
+                    "Adjust-only storage must not be mislabeled as first-party providers");
+        } finally {
+            deleteTree(root);
+        }
+    }
 
     private static byte[] createAbxSsaid(String packageName, String ssaid) throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();

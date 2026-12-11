@@ -1354,9 +1354,9 @@ public class MainActivity extends Activity {
                 rootScanAttempted = true;
                 Item scanTarget = new Item();
                 scanTarget.pkg = packageName;
-                List<String> packagesToRead = Provider.ADJUST.equals(providerToRead)
-                        ? Collections.emptyList() : Collections.singletonList(packageName);
-                String scanProvider = TextUtils.isEmpty(providerToRead) ? "all" : providerToRead;
+                List<String> packagesToRead = Collections.singletonList(packageName);
+                // Inspect all known fast paths once; actual app-private artifacts decide identity.
+                String scanProvider = "all";
 
                 // Read only direct provider preferences here. Singular deep-file research is deferred.
                 rootScanSucceeded = runRootExtraction(
@@ -1574,38 +1574,51 @@ public class MainActivity extends Activity {
             deepScanRow.setVisibility(View.GONE);
             return;
         }
-        List<String> candidates = candidateProviders(selectedItem);
-        for (String provider : candidates) {
-            if (Provider.ADJUST.equals(provider) || !needsDeepProviderFallback(
-                    selectedItem.pkg, provider)) continue;
-            TextView action = new TextView(this);
-            action.setText("⌕  SEARCH " + Provider.displayName(provider).toUpperCase()
-                    + " IDS • DEEP SCAN");
-            action.setTextColor(0xFFFFD86B);
-            action.setTextSize(9.5f);
-            action.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            action.setGravity(Gravity.CENTER);
-            action.setPadding(dp(10), dp(6), dp(10), dp(6));
-            GradientDrawable shape = new GradientDrawable();
-            shape.setColor(0xFF17140E);
-            shape.setCornerRadius(dp(10));
-            shape.setStroke(dp(1), 0xFF80672F);
-            action.setBackground(new RippleDrawable(
-                    ColorStateList.valueOf(0x44E0BD4F), shape, null));
-            action.setClickable(true);
-            action.setFocusable(true);
-            action.setOnClickListener(v -> startDeepProviderScan(provider));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(30));
-            if (deepScanRow.getChildCount() > 0) lp.leftMargin = dp(6);
-            deepScanRow.addView(action, lp);
+        String primary = preferredProvider(selectedItem);
+        String actionProvider = null;
+        String actionLabel = null;
+        if (Provider.APPSFLYER.equals(primary) || Provider.SINGULAR.equals(primary)) {
+            if (needsDeepProviderFallback(selectedItem.pkg, primary)) {
+                actionProvider = primary;
+                actionLabel = "فحص عميق لاستخراج معرفات " + Provider.displayName(primary);
+            }
         }
-        deepScanRow.setVisibility(deepScanRow.getChildCount() == 0 ? View.GONE : View.VISIBLE);
+        if (actionProvider == null) {
+            List<String> secondary = ProviderResolver.secondaryCandidates(
+                    selectedItem.detectedProviders, selectedItem.rootProviders, primary);
+            if (!secondary.isEmpty()) {
+                actionProvider = secondary.get(0);
+                actionLabel = "هل تبحث عن معرفات " + Provider.displayName(actionProvider)
+                        + " لهذه اللعبة؟ • فحص";
+            }
+        }
+        if (actionProvider == null) {
+            deepScanRow.setVisibility(View.GONE);
+            return;
+        }
+        final String providerToScan = actionProvider;
+        TextView action = new TextView(this);
+        action.setText("⌕  " + actionLabel);
+        action.setTextColor(0xFFFFD86B);
+        action.setTextSize(10f);
+        action.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        action.setGravity(Gravity.CENTER);
+        action.setPadding(dp(12), dp(7), dp(12), dp(7));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(0xFF17140E);
+        shape.setCornerRadius(dp(10));
+        shape.setStroke(dp(1), 0xFF80672F);
+        action.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44E0BD4F), shape, null));
+        action.setClickable(true);
+        action.setFocusable(true);
+        action.setOnClickListener(v -> startDeepProviderScan(providerToScan));
+        deepScanRow.addView(action, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+        deepScanRow.setVisibility(View.VISIBLE);
     }
 
     private void startDeepProviderScan(String provider) {
-        if (selectedItem == null || !Provider.isSupported(provider)
-                || Provider.ADJUST.equals(provider)) return;
+        if (selectedItem == null || !Provider.isSupported(provider)) return;
         if (!state.getBoolean(ROOT_VERIFIED, false)) {
             if (scanStatus != null) scanStatus.setText("CHECK ROOT BEFORE DEEP SCAN");
             return;
@@ -1621,7 +1634,7 @@ public class MainActivity extends Activity {
         renderSelection();
         renderSelectionLoading();
         if (scanStatus != null) {
-            scanStatus.setText("DEEP SCAN RUNNING • " + Provider.displayName(provider).toUpperCase());
+            scanStatus.setText("جارٍ فحص بيانات " + Provider.displayName(provider) + "...");
         }
         activeSelectionTask = selectionWorker.submit(() -> {
             if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
@@ -1643,13 +1656,13 @@ public class MainActivity extends Activity {
                     renderSelection();
                     updateTileVisuals();
                 }
-                String providerLabel = Provider.displayName(provider).toUpperCase();
+                String providerLabel = Provider.displayName(provider);
                 if (!succeeded) {
-                    scanStatus.setText(providerLabel + " • DEEP SCAN FAILED");
+                    scanStatus.setText(providerLabel + " • تعذر إكمال الفحص");
                 } else if (activeHasMissingFields(target.pkg, provider)) {
-                    scanStatus.setText(providerLabel + " • SOME IDS NOT FOUND");
+                    scanStatus.setText(providerLabel + " • لم يتم العثور على كل المعرّفات");
                 } else {
-                    scanStatus.setText(providerLabel + " • READY");
+                    scanStatus.setText(providerLabel + " • جاهز");
                 }
                 renderDeepScanActions();
                 resumeBackgroundPrewarm();

@@ -227,6 +227,13 @@ final class RootAttributionScanner {
             relativeFiles.add("shared_prefs/com.singular.sdk.prefs.xml");
         }
 
+        if (Provider.ADJUST.equals(provider) || "all".equals(provider)) {
+            relativeFiles.add("shared_prefs/AdjustIoActivityState.xml");
+            relativeFiles.add("shared_prefs/AdjustIoPackageQueue.xml");
+            relativeFiles.add("shared_prefs/AdjustAttribution.xml");
+            relativeFiles.add("shared_prefs/adjust.xml");
+        }
+
         StringBuilder command = new StringBuilder(1600);
         if (enforceRoot) {
             command.append("uid=$(id -u 2>/dev/null); ")
@@ -234,6 +241,17 @@ final class RootAttributionScanner {
                     .append("printf 'RENZO_ROOT_DENIED\\t%s\\n' \"$uid\"; exit 77; fi; ");
         }
         command.append("printf '").append(ROOT_MARKER).append("\\n'; ");
+        command.append("emit_app_file() { f=\"$1\"; case \"$f\" in ")
+                .append("*.xml|*.db|*.sqlite|*.sqlite3|*-wal|*-journal|*.bin|*.dat) ")
+                .append("if command -v base64 >/dev/null 2>&1; then ")
+                .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
+                .append("elif command -v od >/dev/null 2>&1; then ")
+                .append("printf '\\n").append(FILE_HEX_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                .append("od -An -v -tx1 \"$f\" 2>/dev/null | tr -d ' \\r\\n'; ")
+                .append("else printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; cat \"$f\" 2>/dev/null; fi ;; ")
+                .append("*) printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; cat \"$f\" 2>/dev/null ;; ")
+                .append("esac; printf '\\n").append(FILE_END).append("\\n'; }\n");
 
         if (!packages.isEmpty() && !relativeFiles.isEmpty()) {
             command.append("for pkg in ");
@@ -246,17 +264,14 @@ final class RootAttributionScanner {
                     .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$pkg\"; for rel in ");
             for (String relative : relativeFiles) command.append(shellQuote(relative)).append(' ');
             command.append("; do f=\"$d/$rel\"; [ -r \"$f\" ] || continue; ")
-                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                    .append("cat \"$f\" 2>/dev/null; ")
-                    .append("printf '\\n").append(FILE_END).append("\\n'; ")
+                    .append("emit_app_file \"$f\"; ")
                     .append("done; done; done; ");
         }
 
-        // Exhaustive discovery is opt-in and scoped to the selected package only.
-        // Every regular file up to 4 MiB is examined; no arbitrary file-count ceiling.
+        // Opt-in scan of the selected app only. Binary XML/DB files are transported losslessly.
         if (deepScan && !packages.isEmpty()
                 && (Provider.APPSFLYER.equals(provider) || Provider.SINGULAR.equals(provider)
-                || "all".equals(provider))) {
+                || Provider.ADJUST.equals(provider) || "all".equals(provider))) {
             command.append("for pkg in ");
             for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
             command.append("; do for base in ");
@@ -270,16 +285,18 @@ final class RootAttributionScanner {
                     .append("size=$(wc -c < \"$f\" 2>/dev/null | tr -d '[:space:]'); ")
                     .append("case \"$size\" in ''|*[!0-9]*) continue ;; esac; ")
                     .append("[ \"$size\" -le ").append(DEEP_FILE_LIMIT_BYTES).append(" ] || continue; ")
-                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
                     .append("case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
                     .append("if command -v sqlite3 >/dev/null 2>&1; then ")
-                    .append("sqlite3 -readonly \"$f\" .dump 2>/dev/null || cat \"$f\" 2>/dev/null; ")
-                    .append("else cat \"$f\" 2>/dev/null; fi ;; ")
-                    .append("*) cat \"$f\" 2>/dev/null ;; esac; ")
+                    .append("dump=\"$(sqlite3 -readonly \"$f\" .dump 2>/dev/null)\"; ")
+                    .append("if [ -n \"$dump\" ]; then ")
+                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                    .append("printf '%s\\n' \"$dump\"; ")
                     .append("printf '\\n").append(FILE_END).append("\\n'; ")
+                    .append("else emit_app_file \"$f\"; fi; ")
+                    .append("else emit_app_file \"$f\"; fi ;; ")
+                    .append("*) emit_app_file \"$f\" ;; esac; ")
                     .append("done; done; done; ");
         }
-
         LinkedHashSet<String> systemFiles = new LinkedHashSet<>();
         if (!Provider.SINGULAR.equals(provider)) {
             if (ssaidFile != null && !ssaidFile.trim().isEmpty()) systemFiles.add(ssaidFile);
@@ -410,14 +427,16 @@ final class RootAttributionScanner {
                 }
                 if (ended) {
                     String value = body.toString();
-                    if (base64File) value = BASE64_PAYLOAD_PREFIX + value;
-                    else if (hexFile) value = HEX_PAYLOAD_PREFIX + value;
                     String pkg = packageForPath(path, packages);
                     if (pkg != null) {
+                        if (base64File) value = decodeAppFilePayload(path, decodeBase64Payload(value));
+                        else if (hexFile) value = decodeAppFilePayload(path, decodeHexPayload(value));
                         appFiles.computeIfAbsent(pkg, ignored -> new LinkedHashMap<>())
-                                .put(path, value);
+                                .put(path, value == null ? "" : value);
                         scannedPackages.add(pkg);
                     } else {
+                        if (base64File) value = BASE64_PAYLOAD_PREFIX + value;
+                        else if (hexFile) value = HEX_PAYLOAD_PREFIX + value;
                         systemFiles.put(path, value);
                     }
                 }
@@ -431,6 +450,7 @@ final class RootAttributionScanner {
 
             boolean hasAppsFlyerStorage = false;
             boolean hasSingularStorage = false;
+            boolean hasAdjustStorage = false;
             for (String path : files.keySet()) {
                 String normalized = normalizePath(path);
                 if (normalized.endsWith("/shared_prefs/appsflyer-data.xml")
@@ -446,19 +466,11 @@ final class RootAttributionScanner {
                         || looksSingularPayload(normalized, files.get(path))) {
                     hasSingularStorage = true;
                 }
-                if (looksAppsFlyerPayload(normalized, files.get(path))) {
-                    hasAppsFlyerStorage = true;
-                }
-            }
-            if (deepScan && Provider.APPSFLYER.equals(requestedProvider) && !files.isEmpty()) {
-                hasAppsFlyerStorage = true;
-            }
-            if (deepScan && Provider.SINGULAR.equals(requestedProvider) && !files.isEmpty()) {
-                hasSingularStorage = true;
+                if (looksAppsFlyerPayload(normalized, files.get(path))) hasAppsFlyerStorage = true;
+                if (looksAdjustStorage(normalized)) hasAdjustStorage = true;
             }
 
-            if (hasAppsFlyerStorage) {
-                addProvider(providers, pkg, Provider.APPSFLYER);
+            if (hasAppsFlyerStorage || (deepScan && Provider.APPSFLYER.equals(requestedProvider))) {
                 String appsFlyerId = firstValidValue(files,
                         new String[]{"AF_INSTALLATION", "uid", "appsflyer_id",
                                 "af_uid", "appsFlyerId", "af_id"},
@@ -478,6 +490,7 @@ final class RootAttributionScanner {
                 String userAgent = readUserAgent(files);
 
                 if (appsFlyerId != null) {
+                    hasAppsFlyerStorage = true;
                     String record = cleanField(appsFlyerId) + "|"
                             + cleanField(cachedAndroidId) + "|"
                             + cleanField(appSsaid) + "|"
@@ -485,10 +498,10 @@ final class RootAttributionScanner {
                     records.computeIfAbsent(pkg, ignored -> new LinkedHashMap<>())
                             .put(Provider.APPSFLYER, record);
                 }
+                if (hasAppsFlyerStorage) addProvider(providers, pkg, Provider.APPSFLYER);
             }
 
-            if (hasSingularStorage) {
-                addProvider(providers, pkg, Provider.SINGULAR);
+            if (hasSingularStorage || (deepScan && Provider.SINGULAR.equals(requestedProvider))) {
                 String sdid = firstSingularValue(files,
                         new String[]{"sdid", "singular-id", "singular_id",
                                 "singular_device_id", "singularDeviceId", "singular_sdid",
@@ -502,11 +515,32 @@ final class RootAttributionScanner {
                         new String[]{"aifa", "gaid", "advertising_id", "google_aid"},
                         SingularValueValidator::isValidGaid);
                 if (sdid != null || installId != null) {
+                    hasSingularStorage = true;
                     String record = cleanField(sdid) + "|" + cleanField(installId)
                             + "|" + cleanField(singularGaid);
                     records.computeIfAbsent(pkg, ignored -> new LinkedHashMap<>())
                             .put(Provider.SINGULAR, record);
                 }
+                if (hasSingularStorage) addProvider(providers, pkg, Provider.SINGULAR);
+            }
+
+            if (hasAdjustStorage && !hasSingularStorage && !hasAppsFlyerStorage) {
+                addProvider(providers, pkg, Provider.ADJUST);
+            }
+        }
+
+        if (deepScan && Provider.SINGULAR.equals(requestedProvider)) {
+            boolean foundSingular = providers.values().stream()
+                    .anyMatch(set -> set.contains(Provider.SINGULAR));
+            if (!foundSingular) {
+                diagnostic = "NO SINGULAR STORAGE FILES ON DISK";
+            } else {
+                boolean hasValues = records.values().stream().anyMatch(map -> {
+                    String record = map.get(Provider.SINGULAR);
+                    return SelectionExport.singularSdid(record) != null
+                            || SelectionExport.singularInstallId(record) != null;
+                });
+                if (!hasValues) diagnostic = "SINGULAR FILES FOUND • NO VALID IDS / POSSIBLY ENCRYPTED";
             }
         }
 
@@ -527,6 +561,120 @@ final class RootAttributionScanner {
         }
         return new Report(root, providers, records, scannedPackages.size(), diagnostic,
                 device, timedOut, commandSucceeded);
+    }
+
+    private static String decodeAppFilePayload(String path, byte[] bytes) {
+        if (bytes == null) return "";
+        if (bytes.length >= 4 && bytes[0] == 0x41 && bytes[1] == 0x42
+                && bytes[2] == 0x58 && bytes[3] == 0x00) {
+            String decoded = decodeAbxKeyValues(bytes);
+            return decoded == null ? "" : decoded;
+        }
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    private static final class AbxElement {
+        final String tag;
+        final Map<String, String> attributes;
+        final StringBuilder text = new StringBuilder();
+        AbxElement(String tag, Map<String, String> attributes) {
+            this.tag = tag;
+            this.attributes = new LinkedHashMap<>(attributes);
+        }
+    }
+
+    /** Converts app ABX SharedPreferences into XML-like key/value text for the common parser. */
+    private static String decodeAbxKeyValues(byte[] bytes) {
+        if (bytes == null || bytes.length < 5 || bytes[0] != 0x41
+                || bytes[1] != 0x42 || bytes[2] != 0x58 || bytes[3] != 0x00) return null;
+        StringBuilder output = new StringBuilder();
+        List<String> interned = new ArrayList<>();
+        List<AbxElement> stack = new ArrayList<>();
+        Map<String, String> pendingAttributes = new LinkedHashMap<>();
+        String pendingTag = null;
+        boolean awaitingAttributes = false;
+        try (DataInputStream input = new DataInputStream(new ByteArrayInputStream(bytes))) {
+            input.skipBytes(4);
+            int tokenCount = 0;
+            while (input.available() > 0 && tokenCount++ < 500000) {
+                int event = input.readUnsignedByte();
+                int token = event & 0x0F;
+                int type = event & 0xF0;
+                if (token != ABX_ATTRIBUTE && awaitingAttributes) {
+                    stack.add(new AbxElement(pendingTag, pendingAttributes));
+                    pendingAttributes.clear();
+                    awaitingAttributes = false;
+                    pendingTag = null;
+                }
+                switch (token) {
+                    case ABX_START_DOCUMENT: break;
+                    case ABX_END_DOCUMENT: return output.length() == 0 ? null : output.toString();
+                    case ABX_START_TAG:
+                        pendingTag = readAbxInternedUtf(input, interned);
+                        if (pendingTag == null) return output.length() == 0 ? null : output.toString();
+                        pendingAttributes.clear();
+                        awaitingAttributes = true;
+                        break;
+                    case ABX_END_TAG: {
+                        String closing = readAbxInternedUtf(input, interned);
+                        if (!stack.isEmpty()) {
+                            AbxElement element = stack.remove(stack.size() - 1);
+                            if (element.tag.equals(closing)) appendAbxEntry(output, element);
+                        }
+                        break;
+                    }
+                    case ABX_ATTRIBUTE: {
+                        if (!awaitingAttributes) return output.length() == 0 ? null : output.toString();
+                        String name = readAbxInternedUtf(input, interned);
+                        if (name == null) return output.length() == 0 ? null : output.toString();
+                        pendingAttributes.put(name, readAbxValue(input, type, interned));
+                        break;
+                    }
+                    case ABX_TEXT:
+                    case ABX_CDATA:
+                    case ABX_IGNORABLE_WHITESPACE: {
+                        String value = readAbxValue(input, type, interned);
+                        if (value != null && !stack.isEmpty()) stack.get(stack.size() - 1).text.append(value);
+                        break;
+                    }
+                    case ABX_PROCESSING_INSTRUCTION:
+                    case ABX_COMMENT:
+                    case ABX_DOCDECL:
+                    case ABX_ENTITY_REF: readAbxValue(input, type, interned); break;
+                    default: return output.length() == 0 ? null : output.toString();
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            return output.length() == 0 ? null : output.toString();
+        }
+        return output.length() == 0 ? null : output.toString();
+    }
+
+    private static void appendAbxEntry(StringBuilder output, AbxElement element) {
+        if (element == null) return;
+        String key = element.attributes.get("name");
+        if (key == null) key = element.attributes.get("key");
+        String value = element.attributes.get("value");
+        if (value == null) value = element.text.toString();
+        if (key != null && value != null && !value.isEmpty()) {
+            output.append("<string name=\"").append(key.replace("&", "&amp;")
+                    .replace("\"", "&quot;")).append("\">")
+                    .append(value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+                    .append("</string>\n").append(key).append('=').append(value).append('\n');
+        }
+        for (Map.Entry<String, String> attribute : element.attributes.entrySet()) {
+            if (attribute.getValue() != null) {
+                output.append(attribute.getKey()).append('=').append(attribute.getValue()).append('\n');
+            }
+        }
+    }
+
+    private static boolean looksAdjustStorage(String path) {
+        String lower = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
+        String name = lower.substring(lower.lastIndexOf('/') + 1);
+        return name.contains("adjustioactivitystate") || name.contains("adjustiopackagequeue")
+                || name.equals("adjustattribution.xml") || name.equals("adjust.xml")
+                || lower.contains("/files/adjust/") || lower.contains("/shared_prefs/adjust");
     }
 
     private static String packageForPath(String path, List<String> packages) {
@@ -696,7 +844,8 @@ final class RootAttributionScanner {
                 int length = input.readUnsignedShort();
                 byte[] value = new byte[length];
                 input.readFully(value);
-                return type == ABX_TYPE_BYTES_HEX ? toHex(value) : null;
+                return type == ABX_TYPE_BYTES_HEX ? toHex(value)
+                        : new String(value, StandardCharsets.UTF_8);
             }
             case ABX_TYPE_INT:
                 return Integer.toString(input.readInt());
