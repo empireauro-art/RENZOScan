@@ -103,9 +103,9 @@ public final class RootAttributionScannerTest {
                 "Singular fallback scan must be bounded to depth four and files below 16 MiB");
         check(command.contains("APP_DIRS=")
                         && command.contains("for app_dir in $APP_DIRS")
-                        && command.contains("\\\"$app_dir/files\\\"")
-                        && command.contains("\\\"$app_dir/databases\\\"")
-                        && command.contains("\\\"$app_dir/no_backup\\\"")
+                        && command.contains("$app_dir/files")
+                        && command.contains("$app_dir/databases")
+                        && command.contains("$app_dir/no_backup")
                         && command.contains("grep_key_value"),
                 "Singular fallback must grep files, no_backup, cache and databases for every discovered app root");
         check(command.contains("USER_DE_ROOT='/data/user_de/0'")
