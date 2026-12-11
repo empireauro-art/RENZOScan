@@ -34,13 +34,12 @@ public final class RootAttributionScannerTest {
                 "/data/data/com.google.android.gms",
                 "/data/system/users/0/settings_secure.xml",
                 true, "all", false);
-        check(command.length() < 3000, "single-app su -c command must remain compact");
+        check(command.length() < 2000,
+                "single-app su -c command must stay below the 2KB argument budget");
         check(command.contains("RENZO_FILE_BASE64_BEGIN")
-                        && command.contains("RENZO_FILE_HEX_BEGIN")
                         && command.contains("RENZO_FILE_END"),
                 "complete app files must be transported losslessly to Java");
-        check(command.contains("emit_app_file") && command.contains("base64")
-                        && command.contains("cat"),
+        check(command.contains("rf(){") && command.contains("base64"),
                 "shell must transport whole files rather than truncated snippets");
         check(command.contains("exit 0"), "command must end explicitly");
         check(!command.contains("grep -aoE") && !command.contains("head -c")
@@ -58,9 +57,9 @@ public final class RootAttributionScannerTest {
                 "/data/data/com.google.android.gms",
                 "/data/system/users/0/settings_secure.xml",
                 true, Provider.SINGULAR, false);
-        check(quick.length() < 3000, "Arrows quick command must remain compact");
+        check(quick.length() < 2000, "Arrows quick command must stay below 2KB");
         check(quick.indexOf("RENZO_ROOT_OK") >= 0
-                        && quick.indexOf("RENZO_ROOT_OK") < quick.indexOf("emit_app_file"),
+                        && quick.indexOf("RENZO_ROOT_OK") < quick.indexOf("rf(){"),
                 "root confirmation must precede selected-file reads");
         check(quick.contains("base64") && !quick.contains("grep -aoE")
                         && !quick.contains("head -c") && !quick.contains("find "),
@@ -75,7 +74,8 @@ public final class RootAttributionScannerTest {
                 "/data/data/com.google.android.gms",
                 "/data/system/users/0/settings_secure.xml",
                 true, Provider.SINGULAR, true);
-        check(deep.length() < 3000, "Arrows deep command must remain compact");
+        System.out.println("Arrows deep su -c length=" + deep.length());
+        check(deep.length() < 2000, "Arrows deep command must stay below 2KB");
         check(deep.contains("4194304") && deep.contains("find ")
                         && deep.contains("databases") && deep.contains("base64"),
                 "deep scan must cover Unity/SQLite trees and use full-file transport");
@@ -339,7 +339,7 @@ public final class RootAttributionScannerTest {
             check(command.contains("4194304") && !command.contains("count=$((count+1))"),
                     "deep scan must keep the 4MB per-file limit without a file-count limit");
             check(command.contains("find " + (char) 34 + "$d/shared_prefs" + (char) 34)
-                            && command.contains("databases") && command.contains("emit_app_file"),
+                            && command.contains("databases") && command.contains("rf(){"),
                     "deep mode must search Unity PlayerPrefs and SQLite using whole-file transport");
             check(command.contains("sqlite3 -readonly") && !command.contains("grep -aoE"),
                     "SQLite must use sqlite dump when available, not regex snippets");
