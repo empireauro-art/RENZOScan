@@ -253,8 +253,8 @@ public final class RootAttributionScannerTest {
             String installId = "1a6f2c9d-8a42-4c31-9d77-3c9d8c6a1b24";
             String encodedPrefs = "%7B%22singular_id%22%3A%22" + sdid + "%22%7D";
             StringBuilder playerPrefs = new StringBuilder(170000)
-                    .append("<map><string name=\\"unity_state\\">")
-                    .append(encodedPrefs).append("</string><string name=\\"noise\\">");
+                    .append("<map><string name=\"unity_state\">")
+                    .append(encodedPrefs).append("</string><string name=\"noise\">");
             for (int i = 0; i < 150000; i++) playerPrefs.append('x');
             playerPrefs.append("</string></map>");
             write(new File(prefs, pkg + ".v2.playerprefs.xml"), playerPrefs.toString());
@@ -269,8 +269,8 @@ public final class RootAttributionScannerTest {
             String sqliteScript = "import sqlite3,sys; "
                     + "db=sqlite3.connect(sys.argv[1]); "
                     + "db.execute('CREATE TABLE singular_events (event_name TEXT, payload TEXT)'); "
-                    + "payload='{\\"event\\":\\"__INSTALL__\\",\\"install_id\\":\\"'+sys.argv[2]"
-                    + "+'\\",\\"sdid\\":\\"'+sys.argv[3]+'\\",\\"filler\\":\\"'+'x'*150000+'\\"}'; "
+                    + "payload='{\"event\":\"__INSTALL__\",\"install_id\":\"'+sys.argv[2]"
+                    + "+'\",\"sdid\":\"'+sys.argv[3]+'\",\"filler\":\"'+'x'*150000+'\"}'; "
                     + "db.execute('INSERT INTO singular_events VALUES (?,?)',('__INSTALL__',payload)); "
                     + "db.commit(); db.close()";
             Process sqlite = new ProcessBuilder("python3", "-c", sqliteScript,
@@ -284,8 +284,8 @@ public final class RootAttributionScannerTest {
                     "SQLite fixture must exceed the old 128KB scan limit");
 
             write(new File(databases, "singular-1.db-wal"),
-                    "{\\"event\\":\\"session_start\\",\\"install_receipt_id\\":\\""
-                            + installId + "\\"}");
+                    "{\"event\":\"session_start\",\"install_receipt_id\":\""
+                            + installId + "\"}");
 
             String command = RootAttributionScanner.buildCommandForPaths(
                     Collections.singletonList(pkg),
@@ -344,11 +344,11 @@ public final class RootAttributionScannerTest {
             File prefs = new File(app, "shared_prefs");
             check(prefs.mkdirs(), "Base64 fixture shared preferences should be created");
             String installId = "2b7d3e41-6f85-4c11-a8a7-12d2b3219c44";
-            String json = "{\\"singular_install_id\\":\\"" + installId + "\\"}";
+            String json = "{\"singular_install_id\":\"" + installId + "\"}";
             String encoded = java.util.Base64.getEncoder().encodeToString(
                     json.getBytes(StandardCharsets.UTF_8));
             write(new File(prefs, "com.singular.sdk.prefs.xml"),
-                    "<map><string name=\\"state\\">" + encoded + "</string></map>");
+                    "<map><string name=\"state\">" + encoded + "</string></map>");
 
             String command = RootAttributionScanner.buildCommandForPaths(
                     Collections.singletonList(pkg),
