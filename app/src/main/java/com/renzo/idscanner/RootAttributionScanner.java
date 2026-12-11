@@ -264,45 +264,46 @@ final class RootAttributionScanner {
             relativeFiles.add("shared_prefs/adjust.xml");
         }
 
-        StringBuilder command = new StringBuilder(1600);
+        StringBuilder command = new StringBuilder(1500);
         if (enforceRoot) {
-            command.append("uid=$(id -u 2>/dev/null); ")
-                    .append("if [ \"$uid\" != \"0\" ]; then ")
-                    .append("printf 'RENZO_ROOT_DENIED\\t%s\\n' \"$uid\"; exit 77; fi; ");
+            command.append("if [ \"$(id -u 2>/dev/null)\" != 0 ]; then ")
+                    .append("printf 'RENZO_ROOT_DENIED\\n'; exit 77; fi; ");
         }
-        command.append("printf '").append(ROOT_MARKER).append("\\n'; ");
-        command.append("emit_app_file() { f=\"$1\"; ")
-                .append("if command -v base64 >/dev/null 2>&1; then ")
+        command.append("printf '").append(ROOT_MARKER).append("\\n'; ")
+                .append("rf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
                 .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
                 .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
-                .append("elif command -v od >/dev/null 2>&1; then ")
-                .append("printf '\\n").append(FILE_HEX_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                .append("od -An -v -tx1 \"$f\" 2>/dev/null | tr -d ' \\r\\n'; ")
-                .append("else printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                .append("cat \"$f\" 2>/dev/null; fi; ")
                 .append("printf '\\n").append(FILE_END).append("\\n'; }\n");
 
         if (!packages.isEmpty() && !relativeFiles.isEmpty()) {
-            command.append("for pkg in ");
+            command.append("for p in ");
             for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
-            command.append("; do for base in ");
+            command.append("; do for b in ");
             for (String base : appBases) {
                 if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
             }
-            command.append("; do d=\"$base/$pkg\"; [ -d \"$d\" ] || continue; ")
-                    .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$pkg\"; for rel in ");
+            command.append("; do d=\"$b/$p\"; [ -d \"$d\" ] || continue; ")
+                    .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; for r in ");
             for (String relative : relativeFiles) command.append(shellQuote(relative)).append(' ');
-            command.append("; do f=\"$d/$rel\"; [ -r \"$f\" ] || continue; ")
-                    .append("emit_app_file \"$f\"; ")
-                    .append("done; done; done; ");
+            command.append("; do rf \"$d/$r\"; done; done; done; ");
         }
 
-        // Opt-in scan of the selected app only. Binary XML/DB files are transported losslessly.
-        if (deepScan && !packages.isEmpty()
-                && (Provider.APPSFLYER.equals(provider) || Provider.SINGULAR.equals(provider)
-                || Provider.ADJUST.equals(provider) || "all".equals(provider))) {
-            command.append("for pkg in ");
-            for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
+        LinkedHashSet<String> systemFiles = new LinkedHashSet<>();
+        if (!Provider.SINGULAR.equals(provider) && ssaidFile != null
+                && !ssaidFile.trim().isEmpty()) systemFiles.add(ssaidFile);
+        if (!Provider.APPSFLYER.equals(provider) || Provider.ADJUST.equals(provider)
+                || "all".equals(provider)) {
+            String gmsRoot = trimTrailingSlash(gmsDataRoot);
+            if (!gmsRoot.isEmpty()) systemFiles.add(gmsRoot + "/shared_prefs/adid_settings.xml");
+            systemFiles.add("/data/user/0/com.google.android.gms/shared_prefs/adid_settings.xml");
+        }
+
+        if (deepScan && !packages.isEmpty()) {
+            command.append("ed(){ f=\"$1\"; case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
+                    .append("if command -v sqlite3 >/dev/null 2>&1; then x=$(sqlite3 -readonly \"$f\" .dump 2>/dev/null); ")
+                    .append("if [ -n \"$x\" ]; then printf '\\n").append(FILE_BEGIN)
+                    .append("\\t%s\\n' \"$f\"; printf '%s\\n' \"$x\"; ")
+                    .append("printf '\\n").append(FILE_END).append("\\n'; return; fi; fi ;; esac; rf \"$f\"; }\n");
             LinkedHashSet<String> deepBases = new LinkedHashSet<>(appBases);
             if (externalAppDataRoots != null) {
                 for (String externalRoot : externalAppDataRoots) {
@@ -311,60 +312,23 @@ final class RootAttributionScanner {
                     }
                 }
             }
-            command.append("; do for base in ");
+            command.append("for p in ");
+            for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
+            command.append("; do for b in ");
             for (String base : deepBases) {
                 if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
             }
-            command.append("; do d=\"$base/$pkg\"; [ -d \"$d\" ] || continue; ")
+            command.append("; do d=\"$b/$p\"; [ -d \"$d\" ] || continue; ")
                     .append("find \"$d/shared_prefs\" \"$d/files\" \"$d/no_backup\" ")
-                    .append("\"$d/databases\" \"$d/cache\" -type f 2>/dev/null | ")
-                    .append("while IFS= read -r f; do ")
-                    .append("size=$(wc -c < \"$f\" 2>/dev/null | tr -d '[:space:]'); ")
-                    .append("case \"$size\" in ''|*[!0-9]*) continue ;; esac; ")
-                    .append("[ \"$size\" -le ").append(DEEP_FILE_LIMIT_BYTES).append(" ] || continue; ")
-                    .append("case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
-                    .append("if command -v sqlite3 >/dev/null 2>&1; then ")
-                    .append("dump=\"$(sqlite3 -readonly \"$f\" .dump 2>/dev/null)\"; ")
-                    .append("if [ -n \"$dump\" ]; then ")
-                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                    .append("printf '%s\\n' \"$dump\"; ")
-                    .append("printf '\\n").append(FILE_END).append("\\n'; ")
-                    .append("else emit_app_file \"$f\"; fi; ")
-                    .append("else emit_app_file \"$f\"; fi ;; ")
-                    .append("*) emit_app_file \"$f\" ;; esac; ")
-                    .append("done; done; done; ");
-        }
-        LinkedHashSet<String> systemFiles = new LinkedHashSet<>();
-        if (!Provider.SINGULAR.equals(provider)) {
-            if (ssaidFile != null && !ssaidFile.trim().isEmpty()) systemFiles.add(ssaidFile);
-        }
-        if (!Provider.APPSFLYER.equals(provider) || Provider.ADJUST.equals(provider)
-                || "all".equals(provider)) {
-            String gmsRoot = trimTrailingSlash(gmsDataRoot);
-            if (!gmsRoot.isEmpty()) {
-                systemFiles.add(gmsRoot + "/shared_prefs/adid_settings.xml");
-            }
-            systemFiles.add("/data/user/0/com.google.android.gms/shared_prefs/adid_settings.xml");
+                    .append("\"$d/databases\" \"$d/cache\" -type f -size -")
+                    .append(DEEP_FILE_LIMIT_BYTES).append("c 2>/dev/null | ")
+                    .append("while IFS= read -r f; do ed \"$f\"; done; done; done; ");
         }
 
-        command.append("emit_encoded_ssaid() { f=\"$1\"; ")
-                .append("if command -v base64 >/dev/null 2>&1; then ")
-                .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
-                .append("elif command -v od >/dev/null 2>&1; then ")
-                .append("printf '\\n").append(FILE_HEX_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                .append("od -An -v -tx1 \"$f\" 2>/dev/null | tr -d ' \\r\\n'; ")
-                .append("else printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                .append("cat \"$f\" 2>/dev/null; fi; ")
-                .append("printf '\\n").append(FILE_END).append("\\n'; }\n");
         if (!systemFiles.isEmpty()) {
             command.append("for f in ");
-            for (String path : systemFiles) command.append(shellQuote(path)).append(' ');
-            command.append("; do [ -r \"$f\" ] || continue; case \"$f\" in *settings_ssaid.xml) ")
-                    .append("emit_encoded_ssaid \"$f\" ;; ")
-                    .append("*) printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                    .append("cat \"$f\" 2>/dev/null; ")
-                    .append("printf '\\n").append(FILE_END).append("\\n' ;; esac; done; ");
+            for (String systemPath : systemFiles) command.append(shellQuote(systemPath)).append(' ');
+            command.append("; do rf \"$f\"; done; ");
         }
         command.append("exit 0");
         return command.toString();
