@@ -23,9 +23,11 @@ final class RootAttributionScanner {
         final String diagnostic;
         final String deviceGaid;
         final boolean timedOut;
+        final boolean commandSucceeded;
         Report(boolean rootAvailable, Map<String, Set<String>> providersByPackage,
                Map<String, Map<String, String>> recordsByPackage,
-               int scannedPackages, String diagnostic, String deviceGaid, boolean timedOut) {
+               int scannedPackages, String diagnostic, String deviceGaid,
+               boolean timedOut, boolean commandSucceeded) {
             this.rootAvailable = rootAvailable;
             this.providersByPackage = providersByPackage;
             this.recordsByPackage = recordsByPackage;
@@ -33,6 +35,7 @@ final class RootAttributionScanner {
             this.diagnostic = diagnostic;
             this.deviceGaid = deviceGaid;
             this.timedOut = timedOut;
+            this.commandSucceeded = commandSucceeded;
         }
     }
     private RootAttributionScanner() {}
@@ -373,7 +376,8 @@ final class RootAttributionScanner {
         if (root && !timedOut && exitCode != 0 && diagnostic.isEmpty()) {
             diagnostic = "ROOT UID 0 CONFIRMED • SCAN SHELL EXIT " + exitCode;
         }
-        return new Report(root, providers, records, scanned, diagnostic, deviceGaid, timedOut);
+        return new Report(root, providers, records, scanned, diagnostic, deviceGaid,
+                timedOut, !timedOut && exitCode == 0);
     }
     private static String diagnosticSuffix(String stderr) {
         if (stderr == null || stderr.trim().isEmpty()) return "";
