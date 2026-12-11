@@ -308,8 +308,8 @@ public final class RootAttributionScannerTest {
                     userDePkg, otherUserPkg, dumpsysPkg);
             String command = RootAttributionScanner.buildCommandForPaths(
                     packages, dataRoot.getAbsolutePath(), userRoot.getAbsolutePath(),
-                    ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
-                    secureSettings.getAbsolutePath(), false);
+                    userDeRoot.getAbsolutePath(), ssaid.getAbsolutePath(), gmsRoot.getAbsolutePath(),
+                    secureSettings.getAbsolutePath(), false, "all", true);
             Process process = fixtureShell(command, fakeBin, dumpsysRoot);
             byte[] bytes = process.getInputStream().readAllBytes();
             int exit = process.waitFor();
