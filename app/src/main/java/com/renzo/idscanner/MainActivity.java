@@ -133,7 +133,7 @@ public class MainActivity extends Activity {
     private TextView checkRootButton;
     private TextView selectedAppText;
     private LinearLayout providerSelectorRow;
-    private LinearLayout deepScanRow;
+    private LinearLayout secondaryProviderRow;
     private LinearLayout singularPanel;
     private TextView singularInstallValue;
     private TextView singularSdidValue;
@@ -738,19 +738,30 @@ public class MainActivity extends Activity {
     }
 
     private void buildUpdateRow() {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(6), 0, dp(4));
-
+        LinearLayout statusPanel = new LinearLayout(this);
+        statusPanel.setGravity(Gravity.CENTER);
+        statusPanel.setPadding(dp(10), dp(4), dp(10), dp(4));
+        statusPanel.setBackground(glassDrawable(false));
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        statusLp.topMargin = dp(5);
+        statusLp.bottomMargin = dp(4);
         scanStatus = new TextView(this);
         scanStatus.setText("SDK DETECTION  •  ROOT OPTIONAL");
         scanStatus.setTextColor(MUTED);
         scanStatus.setTextSize(10.5f);
         scanStatus.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        scanStatus.setSingleLine(true);
+        scanStatus.setGravity(Gravity.CENTER);
+        scanStatus.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        scanStatus.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        scanStatus.setMaxLines(2);
         scanStatus.setEllipsize(TextUtils.TruncateAt.END);
-        row.addView(scanStatus, new LinearLayout.LayoutParams(0, dp(38), 1f));
-
+        statusPanel.addView(scanStatus, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        page.addView(statusPanel, statusLp);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(2), 0, dp(3));
         checkRootButton = new TextView(this);
         boolean rootVerified = state.getBoolean(ROOT_VERIFIED, false);
         checkRootButton.setText(rootVerified ? "RECHECK ROOT" : "CHECK AGAIN");
@@ -819,12 +830,12 @@ public class MainActivity extends Activity {
         page.addView(providerSelectorRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        deepScanRow = new LinearLayout(this);
-        deepScanRow.setOrientation(LinearLayout.HORIZONTAL);
-        deepScanRow.setGravity(Gravity.CENTER_VERTICAL);
-        deepScanRow.setPadding(0, dp(2), 0, dp(3));
-        deepScanRow.setVisibility(View.GONE);
-        page.addView(deepScanRow, new LinearLayout.LayoutParams(
+        secondaryProviderRow = new LinearLayout(this);
+        secondaryProviderRow.setOrientation(LinearLayout.HORIZONTAL);
+        secondaryProviderRow.setGravity(Gravity.CENTER_VERTICAL);
+        secondaryProviderRow.setPadding(0, dp(2), 0, dp(3));
+        secondaryProviderRow.setVisibility(View.GONE);
+        page.addView(secondaryProviderRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
@@ -1358,13 +1369,14 @@ public class MainActivity extends Activity {
                 // Inspect all known fast paths once; actual app-private artifacts decide identity.
                 String scanProvider = "all";
 
-                // Read only direct provider preferences here. Singular deep-file research is deferred.
+                // The selected app gets a full scan immediately, without a second manual action.
                 rootScanSucceeded = runRootExtraction(
-                        Collections.singletonList(scanTarget), packagesToRead, scanProvider, false);
-                if (rootScanSucceeded && !lastRootDiagnostic.contains("TIME LIMIT")
-                        && (Provider.APPSFLYER.equals(scanProvider)
-                        || Provider.SINGULAR.equals(scanProvider))) {
-                    prewarmedProviderKeys.add(prewarmKey(item, scanProvider));
+                        Collections.singletonList(scanTarget), packagesToRead, scanProvider, true);
+                if (rootScanSucceeded && !lastRootDiagnostic.contains("TIME LIMIT")) {
+                    for (String provider : new String[]{
+                            Provider.APPSFLYER, Provider.SINGULAR, Provider.ADJUST}) {
+                        prewarmedProviderKeys.add(prewarmKey(item, provider));
+                    }
                 }
             }
 
@@ -1395,29 +1407,39 @@ public class MainActivity extends Activity {
                 }
 
                 if (!rootAttemptedResult) {
-                    scanStatus.setText("ROOT NOT VERIFIED  •  TAP CHECK AGAIN TO READ APP DATA");
+                    scanStatus.setText("ROOT NOT VERIFIED  •  CHECK ROOT TO READ APP DATA");
                 } else if (!rootSucceededResult) {
                     scanStatus.setText("ROOT READ FAILED  •  " + lastRootDiagnostic);
                 } else if (current != null && selectedProvider != null) {
                     String raw = store.get(packageName, selectedProvider);
                     boolean hasId = hasExtractedIdentifier(selectedProvider, raw);
-                    String providerName = Provider.displayName(selectedProvider).toUpperCase();
+                    String providerName = Provider.displayName(selectedProvider);
                     if (lastRootDiagnostic.contains("TIME LIMIT")
                             || lastRootDiagnostic.contains("SHELL EXIT")) {
-                        scanStatus.setText(lastRootDiagnostic);
-                    } else if (!hasId) {
-                        scanStatus.setText(lastRootDiagnostic);
-                    } else if (lastRootRecordCount == 0) {
-                        scanStatus.setText("SAVED RECORD RETAINED • NO NEW VALUE FOUND");
+                        scanStatus.setText("انتهت مهلة الفحص • تم الاحتفاظ بالنتائج الجزئية");
+                    } else if (!hasId && Provider.SINGULAR.equals(selectedProvider)) {
+                        boolean foundFiles = current.rootProviders.contains(Provider.SINGULAR);
+                        scanStatus.setText(foundFiles
+                                ? "Singular • عُثر على ملفات تخزين دون معرّف صالح"
+                                : "Singular • لم يتم العثور على ملفات تخزين (تأكد من تشغيل اللعبة)");
+                    } else if (!hasId && Provider.APPSFLYER.equals(selectedProvider)) {
+                        scanStatus.setText(current.rootProviders.contains(Provider.APPSFLYER)
+                                ? "AppsFlyer • عُثر على ملفات دون AppsFlyer ID صالح"
+                                : "AppsFlyer • لم يتم العثور على ملفات تخزين (تأكد من تشغيل اللعبة)");
+                    } else if (Provider.SINGULAR.equals(selectedProvider)
+                            && SelectionExport.singularInstallId(raw) == null) {
+                        scanStatus.setText("Singular • جاهز • INSTALL ID NOT STORED BY SDK");
+                    } else if (hasId) {
+                        scanStatus.setText(providerName + " • جاهز");
                     } else {
-                        scanStatus.setText("IDS REFRESHED • " + providerName);
+                        scanStatus.setText(providerName + " • لم يتم العثور على معرّف");
                     }
                 } else if (current != null && !candidateProviders(current).isEmpty()) {
-                    scanStatus.setText("SDK FOUND  •  NO ACTIVE ID • DEEP SCAN AVAILABLE");
+                    scanStatus.setText("لم يتم العثور على بيانات تخزين لمزوّد اللعبة بعد");
                 } else {
-                    scanStatus.setText(lastRootDiagnostic);
+                    scanStatus.setText("لا توجد بيانات SDK قابلة للاستخراج لهذا التطبيق");
                 }
-                renderDeepScanActions();
+                renderSecondaryProviderAction();
                 resumeBackgroundPrewarm();
             });
         });
@@ -1552,144 +1574,59 @@ public class MainActivity extends Activity {
         }
     }
 
-    private boolean needsDeepProviderFallback(String packageName, String provider) {
-        if (Provider.APPSFLYER.equals(provider)) {
-            String record = store.get(packageName, Provider.APPSFLYER);
-            return SelectionExport.appsFlyerId(record) == null
-                    || SelectionExport.androidId(record) == null
-                    || SelectionExport.userAgent(record) == null;
-        }
-        if (Provider.SINGULAR.equals(provider)) {
-            String record = store.get(packageName, Provider.SINGULAR);
-            return SelectionExport.singularSdid(record) == null
-                    || SelectionExport.singularInstallId(record) == null;
-        }
-        return false;
-    }
-    private void renderDeepScanActions() {
-        if (deepScanRow == null) return;
-        deepScanRow.removeAllViews();
-        if (selectedItem == null || state == null
-                || !state.getBoolean(ROOT_VERIFIED, false)) {
-            deepScanRow.setVisibility(View.GONE);
+    /** Shows one secondary SDK only after its actual identifier has been extracted. */
+    private void renderSecondaryProviderAction() {
+        if (secondaryProviderRow == null) return;
+        secondaryProviderRow.removeAllViews();
+        if (selectedItem == null) {
+            secondaryProviderRow.setVisibility(View.GONE);
             return;
         }
         String primary = preferredProvider(selectedItem);
-        String actionProvider = null;
-        String actionLabel = null;
-        if (Provider.APPSFLYER.equals(primary) || Provider.SINGULAR.equals(primary)) {
-            if (needsDeepProviderFallback(selectedItem.pkg, primary)) {
-                actionProvider = primary;
-                actionLabel = "فحص عميق لاستخراج معرفات " + Provider.displayName(primary);
+        List<String> stored = availableProviders(selectedItem);
+        String targetProvider = null;
+        if (selectedProviderManuallyChosen && selectedProvider != null
+                && !selectedProvider.equals(primary) && stored.contains(primary)) {
+            targetProvider = primary;
+        } else {
+            for (String provider : stored) {
+                if (!provider.equals(primary)) {
+                    targetProvider = provider;
+                    break;
+                }
             }
         }
-        if (actionProvider == null) {
-            List<String> secondary = ProviderResolver.secondaryCandidates(
-                    selectedItem.detectedProviders, selectedItem.rootProviders, primary);
-            if (!secondary.isEmpty()) {
-                actionProvider = secondary.get(0);
-                actionLabel = "هل تبحث عن معرفات " + Provider.displayName(actionProvider)
-                        + " لهذه اللعبة؟ • فحص";
-            }
-        }
-        if (actionProvider == null) {
-            deepScanRow.setVisibility(View.GONE);
+        if (targetProvider == null) {
+            secondaryProviderRow.setVisibility(View.GONE);
             return;
         }
-        final String providerToScan = actionProvider;
+        final String target = targetProvider;
         TextView action = new TextView(this);
-        action.setText("⌕  " + actionLabel);
+        action.setText("⌕  هل تبحث عن معرفات " + Provider.displayName(target)
+                + " لهذه اللعبة؟ • عرض");
         action.setTextColor(0xFFFFD86B);
         action.setTextSize(10f);
         action.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         action.setGravity(Gravity.CENTER);
-        action.setPadding(dp(12), dp(7), dp(12), dp(7));
+        action.setPadding(dp(12), dp(6), dp(12), dp(6));
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(0xFF17140E);
         shape.setCornerRadius(dp(10));
         shape.setStroke(dp(1), 0xFF80672F);
-        action.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44E0BD4F), shape, null));
+        action.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(0x44E0BD4F), shape, null));
         action.setClickable(true);
         action.setFocusable(true);
-        action.setOnClickListener(v -> startDeepProviderScan(providerToScan));
-        deepScanRow.addView(action, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
-        deepScanRow.setVisibility(View.VISIBLE);
-    }
-
-    private void startDeepProviderScan(String provider) {
-        if (selectedItem == null || !Provider.isSupported(provider)) return;
-        if (!state.getBoolean(ROOT_VERIFIED, false)) {
-            if (scanStatus != null) scanStatus.setText("CHECK ROOT BEFORE DEEP SCAN");
-            return;
-        }
-        Item target = selectedItem;
-        pauseBackgroundPrewarm();
-        Future<?> previousTask = activeSelectionTask;
-        if (previousTask != null) previousTask.cancel(true);
-        activeSelectionTask = null;
-        selectedProvider = provider;
-        selectedProviderManuallyChosen = true;
-        long requestId = ++selectionGeneration;
-        renderSelection();
-        renderSelectionLoading();
-        if (scanStatus != null) {
-            scanStatus.setText("جارٍ فحص بيانات " + Provider.displayName(provider) + "...");
-        }
-        activeSelectionTask = selectionWorker.submit(() -> {
-            if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
-            boolean succeeded = runRootExtraction(Collections.singletonList(target),
-                    Collections.singletonList(target.pkg), provider, true);
-            runOnUiThread(() -> {
-                if (requestId != selectionGeneration || !appScreenVisible
-                        || isFinishing() || isDestroyed()) return;
-                Item current = findItem(target.pkg);
-                if (current != null) {
-                    current.rootProviders = store.getRootProviders(target.pkg);
-                    List<String> active = availableProviders(current);
-                    if (active.contains(provider)) {
-                        selectedProvider = provider;
-                    } else {
-                        selectedProvider = preferredProvider(current);
-                        selectedProviderManuallyChosen = false;
-                    }
-                    renderSelection();
-                    updateTileVisuals();
-                }
-                String providerLabel = Provider.displayName(provider);
-                if (!succeeded) {
-                    scanStatus.setText(providerLabel + " • تعذر إكمال الفحص");
-                } else if (activeHasMissingFields(target.pkg, provider)) {
-                    if (lastRootDiagnostic.contains("NO SINGULAR STORAGE FILES")) {
-                        scanStatus.setText("لم يتم العثور على ملفات Singular داخل بيانات اللعبة");
-                    } else if (lastRootDiagnostic.contains("SINGULAR FILES FOUND")) {
-                        scanStatus.setText("عُثر على ملفات Singular لكن لم يُقرأ معرّف صالح؛ قد تكون البيانات مشفرة");
-                    } else {
-                        scanStatus.setText(providerLabel + " • لم يتم العثور على كل المعرّفات");
-                    }
-                } else {
-                    scanStatus.setText(providerLabel + " • جاهز");
-                }
-                renderDeepScanActions();
-                resumeBackgroundPrewarm();
-            });
+        action.setOnClickListener(v -> {
+            selectedProvider = target;
+            selectedProviderManuallyChosen = !target.equals(primary);
+            renderSelection();
+            updateTileVisuals();
         });
+        secondaryProviderRow.addView(action, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+        secondaryProviderRow.setVisibility(View.VISIBLE);
     }
-
-    private boolean activeHasMissingFields(String packageName, String provider) {
-        String record = store.get(packageName, provider);
-        if (Provider.APPSFLYER.equals(provider)) {
-            return SelectionExport.appsFlyerId(record) == null
-                    || SelectionExport.androidId(record) == null
-                    || SelectionExport.userAgent(record) == null;
-        }
-        if (Provider.SINGULAR.equals(provider)) {
-            return SelectionExport.singularSdid(record) == null
-                    || SelectionExport.singularInstallId(record) == null;
-        }
-        return false;
-    }
-
 
     private boolean hasExtractedIdentifier(String provider, String record) {
         if (Provider.APPSFLYER.equals(provider)) {
@@ -1915,29 +1852,27 @@ public class MainActivity extends Activity {
     }
 
     private String categoryAndProvider(Item item) {
-        List<String> active = availableProviders(item);
-        if (!active.isEmpty()) {
-            String primary = selectedItem != null && selectedItem.pkg.equals(item.pkg)
-                    && selectedProviderManuallyChosen && active.contains(selectedProvider)
-                    ? selectedProvider : preferredProvider(item);
-            List<String> ordered = new ArrayList<>();
-            if (primary != null && active.contains(primary)) ordered.add(primary);
-            for (String provider : active) if (!ordered.contains(provider)) ordered.add(provider);
-            StringBuilder labels = new StringBuilder();
-            for (String provider : ordered) {
-                if (labels.length() > 0) labels.append(" + ");
-                labels.append(Provider.displayName(provider));
-            }
-            return labels.toString();
-        }
-        return candidateProviders(item).isEmpty() ? "" : "SCAN AVAILABLE";
+        String primary = preferredProvider(item);
+        if (primary != null) return Provider.displayName(primary);
+        return candidateProviders(item).isEmpty() ? "" : "SDK DETECTED";
     }
 
-    /** Providers with an actual stored identifier; DEX signatures alone are not active. */
+
+    /** Providers whose actual IDs are already stored for this package. */
     private List<String> availableProviders(Item item) {
         if (item == null) return Collections.emptyList();
-        return ProviderResolver.displayProviders(item.detectedProviders, item.rootProviders,
-                store.getForPackage(item.pkg), gaidValue);
+        Map<String, String> records = store.getForPackage(item.pkg);
+        List<String> stored = new ArrayList<>();
+        for (String provider : candidateProviders(item)) {
+            String record = records.get(provider);
+            boolean found = hasExtractedIdentifier(provider, record);
+            if (Provider.ADJUST.equals(provider)) {
+                found = item.rootProviders.contains(Provider.ADJUST)
+                        && SingularValueValidator.isValidGaid(gaidValue);
+            }
+            if (found && !stored.contains(provider)) stored.add(provider);
+        }
+        return stored;
     }
 
     /** Bundled SDK signatures and root-discovered stores, used only as scan candidates. */
@@ -1999,12 +1934,13 @@ public class MainActivity extends Activity {
                 + (selectedProvider == null ? "SCANNING SDK" :
                 Provider.displayName(selectedProvider).toUpperCase() + " • UPDATING"));
         selectedAppText.setTextColor(0xFFFFD86B);
-        renderDeepScanActions();
+        renderSecondaryProviderAction();
         if (scanStatus != null) {
             String saved = selectedProvider == null ? null : store.get(selectedItem.pkg, selectedProvider);
+            String label = selectedProvider == null ? "SDK" : Provider.displayName(selectedProvider);
             scanStatus.setText(hasExtractedIdentifier(selectedProvider, saved)
-                    ? "SAVED RECORD • CHECKING FOR A NEW VALUE"
-                    : "SCANNING SELECTED APP • " + selectedItem.label);
+                    ? label + " • جارٍ تحديث المعرّفات المحفوظة"
+                    : "جارٍ فحص بيانات " + label + "...");
         }
     }
 
@@ -2091,10 +2027,14 @@ public class MainActivity extends Activity {
         }
 
         List<String> available = availableProviders(selectedItem);
-        if (selectedProvider == null || !available.contains(selectedProvider)) {
-            selectedProvider = available.size() == 1 ? available.get(0) : null;
+        String primaryProvider = preferredProvider(selectedItem);
+        if (selectedProvider == null || !candidateProviders(selectedItem).contains(selectedProvider)
+                || (selectedProviderManuallyChosen && !available.contains(selectedProvider))
+                || (!selectedProviderManuallyChosen && !selectedProvider.equals(primaryProvider))) {
+            selectedProvider = primaryProvider;
+            selectedProviderManuallyChosen = false;
         }
-        renderProviderSelector(available);
+        renderProviderSelector(Collections.emptyList());
         if (selectedProvider == null) {
             metricsRow.setVisibility(View.VISIBLE);
             adjustGaidCard.root.setVisibility(View.GONE);
@@ -2110,7 +2050,7 @@ public class MainActivity extends Activity {
                     ? "  •  SDK DETECTED • NO ID YET" : "  •  NO ATTRIBUTION SDK DETECTED"));
             selectedAppText.setTextColor(MUTED);
             singularPanel.setVisibility(View.GONE);
-            renderDeepScanActions();
+            renderSecondaryProviderAction();
             return;
         }
 
@@ -2135,7 +2075,7 @@ public class MainActivity extends Activity {
             selectedFullExport = SelectionExport.buildSingular(gaidValue, raw);
             singularPanel.setVisibility(View.VISIBLE);
             singularInstallValue.setText(TextUtils.isEmpty(selectedSingularInstallId)
-                    ? "NOT FOUND" : selectedSingularInstallId);
+                    ? "NOT STORED BY SDK" : selectedSingularInstallId);
             singularInstallValue.setTextColor(TextUtils.isEmpty(selectedSingularInstallId)
                     ? MUTED : 0xFFD4AF37);
             singularSdidValue.setText(TextUtils.isEmpty(selectedSingularSdid)
@@ -2156,7 +2096,7 @@ public class MainActivity extends Activity {
             selectedFullExport = null;
             selectedAppText.setText(selectedItem.label + "  •  ADJUST");
             selectedAppText.setTextColor(WHITE);
-            renderDeepScanActions();
+            renderSecondaryProviderAction();
             return;
         } else {
             selectedAppText.setText(selectedItem.label);
@@ -2178,7 +2118,7 @@ public class MainActivity extends Activity {
             fullExportCard.value.setTextColor(MUTED);
             selectedAppText.setTextColor(MUTED);
         }
-        renderDeepScanActions();
+        renderSecondaryProviderAction();
     }
 
     private String compact(String text, int max) {
