@@ -1,64 +1,71 @@
 package com.renzo.idscanner;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
-/** Chooses the provider whose extracted identifiers actually belong in the selection UI. */
+/** Separates SDK signatures (candidates) from providers with usable extracted IDs (active). */
 final class ProviderResolver {
     private ProviderResolver() {}
 
-    static String preferred(List<String> detected, List<String> rootProviders,
-                            Map<String, String> records) {
-        List<String> readableRecords = new ArrayList<>();
-        if (records != null) {
+    static List<String> candidates(List<String> detected, List<String> rootProviders) {
+        LinkedHashSet<String> result = new LinkedHashSet<>();
+        if (detected != null) {
             for (String provider : Provider.ORDERED) {
-                String record = records.get(provider);
-                if (hasUsableIdentifier(provider, record)) readableRecords.add(provider);
+                if (detected.contains(provider)) result.add(provider);
             }
         }
-
-        // A real extracted identifier outranks a DEX signature. A signature only proves
-        // that SDK code is bundled; it does not prove the SDK initialized or stored an ID.
-        if (readableRecords.size() == 1) return readableRecords.get(0);
-
-        // If more than one provider has a readable record, follow the SDK actually found
-        // in the APK, then the provider reported by the most recent root scan.
-        if (!readableRecords.isEmpty()) {
-            // When only one root provider was reported, it is stronger evidence than
-            // a DEX scan that happens to include multiple bundled SDKs.
-            if (rootProviders != null && rootProviders.size() == 1
-                    && readableRecords.contains(rootProviders.get(0))) {
-                return rootProviders.get(0);
+        if (rootProviders != null) {
+            for (String provider : Provider.ORDERED) {
+                if (rootProviders.contains(provider)) result.add(provider);
             }
-            // Preserve the detected order when the APK includes multiple SDKs.
-            if (detected != null) {
-                for (String provider : detected) {
-                    if (readableRecords.contains(provider)) return provider;
-                }
-            }
-            if (rootProviders != null) {
-                for (String provider : rootProviders) {
-                    if (readableRecords.contains(provider)) return provider;
-                }
-            }
-            return readableRecords.get(0);
         }
-
-        // With no extracted ID yet, use unambiguous root evidence before a DEX signature.
-        if (rootProviders != null && rootProviders.size() == 1) return rootProviders.get(0);
-        if (detected != null && detected.size() == 1) return detected.get(0);
-
-        // Multiple SDKs with no readable identifier are ambiguous. Do not silently label
-        // an AppsFlyer-only screen as Singular (or vice versa).
-        if (rootProviders != null && rootProviders.size() > 1) return null;
-        if (detected != null && detected.size() > 1) return null;
-        if (rootProviders != null && !rootProviders.isEmpty()) return rootProviders.get(0);
-        if (detected != null && !detected.isEmpty()) return detected.get(0);
-        return null;
+        return new ArrayList<>(result);
     }
 
-    private static boolean hasUsableIdentifier(String provider, String record) {
+    static List<String> activeProviders(List<String> detected, List<String> rootProviders,
+                                        Map<String, String> records, String deviceGaid) {
+        List<String> possible = candidates(detected, rootProviders);
+        List<String> active = new ArrayList<>();
+        for (String provider : Provider.ORDERED) {
+            if (!possible.contains(provider)) continue;
+            String record = records == null ? null : records.get(provider);
+            if (hasUsableIdentifier(provider, record)
+                    || (Provider.ADJUST.equals(provider)
+                    && SingularValueValidator.isValidGaid(deviceGaid))) {
+                active.add(provider);
+            }
+        }
+        return active;
+    }
+
+    static String preferred(List<String> detected, List<String> rootProviders,
+                            Map<String, String> records) {
+        return preferred(detected, rootProviders, records, null);
+    }
+
+    static String preferred(List<String> detected, List<String> rootProviders,
+                            Map<String, String> records, String deviceGaid) {
+        List<String> readableRecords = activeProviders(detected, rootProviders, records, deviceGaid);
+        if (readableRecords.isEmpty()) return null;
+        if (readableRecords.size() == 1) return readableRecords.get(0);
+
+        // A single root-reported provider breaks ties only when it is itself active.
+        if (rootProviders != null && rootProviders.size() == 1
+                && readableRecords.contains(rootProviders.get(0))) {
+            return rootProviders.get(0);
+        }
+        // Preserve APK detection order when multiple providers have usable values.
+        if (detected != null) {
+            for (String provider : detected) {
+                if (readableRecords.contains(provider)) return provider;
+            }
+        }
+        return readableRecords.get(0);
+    }
+
+    static boolean hasUsableIdentifier(String provider, String record) {
         if (Provider.APPSFLYER.equals(provider)) {
             return SelectionExport.appsFlyerId(record) != null;
         }

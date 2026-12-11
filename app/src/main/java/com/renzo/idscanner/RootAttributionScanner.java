@@ -32,6 +32,9 @@ final class RootAttributionScanner {
     private static final Pattern USER_AGENT =
             Pattern.compile("Mozilla/5\\.0[^\\r\\n<\"]*", Pattern.CASE_INSENSITIVE);
     private static final long SCAN_TIMEOUT_MS = 3000L;
+    private static final long DEEP_SCAN_TIMEOUT_MS = 15000L;
+    private static final long DEEP_FILE_LIMIT_BYTES = 131072L;
+    private static final int DEEP_FILE_LIMIT_PER_DIRECTORY = 32;
     private static final String ROOT_MARKER = "RENZO_ROOT_OK";
     private static final String FILE_BEGIN = "RENZO_FILE_BEGIN";
     private static final String FILE_BASE64_BEGIN = "RENZO_FILE_BASE64_BEGIN";
@@ -144,10 +147,10 @@ final class RootAttributionScanner {
     static Report scan(List<String> packageNames, String onlyProvider, boolean deepScan)
             throws IOException, InterruptedException {
         String command = buildCommand(packageNames, onlyProvider, deepScan);
-        RootShellExecutor.Result result =
-                RootShellExecutor.executeDirect(command, SCAN_TIMEOUT_MS);
+        long timeout = deepScan ? DEEP_SCAN_TIMEOUT_MS : SCAN_TIMEOUT_MS;
+        RootShellExecutor.Result result = RootShellExecutor.executeDirect(command, timeout);
         return parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
-                packageNames);
+                packageNames, onlyProvider, deepScan);
     }
 
     static String buildCommand(List<String> packageNames) {
@@ -219,6 +222,8 @@ final class RootAttributionScanner {
             relativeFiles.add("shared_prefs/pref-singular-id.xml");
             relativeFiles.add("shared_prefs/singular-pref-session.xml");
             relativeFiles.add("shared_prefs/singular_install_id.xml");
+            relativeFiles.add("shared_prefs/singular_pref.xml");
+            relativeFiles.add("shared_prefs/com.singular.sdk.prefs.xml");
         }
 
         StringBuilder command = new StringBuilder(1600);
@@ -244,6 +249,37 @@ final class RootAttributionScanner {
                     .append("cat \"$f\" 2>/dev/null; ")
                     .append("printf '\\n").append(FILE_END).append("\\n'; ")
                     .append("done; done; done; ");
+        }
+
+        // Expensive discovery is opt-in and scoped to the selected app only.
+        // The fast path above remains a short list of direct cat calls.
+        if (deepScan && !packages.isEmpty()
+                && (Provider.APPSFLYER.equals(provider) || Provider.SINGULAR.equals(provider)
+                || "all".equals(provider))) {
+            command.append("for pkg in ");
+            for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
+            command.append("; do for base in ");
+            for (String base : appBases) {
+                if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
+            }
+            command.append("; do d=\"$base/$pkg\"; [ -d \"$d\" ] || continue; ")
+                    .append("for folder in shared_prefs files no_backup databases cache; do ")
+                    .append("dir=\"$d/$folder\"; [ -d \"$dir\" ] || continue; ")
+                    .append("find \"$dir\" -maxdepth 2 -type f 2>/dev/null | ")
+                    .append("while IFS= read -r f; do ")
+                    .append("size=$(wc -c < \"$f\" 2>/dev/null); ")
+                    .append("case \"$size\" in ''|*[!0-9]*) continue ;; esac; ")
+                    .append("[ \"$size\" -le ").append(DEEP_FILE_LIMIT_BYTES).append(" ] || continue; ")
+                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                    .append("case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
+                    .append("if command -v sqlite3 >/dev/null 2>&1; then ")
+                    .append("dump=$(sqlite3 -readonly \"$f\" .dump 2>/dev/null); dump_status=$?; ")
+                    .append("if [ \"$dump_status\" = 0 ] && [ -n \"$dump\" ]; then ")
+                    .append("printf '%s\\n' \"$dump\"; else cat \"$f\" 2>/dev/null; fi; ")
+                    .append("else cat \"$f\" 2>/dev/null; fi ;; ")
+                    .append("*) cat \"$f\" 2>/dev/null ;; esac; ")
+                    .append("printf '\\n").append(FILE_END).append("\\n'; ")
+                    .append("done; done; done; done; ");
         }
 
         LinkedHashSet<String> systemFiles = new LinkedHashSet<>();
@@ -325,6 +361,12 @@ final class RootAttributionScanner {
 
     static Report parseOutput(String output, String stderr, int exitCode,
                               boolean timedOut, List<String> packageNames) {
+        return parseOutput(output, stderr, exitCode, timedOut, packageNames, "all", false);
+    }
+
+    static Report parseOutput(String output, String stderr, int exitCode,
+                              boolean timedOut, List<String> packageNames,
+                              String requestedProvider, boolean deepScan) {
         Map<String, Set<String>> providers = new LinkedHashMap<>();
         Map<String, Map<String, String>> records = new LinkedHashMap<>();
         Map<String, Map<String, String>> appFiles = new LinkedHashMap<>();
@@ -400,9 +442,21 @@ final class RootAttributionScanner {
                 }
                 if (normalized.endsWith("/shared_prefs/pref-singular-id.xml")
                         || normalized.endsWith("/shared_prefs/singular-pref-session.xml")
-                        || normalized.endsWith("/shared_prefs/singular_install_id.xml")) {
+                        || normalized.endsWith("/shared_prefs/singular_install_id.xml")
+                        || normalized.endsWith("/shared_prefs/singular_pref.xml")
+                        || normalized.endsWith("/shared_prefs/com.singular.sdk.prefs.xml")
+                        || looksSingularPayload(normalized, files.get(path))) {
                     hasSingularStorage = true;
                 }
+                if (looksAppsFlyerPayload(normalized, files.get(path))) {
+                    hasAppsFlyerStorage = true;
+                }
+            }
+            if (deepScan && Provider.APPSFLYER.equals(requestedProvider) && !files.isEmpty()) {
+                hasAppsFlyerStorage = true;
+            }
+            if (deepScan && Provider.SINGULAR.equals(requestedProvider) && !files.isEmpty()) {
+                hasSingularStorage = true;
             }
 
             if (hasAppsFlyerStorage) {
@@ -439,11 +493,12 @@ final class RootAttributionScanner {
                 addProvider(providers, pkg, Provider.SINGULAR);
                 String sdid = firstSingularValue(files,
                         new String[]{"sdid", "singular-id", "singular_device_id",
-                                "singularDeviceId", "singular_sdid", "singular.sdid", "device_id"});
-                String installId = firstValidValue(files,
+                                "singularDeviceId", "singular_sdid", "singular.sdid",
+                                "singular_id", "singularId", "device_id"});
+                String installId = firstSingularValue(files,
                         new String[]{"install_id", "singular_install_id", "singularInstallId",
-                                "installId", "siid", "first_install_id", "singular.install_id"},
-                        SingularValueValidator::isValidIdentifier);
+                                "installId", "siid", "first_install_id", "singular.install_id",
+                                "singular_installation_id", "installation_id"});
                 String singularGaid = firstValidValue(files,
                         new String[]{"aifa", "gaid", "advertising_id", "google_aid"},
                         SingularValueValidator::isValidGaid);
@@ -721,7 +776,7 @@ final class RootAttributionScanner {
     private static String readUserAgent(Map<String, String> files) {
         for (String content : files.values()) {
             if (content == null) continue;
-            Matcher matcher = USER_AGENT.matcher(decodeXml(content));
+            Matcher matcher = USER_AGENT.matcher(decodeUrlEncoded(decodeXml(content)));
             if (matcher.find()) {
                 String value = matcher.group().trim();
                 if (value.length() > 512) value = value.substring(0, 512);
@@ -734,14 +789,55 @@ final class RootAttributionScanner {
     private static String firstSingularValue(Map<String, String> files, String[] keys) {
         for (String key : keys) {
             for (Map.Entry<String, String> entry : files.entrySet()) {
-                if ("device_id".equals(key)
-                        && !normalizePath(entry.getKey()).contains("singular")) continue;
-                String candidate = extractValue(entry.getValue(), key);
-                if (SingularValueValidator.isValidIdentifier(candidate)) return candidate;
+                String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
+                String content = decodeUrlEncoded(decodeXml(entry.getValue()));
+                if (!isSingularSearchSource(path, content)) continue;
+                if ("device_id".equals(key) && !path.contains("singular")) continue;
+                String candidate = extractValue(content, key);
+                if (SingularValueValidator.isValidIdentifier(candidate)) return candidate.trim();
             }
         }
         return null;
     }
+
+    private static boolean isSingularSearchSource(String path, String content) {
+        String lower = content == null ? "" : content.toLowerCase(java.util.Locale.ROOT);
+        if (path.contains("singular") || path.contains("playerprefs")) return true;
+        if (lower.contains("singular") || lower.contains("sdid")
+                || lower.contains("singular_id") || lower.contains("singular-id")) return true;
+        // A deep scan is only offered for a package whose APK already contains Singular.
+        return lower.contains("install_id") || lower.contains("installation_id");
+    }
+
+    private static boolean looksSingularPayload(String path, String content) {
+        String lowerPath = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
+        String lower = decodeUrlEncoded(decodeXml(content == null ? "" : content))
+                .toLowerCase(java.util.Locale.ROOT);
+        return lowerPath.contains("singular") || lowerPath.contains("playerprefs")
+                || lower.contains("singular") || lower.contains("sdid");
+    }
+
+    private static boolean looksAppsFlyerPayload(String path, String content) {
+        String lowerPath = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
+        String lower = content == null ? "" : content.toLowerCase(java.util.Locale.ROOT);
+        return lowerPath.contains("appsflyer") || lowerPath.endsWith("/af_installation")
+                || lower.contains("af_installation") || lower.contains("appsflyer_id")
+                || lower.contains("androididcached");
+    }
+
+    private static String decodeUrlEncoded(String value) {
+        if (value == null || value.indexOf('%') < 0) return value == null ? "" : value;
+        try {
+            // Preserve literal plus signs while decoding %xx sequences in Unity PlayerPrefs/JSON.
+            return java.net.URLDecoder.decode(value.replace("+", "%2B"),
+                    java.nio.charset.StandardCharsets.UTF_8.name());
+        } catch (java.io.UnsupportedEncodingException ignored) {
+            return value;
+        } catch (IllegalArgumentException ignored) {
+            return value;
+        }
+    }
+
 
     private interface ValueCheck {
         boolean isValid(String value);
@@ -777,7 +873,7 @@ final class RootAttributionScanner {
     /** Reads XML SharedPreferences, JSON embedded in XML strings, and simple key=value text. */
     static String extractValue(String content, String key) {
         if (content == null || content.isEmpty() || key == null || key.isEmpty()) return null;
-        String decoded = decodeXml(content);
+        String decoded = decodeUrlEncoded(decodeXml(content));
 
         Matcher elements = XML_ELEMENT.matcher(decoded);
         while (elements.find()) {

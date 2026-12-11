@@ -15,6 +15,7 @@ public final class RootAttributionScannerTest {
         testJavaParsesAppsFlyerAndSingularFiles();
         testRawInstallationFallbackAndCachedAid();
         testBinarySsaidUsesAbx2XmlWhenAvailable();
+        testDeepScanDiscoversSingularInstallId();
         System.out.println("RootAttributionScannerTest: OK");
     }
 
@@ -230,6 +231,75 @@ public final class RootAttributionScannerTest {
                     .get(Provider.APPSFLYER);
             check("bc08b04e44dbfb73".equals(SelectionExport.androidId(fallbackRecord)),
                     "Java ABX decoder must recover per-app SSAID when abx2xml is unavailable");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void testDeepScanDiscoversSingularInstallId() throws Exception {
+        File root = Files.createTempDirectory("renzo-singular-deep").toFile();
+        try {
+            String pkg = "com.example.arrows";
+            File app = new File(new File(root, "data"), pkg);
+            File prefs = new File(app, "shared_prefs");
+            File files = new File(app, "files");
+            File databases = new File(app, "databases");
+            File noBackup = new File(app, "no_backup");
+            check(prefs.mkdirs() && files.mkdirs() && databases.mkdirs() && noBackup.mkdirs(),
+                    "deep-scan fixture directories should be created");
+
+            String sdid = "8f7d9c31-1e3b-4f45-a9b0-4e245aa32c18";
+            String installId = "1a6f2c9d-8a42-4c31-9d77-3c9d8c6a1b24";
+            String encodedPrefs = "%7B%22singular_id%22%3A%22" + sdid
+                    + "%22%7D";
+            write(new File(files, "unity-state.cfg"), encodedPrefs);
+            write(new File(databases, "singular_events.db"),
+                    "{\\"event\\":\\"install\\",\\"install_id\\":\\"" + installId + "\\"}");
+            write(new File(noBackup, "custom-values.txt"),
+                    "{\\"custom_user_id\\":\\"99999999-9999-4999-8999-999999999999\\"}");
+
+            String command = RootAttributionScanner.buildCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(root, "data").getAbsolutePath(),
+                    new File(root, "user").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(),
+                    new File(root, "secure.xml").getAbsolutePath(),
+                    false, Provider.SINGULAR, true);
+            check(command.contains("find \\"$dir\\" -maxdepth 2")
+                            && command.contains("databases")
+                            && command.contains("sqlite3 -readonly"),
+                    "deep mode must search scoped app folders and inspect SQLite when available");
+            String quickCommand = RootAttributionScanner.buildCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(root, "data").getAbsolutePath(),
+                    new File(root, "user").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(),
+                    new File(root, "secure.xml").getAbsolutePath(),
+                    false, Provider.SINGULAR, false);
+            check(!quickCommand.contains("find "),
+                    "normal quick scans must remain free of recursive file discovery");
+
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", command}, 5000L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), Provider.SINGULAR, true);
+            Map<String, String> records = report.recordsByPackage.get(pkg);
+            check(records != null && records.containsKey(Provider.SINGULAR),
+                    "deep scan should detect a Singular provider record");
+            check(sdid.equals(SelectionExport.singularSdid(records.get(Provider.SINGULAR))),
+                    "URL-encoded Unity state must yield the Singular SDID");
+            check(installId.equals(SelectionExport.singularInstallId(records.get(Provider.SINGULAR))),
+                    "database payload must yield a separate Singular Install ID");
+            check(!"99999999-9999-4999-8999-999999999999".equals(
+                            SelectionExport.singularSdid(records.get(Provider.SINGULAR)))
+                            && !"99999999-9999-4999-8999-999999999999".equals(
+                            SelectionExport.singularInstallId(records.get(Provider.SINGULAR))),
+                    "custom_user_id must never be substituted for SDID or Install ID");
         } finally {
             deleteTree(root);
         }
