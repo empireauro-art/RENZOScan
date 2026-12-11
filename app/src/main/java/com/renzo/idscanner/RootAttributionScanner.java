@@ -562,7 +562,7 @@ final class RootAttributionScanner {
     }
 
     private static String decodeXml(String value) {
-        return value == null ? "" : value.replace("&quot;", "\\\"")
+        return value == null ? "" : value.replace("&quot;", String.valueOf((char) 34))
                 .replace("&apos;", "'").replace("&#39;", "'")
                 .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
     }
@@ -570,8 +570,10 @@ final class RootAttributionScanner {
     private static String cleanCandidate(String raw) {
         if (raw == null) return null;
         String value = decodeXml(raw).trim();
-        while (value.length() >= 2 && ((value.startsWith("\\\"") && value.endsWith("\\\""))
-                || (value.startsWith("'") && value.endsWith("'")))) {
+        while (value.length() >= 2) {
+            int first = value.charAt(0);
+            int last = value.charAt(value.length() - 1);
+            if (!((first == 34 && last == 34) || (first == 39 && last == 39))) break;
             value = value.substring(1, value.length() - 1).trim();
         }
         return value.isEmpty() ? null : value;
@@ -596,8 +598,8 @@ final class RootAttributionScanner {
 
     private static String cleanField(String value) {
         if (value == null) return "";
-        return value.replace('|', ' ').replace('\t', ' ')
-                .replace('\r', ' ').replace('\n', ' ').trim();
+        return value.replace('|', ' ').replace((char) 9, ' ')
+                .replace((char) 13, ' ').replace((char) 10, ' ').trim();
     }
 
     private static String diagnosticSuffix(String stderr) {
