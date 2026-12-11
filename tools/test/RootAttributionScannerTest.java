@@ -359,15 +359,15 @@ public final class RootAttributionScannerTest {
             }
             Map<String, String> userDeRecords = report.recordsByPackage.get(userDePkg);
             check(userDeRecords != null
-                    "<map><string name=\"AF_INSTALLATION\">user-de-af-id-12345678</string></map>"
+                            && "user-de-af-id-12345678".equals(
                                     SelectionExport.appsFlyerId(userDeRecords.get(Provider.APPSFLYER))),
                     "AppsFlyer must inspect Device Encrypted storage");
-                    "<map><string name=\"sdid\">user-de-sdid-12345678</string></map>"
+            assertSingular(report, userDePkg, "user-de-sdid-12345678", "user-de-install-12345678",
                     "Singular must inspect Device Encrypted storage");
-                    "<map><string name=\"singular-id\">other-user-sdid-12345678</string></map>"
-                    "<map><string name=\"install_id\">other-user-install-12345678</string></map>"
-                    "<map><string name=\"sdid\">pkgmanager-sdid-12345678</string></map>"
-                    "<map><string name=\"install_id\">pkgmanager-install-12345678</string></map>"
+            assertSingular(report, otherUserPkg, "other-user-sdid-12345678", "other-user-install-12345678",
+                    "all active Android user data roots must be searched");
+            assertSingular(report, dumpsysPkg, "pkgmanager-sdid-12345678", "pkgmanager-install-12345678",
+                    "PackageManager dumpsys dataDir must be used as a fallback");
 
             assertSingular(report, jsonPrefsPkg, "json-pref-sdid-12345678", "json-pref-install-12345678",
                     "JSON stored in a generic XML string must be decoded");
