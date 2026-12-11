@@ -266,7 +266,7 @@ public final class RootAttributionScannerTest {
                     new File(root, "gms").getAbsolutePath(),
                     new File(root, "secure.xml").getAbsolutePath(),
                     false, Provider.SINGULAR, true);
-            check(command.contains("find " + (char) 34 + "$dir" + (char) 34 + " -maxdepth 2")
+            check(command.contains("find " + (char) 34 + "$d/shared_prefs" + (char) 34)
                             && command.contains("databases")
                             && command.contains("sqlite3 -readonly"),
                     "deep mode must search scoped app folders and inspect SQLite when available");
