@@ -432,7 +432,7 @@ public final class RootAttributionScannerTest {
             File prefs = new File(new File(new File(root, "data"), pkg), "shared_prefs");
             check(prefs.mkdirs(), "Adjust shared preferences should be created");
             write(new File(prefs, "AdjustIoActivityState.xml"),
-                    "<map><string name=\\"trackerEnabled\\">true</string></map>");
+                    "<map><string name=\"trackerEnabled\">true</string></map>");
             String command = RootAttributionScanner.buildCommandForPaths(
                     Collections.singletonList(pkg), new File(root, "data").getAbsolutePath(),
                     new File(root, "user").getAbsolutePath(), new File(root, "user_de").getAbsolutePath(),
