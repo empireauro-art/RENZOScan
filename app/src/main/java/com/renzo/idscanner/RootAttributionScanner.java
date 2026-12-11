@@ -1,6 +1,10 @@
 package com.renzo.idscanner;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -30,7 +34,37 @@ final class RootAttributionScanner {
     private static final long SCAN_TIMEOUT_MS = 3000L;
     private static final String ROOT_MARKER = "RENZO_ROOT_OK";
     private static final String FILE_BEGIN = "RENZO_FILE_BEGIN";
+    private static final String FILE_BASE64_BEGIN = "RENZO_FILE_BASE64_BEGIN";
+    private static final String FILE_HEX_BEGIN = "RENZO_FILE_HEX_BEGIN";
     private static final String FILE_END = "RENZO_FILE_END";
+    private static final String BASE64_PAYLOAD_PREFIX = "RENZO_BASE64_PAYLOAD:";
+    private static final String HEX_PAYLOAD_PREFIX = "RENZO_HEX_PAYLOAD:";
+    private static final int ABX_ATTRIBUTE = 15;
+    private static final int ABX_START_DOCUMENT = 0;
+    private static final int ABX_END_DOCUMENT = 1;
+    private static final int ABX_START_TAG = 2;
+    private static final int ABX_END_TAG = 3;
+    private static final int ABX_TEXT = 4;
+    private static final int ABX_CDATA = 5;
+    private static final int ABX_ENTITY_REF = 6;
+    private static final int ABX_IGNORABLE_WHITESPACE = 7;
+    private static final int ABX_PROCESSING_INSTRUCTION = 8;
+    private static final int ABX_COMMENT = 9;
+    private static final int ABX_DOCDECL = 10;
+    private static final int ABX_TYPE_NULL = 0x10;
+    private static final int ABX_TYPE_STRING = 0x20;
+    private static final int ABX_TYPE_STRING_INTERNED = 0x30;
+    private static final int ABX_TYPE_BYTES_HEX = 0x40;
+    private static final int ABX_TYPE_BYTES_BASE64 = 0x50;
+    private static final int ABX_TYPE_INT = 0x60;
+    private static final int ABX_TYPE_INT_HEX = 0x70;
+    private static final int ABX_TYPE_LONG = 0x80;
+    private static final int ABX_TYPE_LONG_HEX = 0x90;
+    private static final int ABX_TYPE_FLOAT = 0xA0;
+    private static final int ABX_TYPE_DOUBLE = 0xB0;
+    private static final int ABX_TYPE_BOOLEAN_TRUE = 0xC0;
+    private static final int ABX_TYPE_BOOLEAN_FALSE = 0xD0;
+    private static final int ABX_INTERNED_NEW = 0xFFFF;
 
     static final class Report {
         final boolean rootAvailable;
@@ -225,17 +259,31 @@ final class RootAttributionScanner {
             systemFiles.add("/data/user/0/com.google.android.gms/shared_prefs/adid_settings.xml");
         }
 
+        command.append("emit_encoded_ssaid() { f=\\\"$1\\\"; ")
+                .append("if command -v base64 >/dev/null 2>&1; then ")
+                .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \\\"$f\\\"; ")
+                .append("base64 \\\"$f\\\" 2>/dev/null | tr -d '\\\\r\\\\n'; ")
+                .append("elif command -v od >/dev/null 2>&1; then ")
+                .append("printf '\\n").append(FILE_HEX_BEGIN).append("\\t%s\\n' \\\"$f\\\"; ")
+                .append("od -An -v -tx1 \\\"$f\\\" 2>/dev/null | tr -d ' \\\\r\\\\n'; ")
+                .append("else printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \\\"$f\\\"; ")
+                .append("cat \\\"$f\\\" 2>/dev/null; fi; ")
+                .append("printf '\\n").append(FILE_END).append("\\n'; }\\n");
         if (!systemFiles.isEmpty()) {
             command.append("for f in ");
             for (String path : systemFiles) command.append(shellQuote(path)).append(' ');
-            command.append("; do [ -r \"$f\" ] || continue; ")
-                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                    .append("case \"$f\" in *settings_ssaid.xml) ")
+            command.append("; do [ -r \\\"$f\\\" ] || continue; case \\\"$f\\\" in *settings_ssaid.xml) ")
                     .append("if command -v abx2xml >/dev/null 2>&1; then ")
-                    .append("abx2xml \"$f\" - 2>/dev/null || cat \"$f\" 2>/dev/null; ")
-                    .append("else cat \"$f\" 2>/dev/null; fi ;; ")
-                    .append("*) cat \"$f\" 2>/dev/null ;; esac; ")
-                    .append("printf '\\n").append(FILE_END).append("\\n'; done; ");
+                    .append("decoded=$(abx2xml \\\"$f\\\" - 2>/dev/null); decode_status=$?; ")
+                    .append("if [ \\\"$decode_status\\\" = 0 ]; then ")
+                    .append("printf '\\\\n").append(FILE_BEGIN).append("\\\\t%s\\\\n' \\\"$f\\\"; ")
+                    .append("printf '%s\\\\n' \\\"$decoded\\\"; ")
+                    .append("printf '\\\\n").append(FILE_END).append("\\\\n'; ")
+                    .append("else emit_encoded_ssaid \\\"$f\\\"; fi; ")
+                    .append("else emit_encoded_ssaid \\\"$f\\\"; fi ;; ")
+                    .append("*) printf '\\\\n").append(FILE_BEGIN).append("\\\\t%s\\\\n' \\\"$f\\\"; ")
+                    .append("cat \\\"$f\\\" 2>/dev/null; ")
+                    .append("printf '\\\\n").append(FILE_END).append("\\\\n' ;; esac; done; ");
         }
         command.append("exit 0");
         return command.toString();
@@ -304,8 +352,12 @@ final class RootAttributionScanner {
                 }
                 continue;
             }
-            if (line.startsWith(FILE_BEGIN + "\t")) {
-                String path = line.substring(FILE_BEGIN.length() + 1);
+            boolean base64File = line.startsWith(FILE_BASE64_BEGIN + "\t");
+            boolean hexFile = line.startsWith(FILE_HEX_BEGIN + "\t");
+            boolean plainFile = line.startsWith(FILE_BEGIN + "\t");
+            if (base64File || hexFile || plainFile) {
+                int markerTab = line.indexOf('\t');
+                String path = line.substring(markerTab + 1);
                 StringBuilder body = new StringBuilder();
                 boolean ended = false;
                 while (++i < lines.length) {
@@ -318,6 +370,8 @@ final class RootAttributionScanner {
                 }
                 if (ended) {
                     String value = body.toString();
+                    if (base64File) value = BASE64_PAYLOAD_PREFIX + value;
+                    else if (hexFile) value = HEX_PAYLOAD_PREFIX + value;
                     String pkg = packageForPath(path, packages);
                     if (pkg != null) {
                         appFiles.computeIfAbsent(pkg, ignored -> new LinkedHashMap<>())
@@ -454,7 +508,28 @@ final class RootAttributionScanner {
     private static String readPerAppSsaid(Map<String, String> systemFiles, String packageName) {
         for (Map.Entry<String, String> entry : systemFiles.entrySet()) {
             if (!normalizePath(entry.getKey()).endsWith("/settings_ssaid.xml")) continue;
-            Matcher tags = XML_TAG.matcher(decodeXml(entry.getValue()));
+            String captured = entry.getValue();
+            if (captured == null) continue;
+
+            byte[] encodedBytes = null;
+            if (captured.startsWith(BASE64_PAYLOAD_PREFIX)) {
+                encodedBytes = decodeBase64Payload(
+                        captured.substring(BASE64_PAYLOAD_PREFIX.length()));
+            } else if (captured.startsWith(HEX_PAYLOAD_PREFIX)) {
+                encodedBytes = decodeHexPayload(captured.substring(HEX_PAYLOAD_PREFIX.length()));
+            }
+
+            if (encodedBytes != null) {
+                String abxValue = readAbxSsaid(encodedBytes, packageName);
+                if (isValidSafeIdentifier(abxValue)) return abxValue;
+                // Some ROMs keep this file as plain XML even when the converter is absent.
+                captured = new String(encodedBytes, StandardCharsets.UTF_8);
+            } else if (captured.startsWith(BASE64_PAYLOAD_PREFIX)
+                    || captured.startsWith(HEX_PAYLOAD_PREFIX)) {
+                continue;
+            }
+
+            Matcher tags = XML_TAG.matcher(decodeXml(captured));
             while (tags.find()) {
                 String tag = tags.group();
                 String owner = xmlAttribute(tag, "package");
@@ -465,6 +540,183 @@ final class RootAttributionScanner {
         }
         return null;
     }
+
+    /**
+     * Decodes the AOSP ABX wire format only far enough to read the package/value
+     * attributes from settings_ssaid.xml. The shell never has to interpret binary XML.
+     */
+    private static String readAbxSsaid(byte[] bytes, String packageName) {
+        if (bytes == null || bytes.length < 5 || bytes[0] != 0x41
+                || bytes[1] != 0x42 || bytes[2] != 0x58 || bytes[3] != 0x00) {
+            return null;
+        }
+        try (DataInputStream input = new DataInputStream(new ByteArrayInputStream(bytes))) {
+            byte[] magic = new byte[4];
+            input.readFully(magic);
+            List<String> interned = new ArrayList<>();
+            Map<String, String> attributes = new LinkedHashMap<>();
+            String currentTag = null;
+            boolean awaitingAttributes = false;
+            int tokenCount = 0;
+
+            while (input.available() > 0 && tokenCount++ < 250000) {
+                int event = input.readUnsignedByte();
+                int token = event & 0x0F;
+                int type = event & 0xF0;
+
+                if (token != ABX_ATTRIBUTE && awaitingAttributes) {
+                    String candidate = packageName.equals(attributes.get("package"))
+                            ? attributes.get("value") : null;
+                    if (isValidSafeIdentifier(candidate)) return candidate;
+                    awaitingAttributes = false;
+                    currentTag = null;
+                    attributes.clear();
+                }
+
+                switch (token) {
+                    case ABX_START_DOCUMENT:
+                        break;
+                    case ABX_END_DOCUMENT:
+                        return null;
+                    case ABX_START_TAG:
+                        currentTag = readAbxInternedUtf(input, interned);
+                        if (currentTag == null) return null;
+                        awaitingAttributes = true;
+                        attributes.clear();
+                        break;
+                    case ABX_END_TAG:
+                        readAbxInternedUtf(input, interned);
+                        break;
+                    case ABX_ATTRIBUTE:
+                        if (!awaitingAttributes) return null;
+                        String name = readAbxInternedUtf(input, interned);
+                        if (name == null) return null;
+                        attributes.put(name, readAbxValue(input, type, interned));
+                        break;
+                    case ABX_TEXT:
+                    case ABX_CDATA:
+                    case ABX_IGNORABLE_WHITESPACE:
+                    case ABX_PROCESSING_INSTRUCTION:
+                    case ABX_COMMENT:
+                    case ABX_DOCDECL:
+                    case ABX_ENTITY_REF:
+                        input.readUTF();
+                        break;
+                    default:
+                        return null;
+                }
+            }
+
+            if (awaitingAttributes && packageName.equals(attributes.get("package"))) {
+                String candidate = attributes.get("value");
+                if (isValidSafeIdentifier(candidate)) return candidate;
+            }
+        } catch (IOException | RuntimeException ignored) {
+            return null;
+        }
+        return null;
+    }
+
+    private static String readAbxInternedUtf(DataInputStream input, List<String> interned)
+            throws IOException {
+        int reference = input.readUnsignedShort();
+        if (reference == ABX_INTERNED_NEW) {
+            String value = input.readUTF();
+            if (interned.size() < ABX_INTERNED_NEW) interned.add(value);
+            return value;
+        }
+        return reference >= 0 && reference < interned.size() ? interned.get(reference) : null;
+    }
+
+    private static String readAbxValue(DataInputStream input, int type, List<String> interned)
+            throws IOException {
+        switch (type) {
+            case ABX_TYPE_NULL:
+                return null;
+            case ABX_TYPE_STRING:
+                return input.readUTF();
+            case ABX_TYPE_STRING_INTERNED:
+                return readAbxInternedUtf(input, interned);
+            case ABX_TYPE_BYTES_HEX:
+            case ABX_TYPE_BYTES_BASE64: {
+                int length = input.readUnsignedShort();
+                byte[] value = new byte[length];
+                input.readFully(value);
+                return type == ABX_TYPE_BYTES_HEX ? toHex(value) : null;
+            }
+            case ABX_TYPE_INT:
+                return Integer.toString(input.readInt());
+            case ABX_TYPE_INT_HEX:
+                return Integer.toHexString(input.readInt());
+            case ABX_TYPE_LONG:
+                return Long.toString(input.readLong());
+            case ABX_TYPE_LONG_HEX:
+                return Long.toHexString(input.readLong());
+            case ABX_TYPE_FLOAT:
+                return Float.toString(input.readFloat());
+            case ABX_TYPE_DOUBLE:
+                return Double.toString(input.readDouble());
+            case ABX_TYPE_BOOLEAN_TRUE:
+                return "true";
+            case ABX_TYPE_BOOLEAN_FALSE:
+                return "false";
+            default:
+                throw new IOException("Unknown ABX value type " + type);
+        }
+    }
+
+    private static String toHex(byte[] bytes) {
+        char[] digits = "0123456789abcdef".toCharArray();
+        char[] output = new char[bytes.length * 2];
+        for (int i = 0; i < bytes.length; i++) {
+            int value = bytes[i] & 0xFF;
+            output[i * 2] = digits[value >>> 4];
+            output[i * 2 + 1] = digits[value & 0x0F];
+        }
+        return new String(output);
+    }
+
+    private static byte[] decodeBase64Payload(String encoded) {
+        if (encoded == null) return null;
+        String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        int buffer = 0;
+        int bits = 0;
+        for (int i = 0; i < encoded.length(); i++) {
+            char c = encoded.charAt(i);
+            if (c == '=') break;
+            if (Character.isWhitespace(c)) continue;
+            int value = alphabet.indexOf(c);
+            if (value < 0) return null;
+            buffer = (buffer << 6) | value;
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                output.write((buffer >>> bits) & 0xFF);
+                buffer &= (1 << bits) - 1;
+            }
+        }
+        return output.size() == 0 ? null : output.toByteArray();
+    }
+
+    private static byte[] decodeHexPayload(String encoded) {
+        if (encoded == null) return null;
+        StringBuilder digits = new StringBuilder(encoded.length());
+        for (int i = 0; i < encoded.length(); i++) {
+            char c = encoded.charAt(i);
+            if (!Character.isWhitespace(c)) digits.append(c);
+        }
+        if (digits.length() == 0 || (digits.length() & 1) != 0) return null;
+        byte[] output = new byte[digits.length() / 2];
+        for (int i = 0; i < output.length; i++) {
+            int high = Character.digit(digits.charAt(i * 2), 16);
+            int low = Character.digit(digits.charAt(i * 2 + 1), 16);
+            if (high < 0 || low < 0) return null;
+            output[i] = (byte) ((high << 4) | low);
+        }
+        return output;
+    }
+
 
     private static String readUserAgent(Map<String, String> files) {
         for (String content : files.values()) {

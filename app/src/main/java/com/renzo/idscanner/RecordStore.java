@@ -34,11 +34,11 @@ final class RecordStore {
             editor.putString(key, merged);
             changed = true;
         }
-        // The current scanner only supplies real User-Agents read from this app's own storage.
-        // Legacy records from versions that synthesized a device UA remain stored, but are hidden
-        // from the UI and Full Export until a fresh source-backed UA is extracted.
+        // Accept either a real UA read from the selected app or Android's live WebView default
+        // supplied by MainActivity when the app has no stored UA. Legacy synthetic records remain
+        // hidden until a current extraction supplies an exportable Mozilla User-Agent.
         if (Provider.APPSFLYER.equals(provider)
-                && ProviderRecordMerger.hasActualAppsFlyerUserAgent(record)
+                && ProviderRecordMerger.hasExportableAppsFlyerUserAgent(record)
                 && !prefs.getBoolean(key + APPSFLYER_UA_VERIFIED, false)) {
             editor.putBoolean(key + APPSFLYER_UA_VERIFIED, true);
             changed = true;

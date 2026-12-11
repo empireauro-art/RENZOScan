@@ -4,7 +4,7 @@ package com.renzo.idscanner;
 final class ProviderRecordMerger {
     private ProviderRecordMerger() {}
 
-    static boolean hasActualAppsFlyerUserAgent(String record) {
+    static boolean hasExportableAppsFlyerUserAgent(String record) {
         String[] values = record == null ? new String[0] : record.split("\\|", -1);
         return values.length == 4 && values[3].startsWith("Mozilla/5.0");
     }

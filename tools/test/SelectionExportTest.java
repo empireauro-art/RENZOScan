@@ -43,6 +43,15 @@ public final class SelectionExportTest {
         check(SelectionExport.build(gaid, "malformed") == null,
                 "Malformed AppsFlyer record must not produce an export");
 
+        String decodedSsaidRecord = "1796949126029-1637629618168457246||bc08b04e44dbfb73|";
+        check("bc08b04e44dbfb73".equals(SelectionExport.androidId(decodedSsaidRecord)),
+                "per-app SSAID decoded from ABX must complete the AID field when cache is absent");
+        String decodedSsaidWithRuntimeUa =
+                SelectionExport.withDefaultUserAgent(decodedSsaidRecord, fallbackUa);
+        check((gaid + "|1796949126029-1637629618168457246|bc08b04e44dbfb73|" + fallbackUa)
+                        .equals(SelectionExport.build(gaid, decodedSsaidWithRuntimeUa)),
+                "ABX-derived per-app SSAID plus real WebView default UA must complete Full Export");
+
         String singular = "singular-device-001|singular-install-002|3caf7b4b-e84b-4c2a-911a-26a1fdc192dc";
         check("singular-device-001".equals(SelectionExport.singularSdid(singular)),
                 "Singular SDID should be parsed from the first field");

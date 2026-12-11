@@ -1,5 +1,7 @@
 package com.renzo.idscanner;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -167,9 +169,10 @@ public final class RootAttributionScannerTest {
 
             write(new File(prefs, "appsflyer-data.xml"),
                     "<map><string name=\"AF_INSTALLATION\">1796949126029-1637629618168457246</string></map>");
-            // The file contents are binary in the fixture; the fake converter represents AOSP abx2xml.
+            // A genuine ABX v0 fixture: START_DOCUMENT, settings/setting tags,
+            // package + value attributes, matching the AOSP binary XML wire format.
             Files.write(new File(system, "settings_ssaid.xml").toPath(),
-                    new byte[]{'A', 'B', 'X', 1, 0, 7, 3, 99, 0, 0});
+                    createAbxSsaid(pkg, "bc08b04e44dbfb73"));
             File converted = new File(root, "decoded-ssaid.xml");
             write(converted, "<settings><setting id=\"12\" name=\"android_id\" package=\""
                     + pkg + "\" value=\"bc08b04e44dbfb73\" /></settings>");
@@ -208,8 +211,79 @@ public final class RootAttributionScannerTest {
                     "decoded ABX settings_ssaid.xml must yield the selected package's AID");
             check(!command.contains("settings get secure android_id"),
                     "root's device-wide Android ID must never be substituted for a package SSAID");
+
+            // Remove the optional platform converter and exercise the portable encoded fallback.
+            check(converter.delete(), "fake abx2xml must be removed before testing the Java fallback");
+            Process fallbackProcess = builder.start();
+            String fallbackStdout = new String(
+                    fallbackProcess.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            String fallbackStderr = new String(
+                    fallbackProcess.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+            int fallbackExit = fallbackProcess.waitFor();
+            check(fallbackStdout.contains("RENZO_FILE_BASE64_BEGIN")
+                            || fallbackStdout.contains("RENZO_FILE_HEX_BEGIN"),
+                    "without abx2xml, shell must safely encode binary SSAID data for Java");
+            RootAttributionScanner.Report fallbackReport = RootAttributionScanner.parseOutput(
+                    fallbackStdout, fallbackStderr, fallbackExit, false,
+                    Collections.singletonList(pkg));
+            String fallbackRecord = fallbackReport.recordsByPackage.get(pkg)
+                    .get(Provider.APPSFLYER);
+            check("bc08b04e44dbfb73".equals(SelectionExport.androidId(fallbackRecord)),
+                    "Java ABX decoder must recover per-app SSAID when abx2xml is unavailable");
         } finally {
             deleteTree(root);
+        }
+    }
+
+    private static byte[] createAbxSsaid(String packageName, String ssaid) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream output = new DataOutputStream(bytes);
+        java.util.List<String> interned = new java.util.ArrayList<>();
+        output.write(new byte[]{0x41, 0x42, 0x58, 0x00}); // ABX_ v0
+        output.writeByte(0x10); // START_DOCUMENT | TYPE_NULL
+        writeAbxStartTag(output, interned, "settings");
+        writeAbxStartTag(output, interned, "setting");
+        writeAbxStringAttribute(output, interned, "id", "12");
+        writeAbxStringAttribute(output, interned, "name", "android_id");
+        writeAbxStringAttribute(output, interned, "package", packageName);
+        writeAbxStringAttribute(output, interned, "value", ssaid);
+        writeAbxEndTag(output, interned, "setting");
+        writeAbxEndTag(output, interned, "settings");
+        output.writeByte(0x11); // END_DOCUMENT | TYPE_NULL
+        output.flush();
+        return bytes.toByteArray();
+    }
+
+    private static void writeAbxStartTag(DataOutputStream output, java.util.List<String> refs,
+                                         String tag) throws Exception {
+        output.writeByte(0x32); // START_TAG | TYPE_STRING_INTERNED
+        writeAbxInternedUtf(output, refs, tag);
+    }
+
+    private static void writeAbxEndTag(DataOutputStream output, java.util.List<String> refs,
+                                       String tag) throws Exception {
+        output.writeByte(0x33); // END_TAG | TYPE_STRING_INTERNED
+        writeAbxInternedUtf(output, refs, tag);
+    }
+
+    private static void writeAbxStringAttribute(DataOutputStream output,
+                                                java.util.List<String> refs,
+                                                String name, String value) throws Exception {
+        output.writeByte(0x2F); // ATTRIBUTE | TYPE_STRING
+        writeAbxInternedUtf(output, refs, name);
+        output.writeUTF(value);
+    }
+
+    private static void writeAbxInternedUtf(DataOutputStream output,
+                                            java.util.List<String> refs,
+                                            String value) throws Exception {
+        int reference = refs.indexOf(value);
+        if (reference >= 0) {
+            output.writeShort(reference);
+        } else {
+            output.writeShort(0xFFFF);
+            output.writeUTF(value);
+            refs.add(value);
         }
     }
 
