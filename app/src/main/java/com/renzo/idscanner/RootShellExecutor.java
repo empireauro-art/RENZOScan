@@ -48,7 +48,7 @@ final class RootShellExecutor {
         } catch (IOException error) {
             String message = error.getMessage();
             if (message == null) message = "no detail";
-            message = message.replace('\\n', ' ').replace('\\r', ' ');
+            message = message.replace((char) 10, ' ').replace((char) 13, ' ');
             return new Result("", error.getClass().getSimpleName() + ": " + message,
                     -1, false, false);
         }
