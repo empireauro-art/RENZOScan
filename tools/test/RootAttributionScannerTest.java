@@ -288,6 +288,12 @@ public final class RootAttributionScannerTest {
                     shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
                     Collections.singletonList(pkg), Provider.SINGULAR, true);
             Map<String, String> records = report.recordsByPackage.get(pkg);
+            if (records == null || !records.containsKey(Provider.SINGULAR)) {
+                System.out.println("DEEP_SCAN_DEBUG stdout:\\n" + shell.stdout
+                        + "\\nDEEP_SCAN_DEBUG stderr:\\n" + shell.stderr
+                        + "\\nDEEP_SCAN_DEBUG report providers: " + report.providersByPackage
+                        + "\\nDEEP_SCAN_DEBUG diagnostic: " + report.diagnostic);
+            }
             check(records != null && records.containsKey(Provider.SINGULAR),
                     "deep scan should detect a Singular provider record");
             check(sdid.equals(SelectionExport.singularSdid(records.get(Provider.SINGULAR))),
