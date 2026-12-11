@@ -320,14 +320,13 @@ final class RootAttributionScanner {
                     : (exitCode == 0 ? "ROOT SHELL EXITED WITHOUT UID 0 CONFIRMATION"
                     : "ROOT COMMAND FAILED (EXIT " + exitCode + ")");
         }
+        return new Report(root && (exitCode == 0 || timedOut), providers, records,
+                scanned, diagnostic, deviceGaid, timedOut);
+    }
     private static String diagnosticSuffix(String stderr) {
         if (stderr == null || stderr.trim().isEmpty()) return "";
         String cleaned = stderr.replaceAll("[\\r\\n\\t]+", " ").trim();
         if (cleaned.length() > 260) cleaned = cleaned.substring(0, 260);
         return " • " + cleaned;
-    }
-
-        return new Report(root && (exitCode == 0 || timedOut), providers, records,
-                scanned, diagnostic, deviceGaid, timedOut);
     }
 }
