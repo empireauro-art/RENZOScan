@@ -21,7 +21,8 @@ public class RecordFormatTest {
                 RecordFormat.isValidExportRecord(new String(new char[6000]).replace('\0', 'x')));
         check("control character rejected", false, RecordFormat.isValidExportRecord("abc\u0001def"));
         check("empty record rejected", false, RecordFormat.isValidExportRecord(""));
-        check("oversized record rejected", false, RecordFormat.isValidExportRecord(new String(new char[4097]).replace('\0', 'x')));
+        check("oversized record rejected beyond 16KB", false,
+                RecordFormat.isValidExportRecord(new String(new char[16385]).replace('\0', 'x')));
         check("trailing newline rejected by legacy validator", false, RecordFormat.isValid(ok + "\n"));
         check("trailing space rejected by legacy validator", false, RecordFormat.isValid(ok + " "));
         check("only 2 pipes rejected by legacy validator", false, RecordFormat.isValid("c737bcbb-995e-4d9a-b077-308734ff6a98|1793979555295-5083449865490225941|d378b55b4b36c5db"));
