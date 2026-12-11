@@ -152,6 +152,8 @@ public class MainActivity extends Activity {
     private String selectedFullExport;
     private String selectedSingularInstallId;
     private String selectedSingularSdid;
+    private final Set<String> singularInstallScanAttempted =
+            Collections.synchronizedSet(new HashSet<>());
     private boolean appScreenVisible;
     private boolean appListRefreshRunning;
     private boolean appListRefreshQueued;
@@ -375,7 +377,7 @@ public class MainActivity extends Activity {
                             }
                         }
                         if (progress == total && selectedItem == null && scanStatus != null) {
-                            scanStatus.setText("APP LIST READY • SDK DETECTION COMPLETE");
+                            scanStatus.setText(ScanStatus.READY);
                         }
                         requestBackgroundPrewarm();
                     } else if (rootGateVisible && gateStatus != null) {
@@ -621,7 +623,7 @@ public class MainActivity extends Activity {
             renderSelection();
             loadAppIconsInBackground(preparedItems);
             if (scanStatus != null) {
-                scanStatus.setText("APP LIST READY • SELECT AN APP TO READ IDS");
+                scanStatus.setText(ScanStatus.READY);
             }
         }
         if (state.getBoolean(ROOT_VERIFIED, false) && TextUtils.isEmpty(gaidValue)) {
@@ -747,7 +749,7 @@ public class MainActivity extends Activity {
         statusLp.topMargin = dp(5);
         statusLp.bottomMargin = dp(4);
         scanStatus = new TextView(this);
-        scanStatus.setText("SDK DETECTION  •  ROOT OPTIONAL");
+        scanStatus.setText(ScanStatus.READY);
         scanStatus.setTextColor(MUTED);
         scanStatus.setTextSize(10.5f);
         scanStatus.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -844,7 +846,8 @@ public class MainActivity extends Activity {
         singularPanel.setOrientation(LinearLayout.HORIZONTAL);
         singularPanel.setVisibility(View.GONE);
         singularPanel.setPadding(0, dp(4), 0, dp(3));
-        singularInstallValue = addSingularCopyCard(singularPanel, "INSTALL ID", "NOT FOUND", true);
+        singularInstallValue = addSingularCopyCard(
+                singularPanel, "INSTALL ID", "TAP TO EXTRACT INSTALL ID", true);
         singularSdidValue = addSingularCopyCard(singularPanel, "SDID", "NOT FOUND", false);
         page.addView(singularPanel);
     }
@@ -859,10 +862,17 @@ public class MainActivity extends Activity {
         box.setClickable(true);
         box.setFocusable(true);
         box.setOnClickListener(v -> {
-            if (installId) copyValue("Install ID", selectedSingularInstallId,
-                    "Singular Install ID not found in this app's local data");
-            else copyValue("SDID", selectedSingularSdid,
-                    "Singular SDID not found in this app's local data");
+            if (installId) {
+                if (TextUtils.isEmpty(selectedSingularInstallId)) {
+                    startSingularInstallIdExtraction();
+                } else {
+                    copyValue("Install ID", selectedSingularInstallId,
+                            "Singular Install ID not found in this app's local data");
+                }
+            } else {
+                copyValue("SDID", selectedSingularSdid,
+                        "Singular SDID not found in this app's local data");
+            }
         });
         TextView label = new TextView(this);
         label.setText(title);
@@ -1031,7 +1041,7 @@ public class MainActivity extends Activity {
             updateAppsButton.setAlpha(1f);
             updateAppsButton.setText("⟳  UPDATE APPS");
         }
-        if (scanStatus != null) scanStatus.setText("REFRESHING APP LIST…");
+        if (scanStatus != null) scanStatus.setText(ScanStatus.SCANNING);
 
         // Snapshot existing tiles on the UI thread. Existing icons and SDK findings are reused.
         Map<String, Item> previous = new HashMap<>();
@@ -1062,10 +1072,10 @@ public class MainActivity extends Activity {
                     // Classify every launcher app in the background immediately after the
                     // list appears; users should not have to tap each tile to discover its SDK.
                     scanProvidersForAllApps(new ArrayList<>(items));
-                    if (scanStatus != null) scanStatus.setText("APP LIST READY  •  DETECTING SDKs");
+                    if (scanStatus != null) scanStatus.setText(ScanStatus.COMPLETED);
                 } else {
                     if (scanStatus != null) {
-                        scanStatus.setText("APP LIST UPDATE FAILED  •  TRY AGAIN");
+                        scanStatus.setText(ScanStatus.FAILED);
                     }
                     resumeBackgroundPrewarm();
                 }
@@ -1116,7 +1126,7 @@ public class MainActivity extends Activity {
         rootCheckInProgress = true;
         checkRootButton.setEnabled(false);
         checkRootButton.setText("CHECKING…");
-        scanStatus.setText("CHECKING ROOT ACCESS");
+        scanStatus.setText(ScanStatus.SCANNING);
 
         workers.execute(() -> {
             boolean hasRoot = RootAttributionScanner.checkRoot();
@@ -1129,18 +1139,18 @@ public class MainActivity extends Activity {
                     checkRootButton.setVisibility(View.GONE);
                     Item currentSelection = selectedItem;
                     if (currentSelection != null) {
-                        scanStatus.setText("ROOT READY • REFRESHING SELECTED APP");
+                        scanStatus.setText(ScanStatus.COMPLETED);
                         long requestId = ++selectionGeneration;
                         startSelectedAppScan(currentSelection, requestId);
                     } else {
-                        scanStatus.setText("ROOT READY • SELECT AN APP TO SCAN");
+                        scanStatus.setText(ScanStatus.COMPLETED);
                         resumeBackgroundPrewarm();
                     }
                 } else {
                     state.edit().putBoolean(ROOT_VERIFIED, false).apply();
                     checkRootButton.setVisibility(View.VISIBLE);
                     checkRootButton.setText("CHECK AGAIN");
-                    scanStatus.setText("ROOT NOT AVAILABLE  •  SDK MODE ACTIVE");
+                    scanStatus.setText(ScanStatus.FAILED);
                     Toast.makeText(this,
                             "Root unavailable. SDK detection remains available.", Toast.LENGTH_LONG).show();
                 }
@@ -1285,9 +1295,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (!appScreenVisible || isFinishing() || isDestroyed()) return;
                 if (scanStatus != null && selectedItem == null) {
-                    scanStatus.setText(wasInterrupted
-                            ? "APP LIST READY • SDK CLASSIFICATION PAUSED"
-                            : "APP LIST READY • SDK DETECTION COMPLETE");
+                    scanStatus.setText(ScanStatus.READY);
                 }
                 if (!wasInterrupted && (activeSelectionTask == null || activeSelectionTask.isDone())) {
                     resumeBackgroundPrewarm();
@@ -1406,41 +1414,17 @@ public class MainActivity extends Activity {
                     renderSelection();
                 }
 
-                if (!rootAttemptedResult) {
-                    scanStatus.setText("ROOT NOT VERIFIED  •  CHECK ROOT TO READ APP DATA");
-                } else if (!rootSucceededResult) {
-                    scanStatus.setText("ROOT READ FAILED  •  " + lastRootDiagnostic);
-                } else if (current != null && selectedProvider != null) {
-                    String raw = store.get(packageName, selectedProvider);
-                    boolean hasId = hasExtractedIdentifier(selectedProvider, raw);
-                    String providerName = Provider.displayName(selectedProvider);
-                    if (lastRootDiagnostic.contains("TIME LIMIT")
-                            || lastRootDiagnostic.contains("SHELL EXIT")) {
-                        scanStatus.setText("انتهت مهلة الفحص • تم الاحتفاظ بالنتائج الجزئية");
-                    } else if (!hasId && Provider.SINGULAR.equals(selectedProvider)) {
-                        boolean foundFiles = current.rootProviders != null
-                                && current.rootProviders.contains(Provider.SINGULAR);
-                        scanStatus.setText(foundFiles
-                                ? "Singular • عُثر على ملفات تخزين دون معرّف صالح"
-                                : "Singular • لم يتم العثور على ملفات تخزين (تأكد من تشغيل اللعبة)");
-                    } else if (!hasId && Provider.APPSFLYER.equals(selectedProvider)) {
-                        scanStatus.setText(current.rootProviders != null
-                                && current.rootProviders.contains(Provider.APPSFLYER)
-                                ? "AppsFlyer • عُثر على ملفات دون AppsFlyer ID صالح"
-                                : "AppsFlyer • لم يتم العثور على ملفات تخزين (تأكد من تشغيل اللعبة)");
-                    } else if (Provider.SINGULAR.equals(selectedProvider)
-                            && SelectionExport.singularInstallId(raw) == null) {
-                        scanStatus.setText("Singular • جاهز • INSTALL ID NOT STORED BY SDK");
-                    } else if (hasId) {
-                        scanStatus.setText(providerName + " • جاهز");
-                    } else {
-                        scanStatus.setText(providerName + " • لم يتم العثور على معرّف");
-                    }
-                } else if (current != null && !candidateProviders(current).isEmpty()) {
-                    scanStatus.setText("لم يتم العثور على بيانات تخزين لمزوّد اللعبة بعد");
-                } else {
-                    scanStatus.setText("لا توجد بيانات SDK قابلة للاستخراج لهذا التطبيق");
-                }
+                String selectedRecord = current == null || selectedProvider == null
+                        ? null : store.get(packageName, selectedProvider);
+                boolean selectedHasData = current != null && selectedProvider != null
+                        && (Provider.ADJUST.equals(selectedProvider)
+                        ? SingularValueValidator.isValidGaid(gaidValue)
+                        : hasExtractedIdentifier(selectedProvider, selectedRecord));
+                boolean scanCompleted = rootAttemptedResult && rootSucceededResult
+                        && !lastRootDiagnostic.contains("TIME LIMIT")
+                        && !lastRootDiagnostic.contains("SHELL EXIT");
+                scanStatus.setText(scanCompleted && selectedHasData
+                        ? ScanStatus.COMPLETED : ScanStatus.FAILED);
                 renderSecondaryProviderAction();
                 resumeBackgroundPrewarm();
             });
@@ -1604,8 +1588,7 @@ public class MainActivity extends Activity {
         }
         final String target = targetProvider;
         TextView action = new TextView(this);
-        action.setText("⌕  هل تبحث عن معرفات " + Provider.displayName(target)
-                + " لهذه اللعبة؟ • عرض");
+        action.setText("⌕  هل تبحث لهذه اللعبة عن معرفات " + Provider.displayName(target) + "؟");
         action.setTextColor(0xFFFFD86B);
         action.setTextSize(10f);
         action.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -1666,9 +1649,15 @@ public class MainActivity extends Activity {
 
     private boolean runRootExtraction(List<Item> loaded, List<String> packages,
                                       String onlyProvider, boolean deepScan) {
+        return runRootExtraction(loaded, packages, onlyProvider, deepScan, 0L);
+    }
+
+    private boolean runRootExtraction(List<Item> loaded, List<String> packages,
+                                      String onlyProvider, boolean deepScan, long timeoutMs) {
         try {
-            RootAttributionScanner.Report report =
-                    RootAttributionScanner.scan(packages, onlyProvider, deepScan);
+            RootAttributionScanner.Report report = timeoutMs > 0
+                    ? RootAttributionScanner.scan(packages, onlyProvider, deepScan, timeoutMs)
+                    : RootAttributionScanner.scan(packages, onlyProvider, deepScan);
             lastRootScannedPackages = report.scannedPackages;
             lastRootRecordCount = 0;
             for (Map<String, String> records : report.recordsByPackage.values()) {
@@ -1733,6 +1722,58 @@ public class MainActivity extends Activity {
             lastRootDiagnostic = "ROOT SCAN CANCELLED";
             return false;
         }
+    }
+
+    private void startSingularInstallIdExtraction() {
+        if (selectedItem == null || !Provider.SINGULAR.equals(selectedProvider)) return;
+        if (!state.getBoolean(ROOT_VERIFIED, false)) {
+            scanStatus.setText(ScanStatus.FAILED);
+            Toast.makeText(this, "Root access is required to read app-private data",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final Item target = selectedItem;
+        final String packageName = target.pkg;
+        final long requestId = ++selectionGeneration;
+        pauseBackgroundPrewarm();
+        Future<?> previousTask = activeSelectionTask;
+        if (previousTask != null) previousTask.cancel(true);
+
+        scanStatus.setText(ScanStatus.SCANNING);
+        singularInstallValue.setText(ScanStatus.SCANNING);
+        activeSelectionTask = selectionWorker.submit(() -> {
+            if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
+            boolean rootRead = runRootExtraction(Collections.singletonList(target),
+                    Collections.singletonList(packageName), Provider.SINGULAR, true,
+                    RootAttributionScanner.installIdScanTimeoutMs());
+            String updatedRecord = store.get(packageName, Provider.SINGULAR);
+            String installId = SelectionExport.singularInstallId(updatedRecord);
+            boolean completed = rootRead && !lastRootDiagnostic.contains("TIME LIMIT");
+            if (completed) singularInstallScanAttempted.add(packageName);
+
+            runOnUiThread(() -> {
+                if (requestId != selectionGeneration || !appScreenVisible
+                        || isFinishing() || isDestroyed()) return;
+                Item current = findItem(packageName);
+                if (current != null) {
+                    current.rootProviders = store.getRootProviders(packageName);
+                    selectedItem = current;
+                }
+                selectedSingularInstallId = installId;
+                renderSelection();
+                if (TextUtils.isEmpty(installId)) {
+                    singularInstallValue.setText(completed
+                            ? "NOT STORED BY SDK" : "TAP TO EXTRACT INSTALL ID");
+                } else {
+                    singularInstallValue.setText(installId);
+                }
+                scanStatus.setText(!TextUtils.isEmpty(installId)
+                        ? ScanStatus.COMPLETED : ScanStatus.FAILED);
+                updateTileVisuals();
+                resumeBackgroundPrewarm();
+            });
+        });
     }
 
     private Item findItem(String pkg) {
@@ -1893,7 +1934,7 @@ public class MainActivity extends Activity {
         if (item == null || !appScreenVisible) return;
         pauseBackgroundPrewarm();
         if (appListRefreshRunning && scanStatus != null) {
-            scanStatus.setText("APP LIST REFRESHING • SELECTED APP SCAN CONTINUES");
+            scanStatus.setText(ScanStatus.SCANNING);
         }
         String previousPackage = selectedItem == null ? null : selectedItem.pkg;
         String previousProvider = selectedProvider;
@@ -2081,8 +2122,10 @@ public class MainActivity extends Activity {
             }
             selectedFullExport = SelectionExport.buildSingular(gaidValue, raw);
             singularPanel.setVisibility(View.VISIBLE);
+            String installPlaceholder = singularInstallScanAttempted.contains(selectedItem.pkg)
+                    ? "NOT STORED BY SDK" : "TAP TO EXTRACT INSTALL ID";
             singularInstallValue.setText(TextUtils.isEmpty(selectedSingularInstallId)
-                    ? "NOT STORED BY SDK" : selectedSingularInstallId);
+                    ? installPlaceholder : selectedSingularInstallId);
             singularInstallValue.setTextColor(TextUtils.isEmpty(selectedSingularInstallId)
                     ? MUTED : 0xFFD4AF37);
             singularSdidValue.setText(TextUtils.isEmpty(selectedSingularSdid)
@@ -2148,7 +2191,7 @@ public class MainActivity extends Activity {
                     renderSelection();
                     updateTileVisuals();
                     if (scanStatus != null && selectedItem == null) {
-                        scanStatus.setText("ROOT READY  •  DEVICE GAID READ");
+                        scanStatus.setText(ScanStatus.COMPLETED);
                     }
                 });
             } catch (IOException | InterruptedException error) {
@@ -2169,7 +2212,9 @@ public class MainActivity extends Activity {
 
     private void copyFullExport() {
         String label = Provider.SINGULAR.equals(selectedProvider)
-                ? "GAID|SDID" : Provider.APPSFLYER.equals(selectedProvider)
+                ? (selectedFullExport != null && selectedFullExport.split("\\|", -1).length >= 3
+                ? "GAID|SDID|Install ID" : "GAID|SDID")
+                : Provider.APPSFLYER.equals(selectedProvider)
                 ? "GAID|AppsFlyer ID|AID|UA" : "FULL EXPORT";
         copyValue(label, selectedFullExport,
                 "Full export is not ready. Check that the required identifiers are available.");

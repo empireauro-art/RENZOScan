@@ -48,7 +48,7 @@ final class SelectionExport {
         return gaid + "|" + id + "|" + aid + "|" + ua;
     }
 
-    /** Singular record format is SDID|Install ID. Full Export is exactly GAID|SDID. */
+    /** Singular record format is SDID|Install ID|AIFA. Install ID is optional in Full Export. */
     static String singularSdid(String record) {
         String[] values = providerFields(record);
         return values == null ? null : nonEmpty(values[0]);
@@ -69,7 +69,11 @@ final class SelectionExport {
     static String buildSingular(String gaid, String record) {
         String sdid = singularSdid(record);
         String effectiveGaid = SingularValueValidator.isValidGaid(gaid) ? gaid : singularGaid(record);
-        return effectiveGaid == null || sdid == null ? null : effectiveGaid + "|" + sdid;
+        if (effectiveGaid == null || sdid == null) return null;
+        String installId = singularInstallId(record);
+        return installId == null
+                ? effectiveGaid + "|" + sdid
+                : effectiveGaid + "|" + sdid + "|" + installId;
     }
 
     /** Adjust record currently stores the Adjust advertising ID when locally available. */
