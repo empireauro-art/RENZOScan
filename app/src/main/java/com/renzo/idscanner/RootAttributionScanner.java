@@ -73,36 +73,10 @@ final class RootAttributionScanner {
     }
     static Report scan(List<String> packageNames, String onlyProvider, boolean deepScan)
             throws IOException, InterruptedException {
-        Process process = new ProcessBuilder("su", "-c",
-                buildCommand(packageNames, onlyProvider, deepScan))
-                .redirectErrorStream(true).start();
-        StringBuilder output = new StringBuilder();
-        Thread reader = new Thread(() -> {
-            try (BufferedReader buffered = new BufferedReader(new InputStreamReader(
-                    process.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = buffered.readLine()) != null) output.append(line).append('\n');
-            } catch (IOException ignored) {
-                // The process may close its stream when a scan times out.
-            }
-        }, "renzo-root-output");
-        reader.setDaemon(true);
-        reader.start();
-        boolean timedOut = false;
-        try {
-            timedOut = !waitForProcess(process, 3500L);
-            if (timedOut) {
-                // Stop this selected-app scan while preserving complete output emitted so far.
-                process.destroyForcibly();
-                process.waitFor();
-            }
-            reader.join(700L);
-        } catch (InterruptedException e) {
-            process.destroyForcibly();
-            reader.interrupt();
-            throw e;
-        }
-        return parseOutput(output.toString(), timedOut ? 0 : process.exitValue(), timedOut);
+        String script = buildCommand(packageNames, onlyProvider, deepScan);
+        // Keep su's -c argument short; stream the complete shell script through stdin.
+        RootShellExecutor.Result result = RootShellExecutor.execute(script, 6000L);
+        return parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut);
     }
     private static boolean waitForProcess(Process process, long timeoutMs) throws InterruptedException {
         long deadline = System.currentTimeMillis() + timeoutMs;
@@ -277,10 +251,14 @@ final class RootAttributionScanner {
         return "'" + safe.replace("'", "'\"'\"'") + "'";
     }
     static Report parseOutput(String output, int exitCode) {
-        return parseOutput(output, exitCode, false);
+        return parseOutput(output, "", exitCode, false);
     }
 
     static Report parseOutput(String output, int exitCode, boolean timedOut) {
+        return parseOutput(output, "", exitCode, timedOut);
+    }
+
+    static Report parseOutput(String output, String stderr, int exitCode, boolean timedOut) {
         Map<String, Set<String>> providers = new LinkedHashMap<>();
         Map<String, Map<String, String>> records = new LinkedHashMap<>();
         boolean root = false;
@@ -334,9 +312,21 @@ final class RootAttributionScanner {
         }
         if (timedOut && root) {
             diagnostic = "ROOT SCAN TIME LIMIT • PARTIAL RESULTS PRESERVED";
+        } else if (timedOut) {
+            diagnostic = "ROOT SHELL TIMED OUT BEFORE UID 0 CONFIRMATION" + diagnosticSuffix(stderr);
         } else if (!root && diagnostic.isEmpty()) {
-            diagnostic = exitCode == 0 ? "Root shell did not confirm UID 0" : "Root command failed";
+            diagnostic = stderr != null && !stderr.trim().isEmpty()
+                    ? "ROOT SHELL STARTUP ERROR" + diagnosticSuffix(stderr)
+                    : (exitCode == 0 ? "ROOT SHELL EXITED WITHOUT UID 0 CONFIRMATION"
+                    : "ROOT COMMAND FAILED (EXIT " + exitCode + ")");
         }
+    private static String diagnosticSuffix(String stderr) {
+        if (stderr == null || stderr.trim().isEmpty()) return "";
+        String cleaned = stderr.replaceAll("[\\r\\n\\t]+", " ").trim();
+        if (cleaned.length() > 260) cleaned = cleaned.substring(0, 260);
+        return " • " + cleaned;
+    }
+
         return new Report(root && (exitCode == 0 || timedOut), providers, records,
                 scanned, diagnostic, deviceGaid, timedOut);
     }
