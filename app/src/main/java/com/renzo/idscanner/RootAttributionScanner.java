@@ -34,7 +34,7 @@ final class RootAttributionScanner {
     private static final long SCAN_TIMEOUT_MS = 3000L;
     private static final long DEEP_SCAN_TIMEOUT_MS = 15000L;
     private static final long DEEP_FILE_LIMIT_BYTES = 131072L;
-    private static final int DEEP_FILE_LIMIT_PER_DIRECTORY = 32;
+    private static final int DEEP_FILE_LIMIT = 20;
     private static final String ROOT_MARKER = "RENZO_ROOT_OK";
     private static final String FILE_BEGIN = "RENZO_FILE_BEGIN";
     private static final String FILE_BASE64_BEGIN = "RENZO_FILE_BASE64_BEGIN";
@@ -263,11 +263,10 @@ final class RootAttributionScanner {
                 if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
             }
             command.append("; do d=\"$base/$pkg\"; [ -d \"$d\" ] || continue; ")
-                    .append("for folder in shared_prefs files no_backup databases cache; do ")
-                    .append("dir=\"$d/$folder\"; [ -d \"$dir\" ] || continue; ")
-                    .append("count=0; find \"$dir\" -maxdepth 2 -type f 2>/dev/null | ")
+                    .append("count=0; find \"$d/shared_prefs\" \"$d/files\" \"$d/no_backup\" ")
+                    .append("\"$d/databases\" \"$d/cache\" -maxdepth 2 -type f 2>/dev/null | ")
                     .append("while IFS= read -r f; do count=$((count+1)); ")
-                    .append("[ \"$count\" -le ").append(DEEP_FILE_LIMIT_PER_DIRECTORY).append(" ] || break; ")
+                    .append("[ \"$count\" -le ").append(DEEP_FILE_LIMIT).append(" ] || break; ")
                     .append("size=$(wc -c < \"$f\" 2>/dev/null); ")
                     .append("case \"$size\" in ''|*[!0-9]*) continue ;; esac; ")
                     .append("[ \"$size\" -le ").append(DEEP_FILE_LIMIT_BYTES).append(" ] || continue; ")
