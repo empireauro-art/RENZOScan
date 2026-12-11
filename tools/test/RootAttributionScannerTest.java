@@ -253,8 +253,7 @@ public final class RootAttributionScannerTest {
             String encodedPrefs = "%7B%22singular_id%22%3A%22" + sdid
                     + "%22%7D";
             write(new File(files, "unity-state.cfg"), encodedPrefs);
-            write(new File(databases, "singular_events.db"),
-                    "{\\"event\\":\\"install\\",\\"install_id\\":\\"" + installId + "\\"}");
+            write(new File(databases, "singular_events.db"), "event=install;install_id=" + installId);
             write(new File(noBackup, "custom-values.txt"),
                     "{\\"custom_user_id\\":\\"99999999-9999-4999-8999-999999999999\\"}");
 
@@ -267,7 +266,7 @@ public final class RootAttributionScannerTest {
                     new File(root, "gms").getAbsolutePath(),
                     new File(root, "secure.xml").getAbsolutePath(),
                     false, Provider.SINGULAR, true);
-            check(command.contains("find \\"$dir\\" -maxdepth 2")
+            check(command.contains("find " + (char) 34 + "$dir" + (char) 34 + " -maxdepth 2")
                             && command.contains("databases")
                             && command.contains("sqlite3 -readonly"),
                     "deep mode must search scoped app folders and inspect SQLite when available");
