@@ -259,31 +259,31 @@ final class RootAttributionScanner {
             systemFiles.add("/data/user/0/com.google.android.gms/shared_prefs/adid_settings.xml");
         }
 
-        command.append("emit_encoded_ssaid() { f=\\\"$1\\\"; ")
+        command.append("emit_encoded_ssaid() { f=\"$1\"; ")
                 .append("if command -v base64 >/dev/null 2>&1; then ")
-                .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \\\"$f\\\"; ")
-                .append("base64 \\\"$f\\\" 2>/dev/null | tr -d '\\\\r\\\\n'; ")
+                .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
                 .append("elif command -v od >/dev/null 2>&1; then ")
-                .append("printf '\\n").append(FILE_HEX_BEGIN).append("\\t%s\\n' \\\"$f\\\"; ")
-                .append("od -An -v -tx1 \\\"$f\\\" 2>/dev/null | tr -d ' \\\\r\\\\n'; ")
-                .append("else printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \\\"$f\\\"; ")
-                .append("cat \\\"$f\\\" 2>/dev/null; fi; ")
+                .append("printf '\\n").append(FILE_HEX_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                .append("od -An -v -tx1 \"$f\" 2>/dev/null | tr -d ' \\r\\n'; ")
+                .append("else printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                .append("cat \"$f\" 2>/dev/null; fi; ")
                 .append("printf '\\n").append(FILE_END).append("\\n'; }\\n");
         if (!systemFiles.isEmpty()) {
             command.append("for f in ");
             for (String path : systemFiles) command.append(shellQuote(path)).append(' ');
-            command.append("; do [ -r \\\"$f\\\" ] || continue; case \\\"$f\\\" in *settings_ssaid.xml) ")
+            command.append("; do [ -r \"$f\" ] || continue; case \"$f\" in *settings_ssaid.xml) ")
                     .append("if command -v abx2xml >/dev/null 2>&1; then ")
-                    .append("decoded=$(abx2xml \\\"$f\\\" - 2>/dev/null); decode_status=$?; ")
-                    .append("if [ \\\"$decode_status\\\" = 0 ]; then ")
-                    .append("printf '\\\\n").append(FILE_BEGIN).append("\\\\t%s\\\\n' \\\"$f\\\"; ")
-                    .append("printf '%s\\\\n' \\\"$decoded\\\"; ")
-                    .append("printf '\\\\n").append(FILE_END).append("\\\\n'; ")
-                    .append("else emit_encoded_ssaid \\\"$f\\\"; fi; ")
-                    .append("else emit_encoded_ssaid \\\"$f\\\"; fi ;; ")
-                    .append("*) printf '\\\\n").append(FILE_BEGIN).append("\\\\t%s\\\\n' \\\"$f\\\"; ")
-                    .append("cat \\\"$f\\\" 2>/dev/null; ")
-                    .append("printf '\\\\n").append(FILE_END).append("\\\\n' ;; esac; done; ");
+                    .append("decoded=$(abx2xml \"$f\" - 2>/dev/null); decode_status=$?; ")
+                    .append("if [ \"$decode_status\" = 0 ]; then ")
+                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                    .append("printf '%s\\n' \"$decoded\"; ")
+                    .append("printf '\\n").append(FILE_END).append("\\n'; ")
+                    .append("else emit_encoded_ssaid \"$f\"; fi; ")
+                    .append("else emit_encoded_ssaid \"$f\"; fi ;; ")
+                    .append("*) printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                    .append("cat \"$f\" 2>/dev/null; ")
+                    .append("printf '\\n").append(FILE_END).append("\\n' ;; esac; done; ");
         }
         command.append("exit 0");
         return command.toString();

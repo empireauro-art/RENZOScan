@@ -9,6 +9,12 @@ final class ProviderRecordMerger {
         return values.length == 4 && values[3].startsWith("Mozilla/5.0");
     }
 
+    /** @deprecated Use hasExportableAppsFlyerUserAgent; retained for older tests/callers. */
+    @Deprecated
+    static boolean hasActualAppsFlyerUserAgent(String record) {
+        return hasExportableAppsFlyerUserAgent(record);
+    }
+
     /** Hides legacy UA data until a current scan has verified its source in app storage. */
     static String withoutUnverifiedAppsFlyerUserAgent(String record) {
         String[] values = record == null ? new String[0] : record.split("\\|", -1);
