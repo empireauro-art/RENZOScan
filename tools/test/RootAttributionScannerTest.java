@@ -518,3 +518,18 @@ public final class RootAttributionScannerTest {
         if (!condition) throw new AssertionError(message);
     }
 }
+
+        String fastAppsFlyerCommand = RootAttributionScanner.buildCommand(
+                Collections.singletonList("com.example.game"), Provider.APPSFLYER, false);
+        check(fastAppsFlyerCommand.contains("RENZO_FAST_APPSFLYER_OUTPUT")
+                        && !fastAppsFlyerCommand.contains("find ")
+                        && !fastAppsFlyerCommand.contains("grep_key_value()")
+                        && !fastAppsFlyerCommand.contains("RENZO_SINGULAR_FALLBACK"),
+                "AppsFlyer background and foreground mode must contain only direct reads");
+        String fastSingularCommand = RootAttributionScanner.buildCommand(
+                Collections.singletonList("com.example.game"), Provider.SINGULAR, false);
+        check(fastSingularCommand.contains("RENZO_FAST_SINGULAR_OUTPUT")
+                        && !fastSingularCommand.contains("find ")
+                        && !fastSingularCommand.contains("grep_key_value()")
+                        && !fastSingularCommand.contains("RENZO_SINGULAR_FALLBACK"),
+                "temporary Singular mode must scan only direct SharedPreferences XML");

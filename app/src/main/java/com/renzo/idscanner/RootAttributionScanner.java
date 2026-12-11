@@ -203,11 +203,12 @@ final class RootAttributionScanner {
         sh.append("  [ -n \"$APP_DIRS\" ] && scanned=$((scanned+1))\n");
         sh.append("if [ \"$ONLY_PROVIDER\" = 'all' ] || [ \"$ONLY_PROVIDER\" = 'appsflyer' ]; then\n");
         sh.append("  af_found=0; af_id=''; af_cached=''; app_android_id=''; ua=''\n");
-        sh.append("  read_af_xml() { f=\"$1\"; [ -f \"$f\" ] || return; case \"$f\" in *appsflyer*|*AppsFlyer*) af_found=1 ;; esac; [ -n \"$af_id\" ] || af_id=$(first_value \"$f\" AF_INSTALLATION appsflyer_id uid appsFlyerId af_id af_uid); [ -n \"$af_cached\" ] || af_cached=$(first_value \"$f\" androidIdCached android_id_cached); [ -n \"$ua\" ] || ua=$(grep -ahoE 'Mozilla/5\\.0[^<\"]*' \"$f\" 2>/dev/null | head -n 1); }\n");
+        sh.append("  read_af_xml() { f=\"$1\"; [ -f \"$f\" ] || return; case \"$f\" in *appsflyer*|*AppsFlyer*) af_found=1 ;; esac; [ -n \"$af_id\" ] || af_id=$(first_value \"$f\" AF_INSTALLATION uid appsflyer_id af_uid appsFlyerId af_id); [ -n \"$af_cached\" ] || af_cached=$(first_value \"$f\" androidIdCached android_id_cached); [ -n \"$ua\" ] || ua=$(grep -ahoE 'Mozilla/5\\.0[^<\"]*' \"$f\" 2>/dev/null | head -n 1); }\n");
         sh.append("  for app_dir in $APP_DIRS; do read_af_xml \"$app_dir/shared_prefs/appsflyer-data.xml\"; done\n");
         sh.append("  for app_dir in $APP_DIRS; do read_af_xml \"$app_dir/no_backup/appsflyer-data.xml\"; done\n");
         sh.append("  for app_dir in $APP_DIRS; do [ -n \"$af_id\" ] || af_id=$(file_value \"$app_dir/files/AF_INSTALLATION\"); [ -n \"$af_id\" ] || af_id=$(file_value \"$app_dir/no_backup/AF_INSTALLATION\"); done\n");
         sh.append("  for app_dir in $APP_DIRS; do for af in \"$app_dir/shared_prefs/\"*.xml; do [ -f \"$af\" ] || continue; read_af_xml \"$af\"; done; done\n");
+        sh.append("  for app_dir in $APP_DIRS; do [ -n \"$ua\" ] || ua=$(grep -ahoE 'Mozilla/5\\.0[^<\"]*' \"$app_dir/app_webview/Preferences\" \"$app_dir/app_webview/Default/Preferences\" 2>/dev/null | head -n 1); done\n");
         sh.append("  [ -n \"$af_id\" ] && af_found=1\n");
         sh.append("  if [ \"$af_found\" = 1 ]; then printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"; fi\n");
         sh.append("  # RENZO_FAST_APPSFLYER_OUTPUT\n");
