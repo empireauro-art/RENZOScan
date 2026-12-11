@@ -203,11 +203,6 @@ final class RootAttributionScanner {
         sh.append("    [ -n \"$ua\" ] || ua=$(grep -ahoE 'Mozilla/5\\.0[^<\"]*' \"$af\" 2>/dev/null | head -n 1)\n");
         sh.append("    [ -n \"$af_id\" ] && af_found=1\n");
         sh.append("  done\n");
-        sh.append("    [ -f \"$af\" ] || continue\n");
-        sh.append("    case \"$af\" in *appsflyer*|*AppsFlyer*|*AF_*) af_found=1 ;; esac\n");
-        sh.append("    [ -n \"$af_id\" ] || af_id=$(first_value \"$af\" AF_INSTALLATION appsflyer_id uid appsFlyerId af_id af_uid)\n");
-        sh.append("    [ -n \"$af_cached\" ] || af_cached=$(first_value \"$af\" androidIdCached android_id_cached)\n");
-        sh.append("    [ -n \"$ua\" ] || ua=$(grep -ahoE 'Mozilla/5\\.0[^<\"]*' \"$af\" 2>/dev/null | head -n 1)\n");
         sh.append("  done\n");
         sh.append("  for app_dir in $APP_DIRS; do for af_install in \"$app_dir/files/AF_INSTALLATION\" \"$app_dir/no_backup/AF_INSTALLATION\"; do [ -n \"$af_id\" ] || af_id=$(file_value \"$af_install\"); done; done\n");
         sh.append("  if [ -n \"$af_id\" ]; then af_found=1; fi\n");
@@ -247,7 +242,7 @@ final class RootAttributionScanner {
         sh.append("    [ -n \"$singular_gaid\" ] || singular_gaid=$(first_value \"$sf\" aifa gaid advertising_id google_aid)\n");
         sh.append("    if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
         sh.append("  done\n");
-        sh.append("  done; done\n");
+        sh.append("  done\n");
         // Emit direct SharedPreferences IDs before searching files and databases.
         sh.append("# RENZO_FAST_SINGULAR_OUTPUT\n");
         sh.append("    if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ]; then printf 'RENZO_PROVIDER\\t%s\\tsingular\\n' \"$pkg\"; record=\"$(clean_value \"$singular_sdid\")|$(clean_value \"$singular_install\")|$(clean_value \"$singular_gaid\")\"; printf 'RENZO_DATA\\t%s\\tsingular\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
@@ -256,9 +251,10 @@ final class RootAttributionScanner {
             sh.append("# RENZO_SINGULAR_FALLBACK\n");
         // Deep scan every bounded app-private file, including extensionless queues and SQLite sidecars.
         sh.append("  for app_dir in $APP_DIRS; do\n");
-        sh.append("    for datadir in \"$app_dir/files\" \"$app_dir/no_backup\" \"$app_dir/cache\"; do\n");
+        sh.append("    for datadir in \"$app_dir/files\" \"$app_dir/no_backup\" \"\"; do\n");
         sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_key_value \"$datadir\" 'sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|singular\\.sdid'); fi\n");
         sh.append("    if [ -z \"$singular_install\" ]; then singular_install=$(grep_key_value \"$datadir\" 'install_id|singular_install_id|singularInstallId|installId|siid|first_install_id|singular\\.install_id'); fi\n");
+        sh.append("    if [ -z \"$singular_gaid\" ]; then singular_gaid=$(grep_key_value \"$datadir\" 'aifa|gaid|advertising_id|google_aid'); fi\n");
         sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_singular_device_id \"$datadir\"); fi\n");
         sh.append("  done\n");
         sh.append("  done\n");
@@ -267,6 +263,7 @@ final class RootAttributionScanner {
         sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_key_value \"$dbdir\" 'sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|singular\\.sdid'); fi\n");
         sh.append("    if [ -z \"$singular_install\" ]; then singular_install=$(grep_key_value \"$dbdir\" 'install_id|singular_install_id|singularInstallId|installId|siid|first_install_id|singular\\.install_id'); fi\n");
         sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_singular_device_id \"$dbdir\"); fi\n");
+        sh.append("    if [ -z \"$singular_gaid\" ]; then singular_gaid=$(grep_key_value \"$dbdir\" 'aifa|gaid|advertising_id|google_aid'); fi\n");
         sh.append("  done\n");
             sh.append("  fi\n");
         }
