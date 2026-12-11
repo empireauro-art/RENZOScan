@@ -135,9 +135,9 @@ public final class RootAttributionScannerTest {
             File fakeBin = new File(root, "bin");
             if (!fakeBin.mkdirs()) throw new AssertionError("could not create fake command directory");
             File dumpsysScript = new File(fakeBin, "dumpsys");
-            Files.write(dumpsysScript.toPath(), ("#!/bin/sh\\n"
+            Files.write(dumpsysScript.toPath(), ("#!/bin/sh\n"
                     + "if [ \"$2\" = \"com.example.pkgmanager\" ]; then "
-                    + "printf 'dataDir=%s/%s\\\\n' \"$RENZO_TEST_DUMPSYS_ROOT\" \"$2\"; fi\\n")
+                    + "printf 'dataDir=%s/%s\\n' \"$RENZO_TEST_DUMPSYS_ROOT\" \"$2\"; fi\n")
                     .getBytes(StandardCharsets.UTF_8));
             if (!dumpsysScript.setExecutable(true)) throw new AssertionError("could not make dumpsys fixture executable");
             File dumpsysRoot = new File(root, "package_manager_data");
@@ -359,15 +359,15 @@ public final class RootAttributionScannerTest {
             }
             Map<String, String> userDeRecords = report.recordsByPackage.get(userDePkg);
             check(userDeRecords != null
-                            && "user-de-af-id-12345678".equals(
+                    "<map><string name=\"AF_INSTALLATION\">user-de-af-id-12345678</string></map>"
                                     SelectionExport.appsFlyerId(userDeRecords.get(Provider.APPSFLYER))),
                     "AppsFlyer must inspect Device Encrypted storage");
-            assertSingular(report, userDePkg, "user-de-sdid-12345678", "user-de-install-12345678",
+                    "<map><string name=\"sdid\">user-de-sdid-12345678</string></map>"
                     "Singular must inspect Device Encrypted storage");
-            assertSingular(report, otherUserPkg, "other-user-sdid-12345678",
-                    "other-user-install-12345678", "all active Android user data roots must be searched");
-            assertSingular(report, dumpsysPkg, "pkgmanager-sdid-12345678",
-                    "pkgmanager-install-12345678", "PackageManager dumpsys dataDir must be used as a fallback");
+                    "<map><string name=\"singular-id\">other-user-sdid-12345678</string></map>"
+                    "<map><string name=\"install_id\">other-user-install-12345678</string></map>"
+                    "<map><string name=\"sdid\">pkgmanager-sdid-12345678</string></map>"
+                    "<map><string name=\"install_id\">pkgmanager-install-12345678</string></map>"
 
             assertSingular(report, jsonPrefsPkg, "json-pref-sdid-12345678", "json-pref-install-12345678",
                     "JSON stored in a generic XML string must be decoded");
