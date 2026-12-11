@@ -328,7 +328,9 @@ final class RootAttributionScanner {
         if (!systemFiles.isEmpty()) {
             command.append("for f in ");
             for (String systemPath : systemFiles) command.append(shellQuote(systemPath)).append(' ');
-            command.append("; do rf \"$f\"; done; ");
+            command.append("; do [ -r \"$f\" ] || continue; case \"$f\" in *settings_ssaid.xml) rf \"$f\" ;; ")
+                    .append("*) printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                    .append("cat \"$f\" 2>/dev/null; printf '\\n").append(FILE_END).append("\\n' ;; esac; done; ");
         }
         command.append("exit 0");
         return command.toString();
