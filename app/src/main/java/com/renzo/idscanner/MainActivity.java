@@ -1983,13 +1983,7 @@ public class MainActivity extends Activity {
                 Provider.displayName(selectedProvider).toUpperCase() + " • UPDATING"));
         selectedAppText.setTextColor(0xFFFFD86B);
         renderSecondaryProviderAction();
-        if (scanStatus != null) {
-            String saved = selectedProvider == null ? null : store.get(selectedItem.pkg, selectedProvider);
-            String label = selectedProvider == null ? "SDK" : Provider.displayName(selectedProvider);
-            scanStatus.setText(hasExtractedIdentifier(selectedProvider, saved)
-                    ? label + " • جارٍ تحديث المعرّفات المحفوظة"
-                    : "جارٍ فحص بيانات " + label + "...");
-        }
+        if (scanStatus != null) scanStatus.setText(ScanStatus.SCANNING);
     }
 
     private void renderProviderSelector(List<String> available) {
