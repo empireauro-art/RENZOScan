@@ -58,6 +58,19 @@ public final class RootAttributionScannerTest {
                 "complete records emitted before timeout must remain available");
         check(partial.diagnostic.contains("PARTIAL RESULTS PRESERVED"),
                 "partial timeout must be clearly diagnosed");
+        check(!partial.commandSucceeded,
+                "timed out root scripts must not be considered fully completed");
+
+        RootAttributionScanner.Report shellFailedAfterRoot = RootAttributionScanner.parseOutput(
+                "RENZO_ROOT_OK\\n"
+                        + "RENZO_DATA\\tcom.example.game\\tsingular\\tdevice-sdid-12345678|install-id-12345678|\\n",
+                42);
+        check(shellFailedAfterRoot.rootAvailable && !shellFailedAfterRoot.commandSucceeded,
+                "UID 0 confirmation must remain separate from a later shell failure");
+        check(shellFailedAfterRoot.recordsByPackage.containsKey("com.example.game"),
+                "records emitted before a shell syntax/runtime failure must be preserved");
+        check(shellFailedAfterRoot.diagnostic.contains("SHELL EXIT 42"),
+                "post-root shell failures must expose the non-zero exit status");
 
         String command = RootAttributionScanner.buildCommand(
                 Arrays.asList("com.example.game", "com.bad;touch /tmp/owned"));
