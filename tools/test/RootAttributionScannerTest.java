@@ -101,10 +101,19 @@ public final class RootAttributionScannerTest {
                 "extensionless and SQLite fallback support must be present");
         check(command.contains("-maxdepth 4") && command.contains("-size -16M"),
                 "Singular fallback scan must be bounded to depth four and files below 16 MiB");
-        check(command.contains("$data/files") && command.contains("$data/databases")
-                        && command.contains("$user_data/files") && command.contains("$user_data/databases")
+        check(command.contains("APP_DIRS=")
+                        && command.contains("for app_dir in $APP_DIRS")
+                        && command.contains("\\\"$app_dir/files\\\"")
+                        && command.contains("\\\"$app_dir/databases\\\"")
+                        && command.contains("\\\"$app_dir/no_backup\\\"")
                         && command.contains("grep_key_value"),
-                "Singular fallback must grep the files and databases directories for both data roots");
+                "Singular fallback must grep files, no_backup, cache and databases for every discovered app root");
+        check(command.contains("USER_DE_ROOT='/data/user_de/0'")
+                        && command.contains("USER_DATA_BASE='/data/user'")
+                        && command.contains("USER_DE_BASE='/data/user_de'")
+                        && command.contains("dumpsys package")
+                        && command.contains("dataDir="),
+                "all-user, Device Encrypted and PackageManager data roots must be discoverable");
         check(!command.contains("for adjust_file in")
                         && command.contains("RENZO_DEVICE_GAID"),
                 "Adjust mode uses the device GAID card and must not scrape arbitrary UUIDs as Adjust IDs");
