@@ -62,8 +62,8 @@ public final class RootAttributionScannerTest {
                 "timed out root scripts must not be considered fully completed");
 
         RootAttributionScanner.Report shellFailedAfterRoot = RootAttributionScanner.parseOutput(
-                "RENZO_ROOT_OK\\n"
-                        + "RENZO_DATA\\tcom.example.game\\tsingular\\tdevice-sdid-12345678|install-id-12345678|\\n",
+                "RENZO_ROOT_OK\n"
+                        + "RENZO_DATA\tcom.example.game\tsingular\tdevice-sdid-12345678|install-id-12345678|\n",
                 42);
         check(shellFailedAfterRoot.rootAvailable && !shellFailedAfterRoot.commandSucceeded,
                 "UID 0 confirmation must remain separate from a later shell failure");
