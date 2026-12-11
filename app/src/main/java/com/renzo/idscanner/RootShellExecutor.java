@@ -99,14 +99,23 @@ final class RootShellExecutor {
             // Still collect its exit code and stderr for a useful diagnostic.
         }
 
-        boolean timedOut = !waitFor(process, timeoutMs);
+        boolean timedOut;
         int exitCode;
-        if (timedOut) {
+        try {
+            timedOut = !waitFor(process, timeoutMs);
+            if (timedOut) {
+                process.destroyForcibly();
+                process.waitFor();
+                exitCode = -1;
+            } else {
+                exitCode = process.exitValue();
+            }
+        } catch (InterruptedException interrupted) {
+            // A new app selection cancels its old root process immediately.
             process.destroyForcibly();
-            process.waitFor();
-            exitCode = -1;
-        } else {
-            exitCode = process.exitValue();
+            outThread.interrupt();
+            errThread.interrupt();
+            throw interrupted;
         }
         outThread.join(350L);
         errThread.join(350L);
