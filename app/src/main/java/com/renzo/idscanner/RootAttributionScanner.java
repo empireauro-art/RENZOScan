@@ -11,9 +11,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.Collections;
 import java.util.regex.Pattern;
+import java.util.concurrent.locks.ReentrantLock;
 /** Local root-assisted scan of attribution preferences and bounded app-private fallback files. */
 final class RootAttributionScanner {
     private static final Pattern PACKAGE_NAME = Pattern.compile("[A-Za-z0-9_.]+");
+    private static final ReentrantLock ROOT_SCAN_LOCK = new ReentrantLock();
     static final long SCAN_TIMEOUT_MS = 4000L;
     private static final String ROOT_MARKER = "RENZO_ROOT_OK";
     static final class Report {
@@ -89,10 +91,15 @@ final class RootAttributionScanner {
     }
     static Report scan(List<String> packageNames, String onlyProvider, boolean deepScan)
             throws IOException, InterruptedException {
-        String script = buildCommand(packageNames, onlyProvider, deepScan);
-        // Run the generated script through a short direct su -c command without stdin.
-        RootShellExecutor.Result result = RootShellExecutor.execute(script, SCAN_TIMEOUT_MS);
-        return parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut);
+        ROOT_SCAN_LOCK.lockInterruptibly();
+        try {
+            String script = buildCommand(packageNames, onlyProvider, deepScan);
+            // All app scans use one short direct su -c command and share this cancellable lock.
+            RootShellExecutor.Result result = RootShellExecutor.execute(script, SCAN_TIMEOUT_MS);
+            return parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut);
+        } finally {
+            ROOT_SCAN_LOCK.unlock();
+        }
     }
     private static boolean waitForProcess(Process process, long timeoutMs) throws InterruptedException {
         long deadline = System.currentTimeMillis() + timeoutMs;
@@ -180,8 +187,12 @@ final class RootAttributionScanner {
         sh.append("xml_value() { f=\"$1\"; k=\"$2\"; [ -f \"$f\" ] || return; c=$(tr '\\r\\n' '  ' < \"$f\" 2>/dev/null | sed -e 's/&quot;/\"/g' -e 's/&amp;/\\&/g'); json_pat='\"?'$k'\"?[[:space:]]*:[[:space:]]*\"?[A-Za-z0-9._:-]{8,128}'; v=$(printf '%s' \"$c\" | sed -nE \"s/.*<(string|long|int|float|boolean)[^>]*name=[\\\"']$k[\\\"'][^>]*>([^<]*)<.*/\\\\2/p\" | head -n 1); [ -n \"$v\" ] || v=$(printf '%s' \"$c\" | sed -nE \"s/.*<(long|int|float|boolean)[^>]*name=[\\\"']$k[\\\"'][^>]*value=[\\\"']([^\\\"']*)[\\\"'][^>]*\\\\/>.*/\\\\2/p\" | head -n 1); if [ -n \"$v\" ]; then embedded=$(printf '%s' \"$v\" | grep -aoE \"$json_pat\" | head -n 1 | sed -E 's/^[^:]*:[[:space:]]*\"?//'); [ -n \"$embedded\" ] && v=$embedded; fi; [ -n \"$v\" ] || v=$(printf '%s' \"$c\" | grep -aoE \"$json_pat\" | head -n 1 | sed -E 's/^[^:]*:[[:space:]]*\"?//'); printf '%s' \"$v\"; }\n");
         sh.append("first_value() { f=\"$1\"; shift; v=''; for k in \"$@\"; do v=$(xml_value \"$f\" \"$k\"); [ -n \"$v\" ] && break; done; printf '%s' \"$v\"; }\n");
         sh.append("file_value() { f=\"$1\"; [ -f \"$f\" ] || return; tr -d '\\r\n' < \"$f\" | head -c 256; }\n");
+        if (deepScan) {
         sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"(\\\"?($keys)\\\"?|name=[\\\"']?($keys)[\\\"']?)[[:space:]]*[=:>][[:space:]]*[\\\"']?[A-Za-z0-9._:-]{8,128}\"; find \"$d\" -maxdepth 2 -type f -size -16M -exec grep -ahoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E \"s/^(\\\"?($keys)\\\"?|name=[\\\"']?($keys)[\\\"']?)[[:space:]]*[=:>][[:space:]]*[\\\"']?//\"; }\n");
+        }
+        if (deepScan) {
         sh.append("grep_singular_device_id() { d=\"$1\"; [ -d \"$d\" ] || return; pat='(device_id)[[:space:]]*[=:>][[:space:]]*\"?[A-Za-z0-9._:-]{8,128}'; find \"$d\" -maxdepth 2 -type f -iname '*singular*' -size -16M -exec grep -ahoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E 's/^[^:=>]*[=:>][[:space:]]*\"?//'; }\n");
+        }
         sh.append("device_gaid=$(sed -n 's/.*name=\"adid_key\">\\([^<]*\\)<.*/\\1/p' \"$GMS_DATA_ROOT/shared_prefs/adid_settings.xml\" 2>/dev/null | head -n 1)\n");
         sh.append("if [ -z \"$device_gaid\" ]; then device_gaid=$(sed -n 's/.*name=\"adid_key\">\\([^<]*\\)<.*/\\1/p' \"$USER_DATA_ROOT/com.google.android.gms/shared_prefs/adid_settings.xml\" 2>/dev/null | head -n 1); fi\n");
         sh.append("if printf '%s' \"$device_gaid\" | grep -qE '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'; then printf 'RENZO_DEVICE_GAID\\t%s\\n' \"$(clean_value \"$device_gaid\")\"; fi\n");

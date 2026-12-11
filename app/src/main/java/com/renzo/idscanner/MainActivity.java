@@ -105,7 +105,13 @@ public class MainActivity extends Activity {
     private final ExecutorService appListWorker = Executors.newSingleThreadExecutor();
     // Serialize extraction; each new tap supersedes stale queued selection results.
     private final ExecutorService selectionWorker = Executors.newSingleThreadExecutor();
+    // Root pre-warming runs silently and serially; a foreground selection cancels it immediately.
+    private final ExecutorService bgPrewarmExecutor = Executors.newSingleThreadExecutor();
     private volatile Future<?> activeSelectionTask;
+    private volatile Future<?> activePrewarmTask;
+    private volatile boolean prewarmPauseRequested;
+    private final Set<String> prewarmedProviderKeys =
+            Collections.synchronizedSet(new HashSet<>());
     // Catalog and APK SDK classification run while the branded intro is playing.
     private Future<List<Item>> startupCatalogTask;
     private volatile Future<?> startupDexTask;
@@ -334,6 +340,7 @@ public class MainActivity extends Activity {
                         if (progress == total && selectedItem == null && scanStatus != null) {
                             scanStatus.setText("APP LIST READY • SDK DETECTION COMPLETE");
                         }
+                        if (progress == total) requestBackgroundPrewarm();
                     } else if (rootGateVisible && gateStatus != null) {
                         gateStatus.setText("PREPARING APP INDEX  •  " + progress + "/" + total);
                     }
@@ -949,6 +956,9 @@ public class MainActivity extends Activity {
             return;
         }
 
+        // Give the user's refresh and later foreground selection priority over background root reads.
+        pauseBackgroundPrewarm();
+
         // UPDATE APPS supersedes an in-flight selection so stale results cannot repaint
         // the screen while the refreshed package catalog is being applied.
         selectionGeneration++;
@@ -996,8 +1006,11 @@ public class MainActivity extends Activity {
                     // list appears; users should not have to tap each tile to discover its SDK.
                     scanProvidersForAllApps(new ArrayList<>(items));
                     if (scanStatus != null) scanStatus.setText("APP LIST READY  •  DETECTING SDKs");
-                } else if (scanStatus != null) {
-                    scanStatus.setText("APP LIST UPDATE FAILED  •  TRY AGAIN");
+                } else {
+                    if (scanStatus != null) {
+                        scanStatus.setText("APP LIST UPDATE FAILED  •  TRY AGAIN");
+                    }
+                    requestBackgroundPrewarm();
                 }
 
                 appListRefreshRunning = false;
@@ -1035,6 +1048,7 @@ public class MainActivity extends Activity {
 
     private void checkRootAccess() {
         if (rootCheckInProgress || checkRootButton == null) return;
+        pauseBackgroundPrewarm();
         // Invalidate an older selection immediately; after the user approves Root, only
         // the app currently selected in the grid is re-read.
         selectionGeneration++;
@@ -1063,6 +1077,7 @@ public class MainActivity extends Activity {
                         startSelectedAppScan(currentSelection, requestId);
                     } else {
                         scanStatus.setText("ROOT READY • SELECT AN APP TO SCAN");
+                        requestBackgroundPrewarm();
                     }
                 } else {
                     state.edit().putBoolean(ROOT_VERIFIED, false).apply();
@@ -1217,6 +1232,7 @@ public class MainActivity extends Activity {
                             ? "APP LIST READY • SDK CLASSIFICATION PAUSED"
                             : "APP LIST READY • SDK DETECTION COMPLETE");
                 }
+                if (!wasInterrupted) requestBackgroundPrewarm();
             });
         });
     }
@@ -1224,6 +1240,7 @@ public class MainActivity extends Activity {
     /** A list refresh never calls this method. Every app tap requests a fresh ID read. */
     private void startSelectedAppScan(Item item, long requestId) {
         if (item == null || !appScreenVisible) return;
+        pauseBackgroundPrewarm();
 
         // Cancel any older one-game task before deciding whether this selection has
         // already been covered by the all-app startup/update sweep.
@@ -1297,9 +1314,13 @@ public class MainActivity extends Activity {
                         ? Collections.emptyList() : Collections.singletonList(packageName);
                 String scanProvider = TextUtils.isEmpty(providerToRead) ? "all" : providerToRead;
 
-                // One bounded deep-capable scan, restricted to this app package.
+                // Read only direct provider preferences here. Singular deep-file research is deferred.
                 rootScanSucceeded = runRootExtraction(
-                        Collections.singletonList(scanTarget), packagesToRead, scanProvider, true);
+                        Collections.singletonList(scanTarget), packagesToRead, scanProvider, false);
+                if (rootScanSucceeded && (Provider.APPSFLYER.equals(scanProvider)
+                        || Provider.SINGULAR.equals(scanProvider))) {
+                    prewarmedProviderKeys.add(prewarmKey(item, scanProvider));
+                }
             }
 
             final List<String> detectedResult = detected;
@@ -1354,8 +1375,107 @@ public class MainActivity extends Activity {
                 } else {
                     scanStatus.setText(lastRootDiagnostic);
                 }
+                requestBackgroundPrewarm();
             });
         });
+    }
+
+    private String prewarmKey(Item item, String provider) {
+        return item.pkg + "::" + item.lastUpdateTime + "::" + provider;
+    }
+
+    /** Called on the UI thread after SDK classification or a foreground scan completes. */
+    private void requestBackgroundPrewarm() {
+        if (!appScreenVisible || isFinishing() || isDestroyed() || state == null
+                || !state.getBoolean(ROOT_VERIFIED, false) || items.isEmpty()) return;
+        Future<?> running = activePrewarmTask;
+        if (running != null && !running.isDone()) return;
+
+        List<Item> snapshot = new ArrayList<>();
+        for (Item source : items) {
+            if (source == null || !source.scanComplete || source.detectedProviders.isEmpty()) continue;
+            Item copy = new Item();
+            copy.pkg = source.pkg;
+            copy.lastUpdateTime = source.lastUpdateTime;
+            copy.firstInstallTime = source.firstInstallTime;
+            copy.detectedProviders = new ArrayList<>(source.detectedProviders);
+            copy.scanComplete = true;
+            snapshot.add(copy);
+        }
+        if (snapshot.isEmpty()) return;
+
+        prewarmPauseRequested = false;
+        activePrewarmTask = bgPrewarmExecutor.submit(() -> runBackgroundPrewarm(snapshot));
+    }
+
+    /** Cancels the current su process; the selected-app worker then gets the root-scan lock. */
+    private void pauseBackgroundPrewarm() {
+        prewarmPauseRequested = true;
+        Future<?> running = activePrewarmTask;
+        if (running != null && !running.isDone()) running.cancel(true);
+    }
+
+    private boolean shouldPauseBackgroundPrewarm() {
+        return prewarmPauseRequested || Thread.currentThread().isInterrupted()
+                || isFinishing() || isDestroyed();
+    }
+
+    /** One package/provider per su -c invocation; no progress UI or status messages are changed. */
+    private void runBackgroundPrewarm(List<Item> snapshot) {
+        for (Item item : snapshot) {
+            if (shouldPauseBackgroundPrewarm()) return;
+            for (String provider : Provider.ORDERED) {
+                if (Provider.ADJUST.equals(provider)
+                        || !item.detectedProviders.contains(provider)) continue;
+                String key = prewarmKey(item, provider);
+                if (prewarmedProviderKeys.contains(key)) continue;
+                if (shouldPauseBackgroundPrewarm()) return;
+
+                try {
+                    RootAttributionScanner.Report report = RootAttributionScanner.scan(
+                            Collections.singletonList(item.pkg), provider, false);
+                    if (!report.rootAvailable) {
+                        // Permission may have been revoked. Do not repeatedly trigger root prompts.
+                        return;
+                    }
+                    if (!report.commandSucceeded || report.timedOut) continue;
+
+                    Set<String> foundProviders = report.providersByPackage.get(item.pkg);
+                    if (foundProviders != null) {
+                        for (String found : foundProviders) {
+                            store.markRootProvider(item.pkg, found);
+                        }
+                    }
+                    Map<String, String> records = report.recordsByPackage.get(item.pkg);
+                    if (records != null) {
+                        for (Map.Entry<String, String> entry : records.entrySet()) {
+                            store.save(item.pkg, entry.getKey(), entry.getValue());
+                        }
+                    }
+                    prewarmedProviderKeys.add(key);
+
+                    if (!TextUtils.isEmpty(report.deviceGaid)) {
+                        gaidValue = report.deviceGaid;
+                        runOnUiThread(() -> {
+                            if (!appScreenVisible || isFinishing() || isDestroyed()
+                                    || gaidCard == null) return;
+                            gaidCard.value.setText(gaidValue);
+                            gaidCard.value.setTextColor(0xFFD4AF37);
+                            if (selectedItem != null && item.pkg.equals(selectedItem.pkg)) {
+                                renderSelection();
+                            }
+                        });
+                    }
+                } catch (IOException error) {
+                    // A failed package is isolated; continue with the remaining installed apps.
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (SecurityException error) {
+                    // A package-specific read failure must not block other installed apps.
+                }
+            }
+        }
     }
 
     private boolean needsDeepProviderFallback(String packageName, String provider) {
@@ -1644,6 +1764,7 @@ public class MainActivity extends Activity {
 
     private void onAppTap(Item item) {
         if (item == null || !appScreenVisible) return;
+        pauseBackgroundPrewarm();
         if (appListRefreshRunning && scanStatus != null) {
             scanStatus.setText("APP LIST REFRESHING • SELECTED APP SCAN CONTINUES");
         }
@@ -1972,6 +2093,7 @@ public class MainActivity extends Activity {
         workers.shutdownNow();
         appListWorker.shutdownNow();
         selectionWorker.shutdownNow();
+        bgPrewarmExecutor.shutdownNow();
     }
 
     /** Lightweight premium black/gold background painted in Canvas, with no bitmap asset. */
