@@ -13,6 +13,8 @@ public final class RootAttributionScannerTest {
     public static void main(String[] args) throws Exception {
         testCommandIsShortAndOnlyReadsFiles();
         testArrowsCommandStaysBelowArgumentLimit();
+        testSingularFallbackFindsCustomUnityStorage();
+        testQuickSingularReadDoesNotExtractInstallId();
         testJavaParsesAppsFlyerAndSingularFiles();
         testRawInstallationFallbackAndCachedAid();
         testBinarySsaidUsesJavaAbxDecoder();
@@ -38,8 +40,12 @@ public final class RootAttributionScannerTest {
                 "file snippets must be delimited for Java parsing");
         check(command.contains("RENZO_FILE_BASE64_BEGIN"),
                 "small files and ABX files must use lossless Base64 transport");
-        check(command.contains("grep -aoE") && command.contains("head -c 4096"),
-                "large files must stream only bounded SDK-key snippets");
+        check(command.contains("grep -aoE") && command.contains("head -n 24"),
+                "large files must stream bounded SDK-key snippets with line-count head");
+        check(command.contains("dd if=") && command.contains("QUJYAA=="),
+                "ABX detection must use a short dd/base64 signature check");
+        check(!command.contains("head -c"),
+                "quick shell path must not rely on byte-count head");
         check(command.contains("exit 0"), "command must end explicitly");
         check(!command.contains("dumpsys") && !command.contains("find ")
                         && !command.contains("sqlite3 -readonly") && !command.contains("sh -s"),
@@ -54,20 +60,79 @@ public final class RootAttributionScannerTest {
                 "/data/system/users/0/settings_ssaid.xml",
                 "/data/data/com.google.android.gms",
                 "/data/system/users/0/settings_secure.xml",
-                true, Provider.SINGULAR, true);
+                true, Provider.SINGULAR, false);
         check(command.length() < 2000,
-                "com.ecffri.arrows full scan command must remain below 2KB");
+                "com.ecffri.arrows first-tap su -c command must stay below 2KB");
         check(command.indexOf("RENZO_ROOT_OK") < command.indexOf("emit(){"),
-                "UID 0 confirmation must be emitted before file traversal");
-        check(command.contains("grep -aoE") && command.contains("head -c 4096"),
-                "Unity and SQLite files must stream only bounded keyword snippets");
-        check(command.contains("41425800") && command.contains("65536"),
-                "ABX and files under 64KB must use lossless binary transport");
-        check(!command.contains("sqlite3 -readonly") && !command.contains(".dump"),
-                "the command must never dump entire SQLite databases");
+                "UID 0 confirmation must be emitted before file reads");
+        check(command.contains("grep -aoE") && command.contains("head -n 24"),
+                "known large PlayerPrefs files must use bounded key snippets");
+        check(command.contains("QUJYAA==") && command.contains("65536"),
+                "ABX and small preference files must use lossless Base64 transport");
+        check(!command.contains("find ") && !command.contains("head -c"),
+                "first tap must not recurse or use byte-count head");
         check(RootAttributionScanner.installIdScanTimeoutMs() == 60000L,
-                "the dedicated Install ID scan must use the 60-second timeout");
+                "Install ID scan must use the 60-second timeout");
+
+        String fallback = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                Collections.singletonList("com.ecffri.arrows"),
+                Arrays.asList("/data/data", "/data/user/0", "/sdcard/Android/data"), true);
+        check(fallback.length() < 2000, "Singular fallback command must stay below 2KB");
+        check(fallback.contains("grep -rnaiE") && fallback.contains("head -n 100"),
+                "fallback must search recursively only after quick SDID failure");
+        check(fallback.contains("ls -1") && fallback.contains("RENZO_DISCOVERY_FILES.txt"),
+                "no-match fallback must return real file names");
+        check(!fallback.contains("head -c"), "fallback must not use byte-count head");
     }
+
+    private static void testSingularFallbackFindsCustomUnityStorage() throws Exception {
+        File root = Files.createTempDirectory("renzo-singular-grep-fallback").toFile();
+        try {
+            String pkg = "com.example.arrowsfallback";
+            File dataRoot = new File(root, "data");
+            File files = new File(new File(dataRoot, pkg), "files");
+            check(files.mkdirs(), "custom Unity files directory should be created");
+            String sdid = "6e3f41d2-7b58-4d19-a51a-31e6f1a3d5e7";
+            write(new File(files, "telemetry_state"),
+                    "{\"provider\":\"singular\",\"sdid\":\"" + sdid + "\"}");
+
+            String command = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                    Collections.singletonList(pkg),
+                    Collections.singletonList(dataRoot.getAbsolutePath()), false);
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", command}, 5000L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), Provider.SINGULAR, false);
+            String record = report.recordsByPackage.get(pkg).get(Provider.SINGULAR);
+            check(sdid.equals(SelectionExport.singularSdid(record)),
+                    "recursive fallback must extract SDID from an extensionless Unity file");
+            check(SelectionExport.singularInstallId(record) == null,
+                    "fallback must leave Install ID to the explicit card action");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void testQuickSingularReadDoesNotExtractInstallId() {
+        String pkg = "com.example.quick-singular";
+        String output = "RENZO_ROOT_OK\n"
+                + "RENZO_APP_DIR\t" + pkg + "\n"
+                + "RENZO_FILE_BEGIN\t/data/data/" + pkg
+                + "/shared_prefs/singular-pref-session.xml\n"
+                + "<map><string name=\"sdid\">quick-sdid-123456</string>"
+                + "<string name=\"install_id\">install-quick-123456</string></map>\n"
+                + "RENZO_FILE_END\n";
+        RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                output, "", 0, false, Collections.singletonList(pkg),
+                Provider.SINGULAR, false);
+        String record = report.recordsByPackage.get(pkg).get(Provider.SINGULAR);
+        check("quick-sdid-123456".equals(SelectionExport.singularSdid(record)),
+                "quick scan must return SDID");
+        check(SelectionExport.singularInstallId(record) == null,
+                "quick scan must defer Install ID until its card is pressed");
+    }
+
 
     private static void testJavaParsesAppsFlyerAndSingularFiles() throws Exception {
         File root = Files.createTempDirectory("renzo-direct-read").toFile();
@@ -136,8 +201,8 @@ public final class RootAttributionScannerTest {
             String singular = records.get(Provider.SINGULAR);
             check("singular-sdid-12345678".equals(SelectionExport.singularSdid(singular)),
                     "Singular SDID must be parsed from raw SharedPreferences");
-            check("singular-install-12345678".equals(SelectionExport.singularInstallId(singular)),
-                    "Singular Install ID must be parsed from raw SharedPreferences");
+            check(SelectionExport.singularInstallId(singular) == null,
+                    "quick scan must not parse Install ID before the card is pressed");
             check(!"custom-player-12345678".equals(SelectionExport.singularSdid(singular)),
                     "custom_user_id must never be treated as SDID");
         } finally {
@@ -299,7 +364,7 @@ public final class RootAttributionScannerTest {
                     "deep scan must keep the 4MB per-file limit without a file-count limit");
             check(command.contains("find " + (char) 34 + "$q" + (char) 34)
                             && command.contains("databases")
-                            && command.contains("grep -aoE") && command.contains("head -c 4096"),
+                            && command.contains("grep -aoE") && command.contains("head -n 24"),
                     "deep mode must search Unity PlayerPrefs, SQLite/WAL and bounded snippets");
             check(!command.contains("sqlite3 -readonly") && !command.contains(".dump"),
                     "deep mode must not serialize entire SQLite databases");
