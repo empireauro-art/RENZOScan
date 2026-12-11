@@ -115,7 +115,7 @@ public final class RootAttributionScannerTest {
     }
 
     private static void testQuickSingularReadDoesNotExtractInstallId() {
-        String pkg = "com.example.quick-singular";
+        String pkg = "com.example.quicksingular";
         String output = "RENZO_ROOT_OK\n"
                 + "RENZO_APP_DIR\t" + pkg + "\n"
                 + "RENZO_FILE_BEGIN\t/data/data/" + pkg
