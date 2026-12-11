@@ -39,25 +39,36 @@ final class RootAttributionScanner {
     static boolean checkRoot() {
         Process process = null;
         try {
-            process = new ProcessBuilder("su", "-c", "id -u").redirectErrorStream(true).start();
+            process = new ProcessBuilder("su", "-c", "id -u").redirectErrorStream(false).start();
             final Process running = process;
             StringBuilder result = new StringBuilder();
             Thread reader = new Thread(() -> {
                 try (BufferedReader buffered = new BufferedReader(new InputStreamReader(
                         running.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
-                    while ((line = buffered.readLine()) != null) result.append(line.trim());
+                    while ((line = buffered.readLine()) != null) {
+                        if (!line.trim().isEmpty()) result.append(line.trim()).append('\\n');
+                    }
                 } catch (IOException ignored) {
-                    // A timed-out root check closes the stream.
+                    // A root manager may close the stream after denial.
                 }
             }, "renzo-root-check");
+            Thread errorDrainer = new Thread(() -> {
+                try (InputStream errors = running.getErrorStream()) {
+                    byte[] buffer = new byte[512];
+                    while (errors.read(buffer) != -1) { /* Drain stderr without mixing it with UID. */ }
+                } catch (IOException ignored) { }
+            }, "renzo-root-check-stderr");
             reader.setDaemon(true);
+            errorDrainer.setDaemon(true);
             reader.start();
+            errorDrainer.start();
             // Root managers may show an approval prompt. Wait for the user's decision;
             // don't reject a valid Root grant because an arbitrary 8-second timer expired.
             process.waitFor();
             reader.join();
-            return process.exitValue() == 0 && "0".contentEquals(result);
+            errorDrainer.join();
+            return process.exitValue() == 0 && "0".equals(result.toString().trim());
         } catch (IOException | InterruptedException | SecurityException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             if (process != null) process.destroy();
@@ -177,7 +188,7 @@ final class RootAttributionScanner {
         sh.append("for pkg in $PACKAGES; do\n");
         sh.append("  data=\"$DATA_ROOT/$pkg\"; user_data=\"$USER_DATA_ROOT/$pkg\"; user_de=\"$USER_DE_ROOT/$pkg\"\n");
         sh.append("  extra_user_dirs=''; for candidate in \"$USER_DATA_BASE\"/*/\"$pkg\" \"$USER_DE_BASE\"/*/\"$pkg\"; do [ -d \"$candidate\" ] || continue; extra_user_dirs=\"$extra_user_dirs $candidate\"; done\n");
-        sh.append("  dumpsys_dir=$(dumpsys package \"$pkg\" 2>/dev/null | sed -n 's/.*dataDir=//p' | head -n 1); [ -d \"$dumpsys_dir\" ] || dumpsys_dir=''\n");
+        sh.append("  dumpsys_dir=''; if [ ! -d \"$data\" ] && [ ! -d \"$user_data\" ] && [ ! -d \"$user_de\" ] && [ -z \"$extra_user_dirs\" ]; then dumpsys_dir=$(dumpsys package \"$pkg\" 2>/dev/null | sed -n 's/.*dataDir=//p' | head -n 1); fi; [ -d \"$dumpsys_dir\" ] || dumpsys_dir=''\n");
         sh.append("  APP_DIRS=\"$data $user_data $user_de $extra_user_dirs $dumpsys_dir\"\n");
         sh.append("  external_files=\"/sdcard/Android/data/$pkg/files /storage/emulated/0/Android/data/$pkg/files\"\n");
         sh.append("  app_dirs_found=0; for app_dir in $APP_DIRS; do [ -d \"$app_dir\" ] && app_dirs_found=1; done; for ext_dir in $external_files; do [ -d \"$ext_dir\" ] && app_dirs_found=1; done; [ \"$app_dirs_found\" = 1 ] && scanned=$((scanned+1))\n");
@@ -358,8 +369,10 @@ final class RootAttributionScanner {
                     : (exitCode == 0 ? "ROOT SHELL EXITED WITHOUT UID 0 CONFIRMATION"
                     : "ROOT COMMAND FAILED (EXIT " + exitCode + ")");
         }
-        return new Report(root && (exitCode == 0 || timedOut), providers, records,
-                scanned, diagnostic, deviceGaid, timedOut);
+        if (root && !timedOut && exitCode != 0 && diagnostic.isEmpty()) {
+            diagnostic = "ROOT UID 0 CONFIRMED • SCAN SHELL EXIT " + exitCode;
+        }
+        return new Report(root, providers, records, scanned, diagnostic, deviceGaid, timedOut);
     }
     private static String diagnosticSuffix(String stderr) {
         if (stderr == null || stderr.trim().isEmpty()) return "";
