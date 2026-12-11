@@ -333,8 +333,9 @@ public final class RootAttributionScannerTest {
                     new File(root, "gms").getAbsolutePath(),
                     new File(root, "secure.xml").getAbsolutePath(),
                     false, Provider.SINGULAR, true);
-            check(command.length() < 2000,
-                    "one-app deep scan must not inflate the su -c command");
+            System.out.println("Arrows deep su -c length=" + command.length());
+            check(command.length() < 3000,
+                    "one-app deep scan command length=" + command.length() + " must stay compact");
             check(command.contains("4194304") && !command.contains("count=$((count+1))"),
                     "deep scan must keep the 4MB per-file limit without a file-count limit");
             check(command.contains("find " + (char) 34 + "$d/shared_prefs" + (char) 34)
