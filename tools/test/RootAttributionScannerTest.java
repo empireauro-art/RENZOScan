@@ -44,8 +44,9 @@ public final class RootAttributionScannerTest {
             File prefs = new File(app, "shared_prefs");
             File noBackup = new File(app, "no_backup");
             File gms = new File(root, "gms");
+            File gmsPrefs = new File(gms, "shared_prefs");
             File system = new File(root, "system");
-            check(prefs.mkdirs() && noBackup.mkdirs() && gms.mkdirs() && system.mkdirs(),
+            check(prefs.mkdirs() && noBackup.mkdirs() && gmsPrefs.mkdirs() && system.mkdirs(),
                     "fixture directories should be created");
 
             write(new File(prefs, "appsflyer-data.xml"),
@@ -62,7 +63,7 @@ public final class RootAttributionScannerTest {
             write(new File(system, "settings_ssaid.xml"),
                     "<settings><setting id=\"12\" name=\"android_id\" package=\"" + pkg
                             + "\" value=\"per-app-ssa-id-12345678\" /></settings>");
-            write(new File(gms, "adid_settings.xml"),
+            write(new File(gmsPrefs, "adid_settings.xml"),
                     "<map><string name=\"adid_key\">55062214-6f9f-47ca-8740-222d6a6e12bb</string></map>");
 
             String command = RootAttributionScanner.buildCommandForPaths(
