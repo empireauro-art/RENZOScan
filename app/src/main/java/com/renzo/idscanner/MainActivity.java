@@ -1447,8 +1447,9 @@ public class MainActivity extends Activity {
 
             // Refresh provider-detection markers, but retain the last valid ID record
             // when this best-effort read cannot find a replacement. A new record overwrites it.
-            // Never erase previously confirmed provider markers when a bounded scan timed out.
-            if (!report.timedOut) {
+            // Never erase previously confirmed provider markers when a scan timed out
+            // or the shell failed after UID 0 was confirmed but before the command completed.
+            if (report.commandSucceeded) {
                 for (String pkg : packages) store.clearRootProviders(pkg);
             }
             for (Map.Entry<String, Set<String>> entry : report.providersByPackage.entrySet()) {
