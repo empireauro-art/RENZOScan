@@ -55,8 +55,8 @@ public final class RootShellExecutorTest {
         File pidFile = File.createTempFile("renzo-su-process", ".pid");
         pidFile.delete();
         try {
-            String script = "printf '%s\\n' \\"$\\" > '" + pidFile.getAbsolutePath()
-                    + "'\\nexec sleep 30\\n";
+            String script = "printf '%s\\n' \"$$\" > '" + pidFile.getAbsolutePath()
+                    + "'\nexec sleep 30\n";
             Thread runner = new Thread(() -> {
                 try {
                     RootShellExecutor.executeWithCommands(
