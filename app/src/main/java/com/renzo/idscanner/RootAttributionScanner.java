@@ -198,7 +198,7 @@ final class RootAttributionScanner {
         sh.append("  for app_dir in $APP_DIRS; do for af in \"$app_dir/shared_prefs/appsflyer-data.xml\" \"$app_dir/no_backup/appsflyer-data.xml\" \"$app_dir/shared_prefs/\"*.xml \"$app_dir/no_backup/\"*.xml; do\n");
         sh.append("    [ -f \"$af\" ] || continue\n");
         sh.append("    case \"$af\" in *appsflyer*|*AppsFlyer*) af_found=1 ;; esac\n");
-        sh.append("    [ -n \"$af_id\" ] || af_id=$(first_value \"$af\" AF_INSTALLATION uid appsflyer_id)\n");
+        sh.append("    [ -n \"$af_id\" ] || af_id=$(first_value \"$af\" AF_INSTALLATION appsflyer_id uid appsFlyerId af_id af_uid)\n");
         sh.append("    [ -n \"$af_cached\" ] || af_cached=$(first_value \"$af\" androidIdCached android_id_cached)\n");
         sh.append("    [ -n \"$ua\" ] || ua=$(grep -ahoE 'Mozilla/5\\.0[^<\"]*' \"$af\" 2>/dev/null | head -n 1)\n");
         sh.append("    [ -n \"$af_id\" ] && af_found=1\n");
