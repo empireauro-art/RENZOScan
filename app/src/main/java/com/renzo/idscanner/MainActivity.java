@@ -1078,7 +1078,7 @@ public class MainActivity extends Activity {
                         startSelectedAppScan(currentSelection, requestId);
                     } else {
                         scanStatus.setText("ROOT READY • SELECT AN APP TO SCAN");
-                        requestBackgroundPrewarm();
+                        resumeBackgroundPrewarm();
                     }
                 } else {
                     state.edit().putBoolean(ROOT_VERIFIED, false).apply();
