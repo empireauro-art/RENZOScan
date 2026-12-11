@@ -251,7 +251,7 @@ final class RootAttributionScanner {
             sh.append("# RENZO_SINGULAR_FALLBACK\n");
         // Deep scan every bounded app-private file, including extensionless queues and SQLite sidecars.
         sh.append("  for app_dir in $APP_DIRS; do\n");
-        sh.append("    for datadir in \"$app_dir/files\" \"$app_dir/no_backup\" \"\"; do\n");
+        sh.append("    for datadir in \"$app_dir/files\" \"$app_dir/no_backup\"; do\n");
         sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_key_value \"$datadir\" 'sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|singular\\.sdid'); fi\n");
         sh.append("    if [ -z \"$singular_install\" ]; then singular_install=$(grep_key_value \"$datadir\" 'install_id|singular_install_id|singularInstallId|installId|siid|first_install_id|singular\\.install_id'); fi\n");
         sh.append("    if [ -z \"$singular_gaid\" ]; then singular_gaid=$(grep_key_value \"$datadir\" 'aifa|gaid|advertising_id|google_aid'); fi\n");
