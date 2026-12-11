@@ -1,23 +1,37 @@
 package com.renzo.idscanner;
-import java.io.BufferedReader;
+
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.Collections;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.concurrent.locks.ReentrantLock;
-/** Local root-assisted scan of attribution preferences and bounded app-private fallback files. */
+
+/**
+ * Reads a small, fixed set of provider files with one short su -c command.
+ * All XML/JSON/value parsing happens in Java; the shell only checks and cats files.
+ */
 final class RootAttributionScanner {
     private static final Pattern PACKAGE_NAME = Pattern.compile("[A-Za-z0-9_.]+");
-    private static final ReentrantLock ROOT_SCAN_LOCK = new ReentrantLock();
-    static final long SCAN_TIMEOUT_MS = 4000L;
+    private static final Pattern XML_TAG =
+            Pattern.compile("<[^>]+>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern XML_ELEMENT =
+            Pattern.compile("<(string|long|int|float|double|boolean)\\b([^>]*)>(.*?)</\\1\\s*>",
+                    Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern XML_EMPTY_ELEMENT =
+            Pattern.compile("<(long|int|float|double|boolean)\\b([^>]*)/\\s*>",
+                    Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern USER_AGENT =
+            Pattern.compile("Mozilla/5\\.0[^\\r\\n<\"]*", Pattern.CASE_INSENSITIVE);
+    private static final long SCAN_TIMEOUT_MS = 3000L;
     private static final String ROOT_MARKER = "RENZO_ROOT_OK";
+    private static final String FILE_BEGIN = "RENZO_FILE_BEGIN";
+    private static final String FILE_END = "RENZO_FILE_END";
+
     static final class Report {
         final boolean rootAvailable;
         final Map<String, Set<String>> providersByPackage;
@@ -27,10 +41,10 @@ final class RootAttributionScanner {
         final String deviceGaid;
         final boolean timedOut;
         final boolean commandSucceeded;
+
         Report(boolean rootAvailable, Map<String, Set<String>> providersByPackage,
-               Map<String, Map<String, String>> recordsByPackage,
-               int scannedPackages, String diagnostic, String deviceGaid,
-               boolean timedOut, boolean commandSucceeded) {
+               Map<String, Map<String, String>> recordsByPackage, int scannedPackages,
+               String diagnostic, String deviceGaid, boolean timedOut, boolean commandSucceeded) {
             this.rootAvailable = rootAvailable;
             this.providersByPackage = providersByPackage;
             this.recordsByPackage = recordsByPackage;
@@ -41,91 +55,83 @@ final class RootAttributionScanner {
             this.commandSucceeded = commandSucceeded;
         }
     }
+
     private RootAttributionScanner() {}
-    /** Performs a real UID 0 check rather than relying on the presence of a su binary. */
+
+    /** Permission prompts are allowed to remain open until the user responds. */
     static boolean checkRoot() {
         Process process = null;
         try {
-            process = new ProcessBuilder("su", "-c", "id -u").redirectErrorStream(false).start();
+            process = new ProcessBuilder("su", "-c", "id -u")
+                    .redirectErrorStream(false).start();
             final Process running = process;
             StringBuilder result = new StringBuilder();
             Thread reader = new Thread(() -> {
-                try (BufferedReader buffered = new BufferedReader(new InputStreamReader(
-                        running.getInputStream(), StandardCharsets.UTF_8))) {
+                try (java.io.BufferedReader buffered = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(running.getInputStream(),
+                                java.nio.charset.StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = buffered.readLine()) != null) {
                         if (!line.trim().isEmpty()) result.append(line.trim());
                     }
-                } catch (IOException ignored) {
-                    // A root manager may close the stream after denial.
-                }
+                } catch (IOException ignored) { }
             }, "renzo-root-check");
             Thread errorDrainer = new Thread(() -> {
-                try (InputStream errors = running.getErrorStream()) {
+                try (java.io.InputStream errors = running.getErrorStream()) {
                     byte[] buffer = new byte[512];
-                    while (errors.read(buffer) != -1) { /* Drain stderr without mixing it with UID. */ }
+                    while (errors.read(buffer) != -1) { }
                 } catch (IOException ignored) { }
             }, "renzo-root-check-stderr");
             reader.setDaemon(true);
             errorDrainer.setDaemon(true);
             reader.start();
             errorDrainer.start();
-            // Root managers may show an approval prompt. Wait for the user's decision;
-            // don't reject a valid Root grant because an arbitrary 8-second timer expired.
+            // Do not time out or kill the su request while a root manager approval dialog is open.
             process.waitFor();
             reader.join();
             errorDrainer.join();
             return process.exitValue() == 0 && "0".equals(result.toString().trim());
-        } catch (IOException | InterruptedException | SecurityException e) {
-            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+        } catch (IOException | InterruptedException | SecurityException error) {
+            if (error instanceof InterruptedException) Thread.currentThread().interrupt();
             if (process != null) process.destroy();
             return false;
         }
     }
+
     static Report scan(List<String> packageNames) throws IOException, InterruptedException {
         return scan(packageNames, "all", false);
     }
+
     static Report scan(List<String> packageNames, String onlyProvider)
             throws IOException, InterruptedException {
         return scan(packageNames, onlyProvider, false);
     }
+
     static Report scan(List<String> packageNames, String onlyProvider, boolean deepScan)
             throws IOException, InterruptedException {
-        ROOT_SCAN_LOCK.lockInterruptibly();
-        try {
-            String script = buildCommand(packageNames, onlyProvider, deepScan);
-            // All app scans use one short direct su -c command and share this cancellable lock.
-            RootShellExecutor.Result result = RootShellExecutor.execute(script, SCAN_TIMEOUT_MS);
-            return parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut);
-        } finally {
-            ROOT_SCAN_LOCK.unlock();
-        }
+        String command = buildCommand(packageNames, onlyProvider, deepScan);
+        RootShellExecutor.Result result =
+                RootShellExecutor.executeDirect(command, SCAN_TIMEOUT_MS);
+        return parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
+                packageNames);
     }
-    private static boolean waitForProcess(Process process, long timeoutMs) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (true) {
-            try {
-                process.exitValue();
-                return true;
-            } catch (IllegalThreadStateException stillRunning) {
-                if (System.currentTimeMillis() >= deadline) return false;
-                Thread.sleep(50);
-            }
-        }
-    }
+
     static String buildCommand(List<String> packageNames) {
-        return buildCommand(packageNames, "all", true);
+        return buildCommand(packageNames, "all", false);
     }
+
     static String buildCommand(List<String> packageNames, String onlyProvider) {
-        return buildCommand(packageNames, onlyProvider, true);
+        return buildCommand(packageNames, onlyProvider, false);
     }
+
     static String buildCommand(List<String> packageNames, String onlyProvider, boolean deepScan) {
         return buildCommandForPaths(packageNames, "/data/data", "/data/user/0",
-                "/data/system/users/0/settings_ssaid.xml",
+                "/data/user_de/0", "/data/system/users/0/settings_ssaid.xml",
                 "/data/data/com.google.android.gms",
                 "/data/system/users/0/settings_secure.xml", true, onlyProvider, deepScan);
     }
-    /** Path-injectable command builder used by CI fixtures; production enforces UID 0. */
+
+    /** Path-injectable command builder retained for deterministic JVM fixtures. */
     static String buildCommandForPaths(List<String> packageNames, String dataRoot,
                                        String userDataRoot, String ssaidFile,
                                        boolean enforceRoot) {
@@ -133,6 +139,7 @@ final class RootAttributionScanner {
                 "/data/data/com.google.android.gms", "/data/system/users/0/settings_secure.xml",
                 enforceRoot);
     }
+
     static String buildCommandForPaths(List<String> packageNames, String dataRoot,
                                        String userDataRoot, String ssaidFile,
                                        String gmsDataRoot, String secureSettingsFile,
@@ -140,13 +147,15 @@ final class RootAttributionScanner {
         return buildCommandForPaths(packageNames, dataRoot, userDataRoot, ssaidFile,
                 gmsDataRoot, secureSettingsFile, enforceRoot, "all");
     }
+
     static String buildCommandForPaths(List<String> packageNames, String dataRoot,
                                        String userDataRoot, String ssaidFile,
                                        String gmsDataRoot, String secureSettingsFile,
                                        boolean enforceRoot, String onlyProvider) {
         return buildCommandForPaths(packageNames, dataRoot, userDataRoot, ssaidFile,
-                gmsDataRoot, secureSettingsFile, enforceRoot, onlyProvider, true);
+                gmsDataRoot, secureSettingsFile, enforceRoot, onlyProvider, false);
     }
+
     static String buildCommandForPaths(List<String> packageNames, String dataRoot,
                                        String userDataRoot, String ssaidFile,
                                        String gmsDataRoot, String secureSettingsFile,
@@ -154,184 +163,243 @@ final class RootAttributionScanner {
         return buildCommandForPaths(packageNames, dataRoot, userDataRoot, "/data/user_de/0",
                 ssaidFile, gmsDataRoot, secureSettingsFile, enforceRoot, onlyProvider, deepScan);
     }
+
     static String buildCommandForPaths(List<String> packageNames, String dataRoot,
                                        String userDataRoot, String userDeRoot, String ssaidFile,
                                        String gmsDataRoot, String secureSettingsFile,
                                        boolean enforceRoot, String onlyProvider, boolean deepScan) {
-        StringBuilder safePackages = new StringBuilder();
-        if (packageNames != null) {
-            for (String pkg : packageNames) {
-                if (pkg == null || !PACKAGE_NAME.matcher(pkg).matches()) continue;
-                if (safePackages.length() > 0) safePackages.append(' ');
-                safePackages.append(pkg);
-            }
+        String provider = Provider.isSupported(onlyProvider) ? onlyProvider : "all";
+        List<String> packages = validPackages(packageNames);
+        LinkedHashSet<String> appBases = new LinkedHashSet<>();
+        appBases.add(trimTrailingSlash(dataRoot));
+        appBases.add(trimTrailingSlash(userDataRoot));
+        appBases.add(trimTrailingSlash(userDeRoot));
+
+        List<String> relativeFiles = new ArrayList<>();
+        if (!Provider.SINGULAR.equals(provider)) {
+            relativeFiles.add("shared_prefs/appsflyer-data.xml");
+            relativeFiles.add("no_backup/appsflyer-data.xml");
+            relativeFiles.add("files/AF_INSTALLATION");
         }
-        StringBuilder sh = new StringBuilder(13000);
+        if (!Provider.APPSFLYER.equals(provider) && !Provider.ADJUST.equals(provider)) {
+            relativeFiles.add("shared_prefs/pref-singular-id.xml");
+            relativeFiles.add("shared_prefs/singular-pref-session.xml");
+            relativeFiles.add("shared_prefs/singular_install_id.xml");
+        }
+
+        StringBuilder command = new StringBuilder(1600);
         if (enforceRoot) {
-            sh.append("root_uid=$(id -u 2>&1); if [ \"$root_uid\" != \"0\" ]; then printf 'RENZO_ROOT_DENIED\\t%s\\n' \"$root_uid\"; exit 77; fi\n");
-        } else {
-            sh.append("true\n");
+            command.append("uid=$(id -u 2>/dev/null); ")
+                    .append("if [ \"$uid\" != \"0\" ]; then ")
+                    .append("printf 'RENZO_ROOT_DENIED\\t%s\\n' \"$uid\"; exit 77; fi; ");
         }
-        sh.append("printf '%s\\n' ").append(shellQuote(ROOT_MARKER)).append('\n');
-        sh.append("scanned=0\n");
-        sh.append("DATA_ROOT=").append(shellQuote(dataRoot)).append('\n');
-        sh.append("USER_DATA_ROOT=").append(shellQuote(userDataRoot)).append('\n');
-        sh.append("USER_DE_ROOT=").append(shellQuote(userDeRoot)).append('\n');
-        sh.append("SSAID_FILE=").append(shellQuote(ssaidFile)).append('\n');
-        sh.append("GMS_DATA_ROOT=").append(shellQuote(gmsDataRoot)).append('\n');
-        sh.append("SECURE_SETTINGS_FILE=").append(shellQuote(secureSettingsFile)).append('\n');
-        sh.append("PACKAGES='").append(safePackages).append("'\n");
-        String providerFilter = Provider.isSupported(onlyProvider) ? onlyProvider : "all";
-        sh.append("ONLY_PROVIDER='").append(providerFilter).append("'\n");
-        sh.append("clean_value() { printf '%s' \"$1\" | tr '\\t\\r\\n|' '    '; }\n");
-        sh.append("xml_value() { f=\"$1\"; k=\"$2\"; [ -f \"$f\" ] || return; c=$(tr '\\r\\n' '  ' < \"$f\" 2>/dev/null | sed -e 's/&quot;/\"/g' -e 's/&amp;/\\&/g'); json_pat='\"?'$k'\"?[[:space:]]*:[[:space:]]*\"?[A-Za-z0-9._:-]{8,128}'; v=$(printf '%s' \"$c\" | sed -nE \"s/.*<(string|long|int|float|boolean)[^>]*name=[\\\"']$k[\\\"'][^>]*>([^<]*)<.*/\\\\2/p\" | head -n 1); [ -n \"$v\" ] || v=$(printf '%s' \"$c\" | sed -nE \"s/.*<(long|int|float|boolean)[^>]*name=[\\\"']$k[\\\"'][^>]*value=[\\\"']([^\\\"']*)[\\\"'][^>]*\\\\/>.*/\\\\2/p\" | head -n 1); if [ -n \"$v\" ]; then embedded=$(printf '%s' \"$v\" | grep -aoE \"$json_pat\" | head -n 1 | sed -E 's/^[^:]*:[[:space:]]*\"?//'); [ -n \"$embedded\" ] && v=$embedded; fi; [ -n \"$v\" ] || v=$(printf '%s' \"$c\" | grep -aoE \"$json_pat\" | head -n 1 | sed -E 's/^[^:]*:[[:space:]]*\"?//'); printf '%s' \"$v\"; }\n");
-        sh.append("first_value() { f=\"$1\"; shift; v=''; for k in \"$@\"; do v=$(xml_value \"$f\" \"$k\"); [ -n \"$v\" ] && break; done; printf '%s' \"$v\"; }\n");
-        sh.append("file_value() { f=\"$1\"; [ -f \"$f\" ] || return; tr -d '\\r\n' < \"$f\" | head -c 256; }\n");
-        if (deepScan) {
-        sh.append("grep_key_value() { d=\"$1\"; keys=\"$2\"; [ -d \"$d\" ] || return; pat=\"(\\\"?($keys)\\\"?|name=[\\\"']?($keys)[\\\"']?)[[:space:]]*[=:>][[:space:]]*[\\\"']?[A-Za-z0-9._:-]{8,128}\"; find \"$d\" -maxdepth 2 -type f -size -16M -exec grep -ahoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E \"s/^(\\\"?($keys)\\\"?|name=[\\\"']?($keys)[\\\"']?)[[:space:]]*[=:>][[:space:]]*[\\\"']?//\"; }\n");
+        command.append("printf '").append(ROOT_MARKER).append("\\n'; ");
+
+        if (!packages.isEmpty() && !relativeFiles.isEmpty()) {
+            command.append("for pkg in ");
+            for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
+            command.append("; do for base in ");
+            for (String base : appBases) {
+                if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
+            }
+            command.append("; do d=\"$base/$pkg\"; [ -d \"$d\" ] || continue; ")
+                    .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$pkg\"; for rel in ");
+            for (String relative : relativeFiles) command.append(shellQuote(relative)).append(' ');
+            command.append("; do f=\"$d/$rel\"; [ -r \"$f\" ] || continue; ")
+                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                    .append("cat \"$f\" 2>/dev/null; ")
+                    .append("printf '\\n").append(FILE_END).append("\\n'; ")
+                    .append("done; done; done; ");
         }
-        if (deepScan) {
-        sh.append("grep_singular_device_id() { d=\"$1\"; [ -d \"$d\" ] || return; pat='(device_id)[[:space:]]*[=:>][[:space:]]*\"?[A-Za-z0-9._:-]{8,128}'; find \"$d\" -maxdepth 2 -type f -iname '*singular*' -size -16M -exec grep -ahoE \"$pat\" {} + 2>/dev/null | head -n 1 | sed -E 's/^[^:=>]*[=:>][[:space:]]*\"?//'; }\n");
+
+        LinkedHashSet<String> systemFiles = new LinkedHashSet<>();
+        if (!Provider.SINGULAR.equals(provider)) {
+            if (ssaidFile != null && !ssaidFile.trim().isEmpty()) systemFiles.add(ssaidFile);
         }
-        sh.append("device_gaid=$(sed -n 's/.*name=\"adid_key\">\\([^<]*\\)<.*/\\1/p' \"$GMS_DATA_ROOT/shared_prefs/adid_settings.xml\" 2>/dev/null | head -n 1)\n");
-        sh.append("if [ -z \"$device_gaid\" ]; then device_gaid=$(sed -n 's/.*name=\"adid_key\">\\([^<]*\\)<.*/\\1/p' \"$USER_DATA_ROOT/com.google.android.gms/shared_prefs/adid_settings.xml\" 2>/dev/null | head -n 1); fi\n");
-        sh.append("if printf '%s' \"$device_gaid\" | grep -qE '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'; then printf 'RENZO_DEVICE_GAID\\t%s\\n' \"$(clean_value \"$device_gaid\")\"; fi\n");
-        sh.append("add_app_dir() { candidate=\"$1\"; [ -d \"$candidate\" ] || return; resolved=$(readlink -f \"$candidate\" 2>/dev/null); [ -n \"$resolved\" ] || resolved=$(cd \"$candidate\" 2>/dev/null && pwd -P); [ -n \"$resolved\" ] || resolved=\"$candidate\"; case \" $APP_DIRS \" in *\" $resolved \"*) return ;; esac; APP_DIRS=\"$APP_DIRS $resolved\"; }\n");
-        sh.append("for pkg in $PACKAGES; do\n");
-        sh.append("  data=\"$DATA_ROOT/$pkg\"; user_data=\"$USER_DATA_ROOT/$pkg\"; user_de=\"$USER_DE_ROOT/$pkg\"\n");
-        sh.append("  APP_DIRS=''; add_app_dir \"$data\"; add_app_dir \"$user_data\"; add_app_dir \"$user_de\"\n");
-        sh.append("  [ -n \"$APP_DIRS\" ] && scanned=$((scanned+1))\n");
-        sh.append("if [ \"$ONLY_PROVIDER\" = 'all' ] || [ \"$ONLY_PROVIDER\" = 'appsflyer' ]; then\n");
-        sh.append("  af_found=0; af_id=''; af_cached=''; app_android_id=''; ua=''\n");
-        sh.append("  read_af_xml() { f=\"$1\"; [ -f \"$f\" ] || return; case \"$f\" in *appsflyer*|*AppsFlyer*) af_found=1 ;; esac; [ -n \"$af_id\" ] || af_id=$(first_value \"$f\" AF_INSTALLATION uid appsflyer_id af_uid appsFlyerId af_id); [ -n \"$af_cached\" ] || af_cached=$(first_value \"$f\" androidIdCached android_id_cached); [ -n \"$ua\" ] || ua=$(grep -ahoE 'Mozilla/5\\.0[^<\"]*' \"$f\" 2>/dev/null | head -n 1); }\n");
-        sh.append("  for app_dir in $APP_DIRS; do read_af_xml \"$app_dir/shared_prefs/appsflyer-data.xml\"; done\n");
-        sh.append("  for app_dir in $APP_DIRS; do read_af_xml \"$app_dir/no_backup/appsflyer-data.xml\"; done\n");
-        sh.append("  for app_dir in $APP_DIRS; do [ -n \"$af_id\" ] || af_id=$(file_value \"$app_dir/files/AF_INSTALLATION\"); [ -n \"$af_id\" ] || af_id=$(file_value \"$app_dir/no_backup/AF_INSTALLATION\"); done\n");
-        sh.append("  for app_dir in $APP_DIRS; do for af in \"$app_dir/shared_prefs/\"*.xml; do [ -f \"$af\" ] || continue; read_af_xml \"$af\"; done; done\n");
-        sh.append("  for app_dir in $APP_DIRS; do [ -n \"$ua\" ] || ua=$(grep -ahoE 'Mozilla/5\\.0[^<\"]*' \"$app_dir/app_webview/Preferences\" \"$app_dir/app_webview/Default/Preferences\" 2>/dev/null | head -n 1); done\n");
-        sh.append("  [ -n \"$af_id\" ] && af_found=1\n");
-        sh.append("  if [ \"$af_found\" = 1 ]; then printf 'RENZO_PROVIDER\\t%s\\tappsflyer\\n' \"$pkg\"; fi\n");
-        sh.append("  # RENZO_FAST_APPSFLYER_OUTPUT\n");
-        sh.append("  if [ -n \"$af_id\" ]; then\n");
-        sh.append("    app_android_id=$(grep -F \"package=\\\"$pkg\\\"\" \"$SSAID_FILE\" 2>/dev/null | sed -n 's/.*value=\"\\([^\"]*\\)\".*/\\1/p' | head -n 1)\n");
-        sh.append("    [ -n \"$app_android_id\" ] || app_android_id=$(clean_value \"$af_cached\")\n");
-        sh.append("    record=\"$(clean_value \"$af_id\")|$(clean_value \"$af_cached\")|$(clean_value \"$app_android_id\")|$(clean_value \"$ua\")\"\n");
-        sh.append("    printf 'RENZO_DATA\\t%s\\tappsflyer\\t%s\\n' \"$pkg\" \"$record\"\n");
-        sh.append("  fi\n");
-        sh.append("fi\n");
-        sh.append("if [ \"$ONLY_PROVIDER\" = 'all' ] || [ \"$ONLY_PROVIDER\" = 'singular' ]; then\n");
-        // Singular: exact preference filenames first, then all preference XMLs and fallback stores.
-        sh.append("  singular_found=0; singular_sdid=''; singular_install=''; singular_gaid=''\n");
-        sh.append("  for app_dir in $APP_DIRS; do for sf in \"$app_dir/shared_prefs/pref-singular-id.xml\" \"$app_dir/shared_prefs/singular-pref-session.xml\" \"$app_dir/shared_prefs/singular_install_id.xml\" \"$app_dir/shared_prefs/\"*.xml \"$app_dir/no_backup/\"*.xml; do\n");
-        sh.append("    [ -f \"$sf\" ] || continue\n");
-        sh.append("    case \"$sf\" in *singular*|*Singular*) singular_found=1 ;; esac\n");
-        sh.append("    [ -n \"$singular_sdid\" ] || singular_sdid=$(first_value \"$sf\" sdid singular-id singular_device_id singularDeviceId singular_sdid singular.sdid)\n");
-        sh.append("    case \"$sf\" in *singular*|*Singular*) [ -n \"$singular_sdid\" ] || singular_sdid=$(first_value \"$sf\" device_id);; esac\n");
-        sh.append("    [ -n \"$singular_install\" ] || singular_install=$(first_value \"$sf\" install_id singular_install_id singularInstallId installId siid first_install_id singular.install_id)\n");
-        sh.append("    [ -n \"$singular_gaid\" ] || singular_gaid=$(first_value \"$sf\" aifa gaid advertising_id google_aid)\n");
-        sh.append("    if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
-        sh.append("  done\n");
-        sh.append("  done\n");
-        // Emit direct SharedPreferences IDs before searching files and databases.
-        sh.append("# RENZO_FAST_SINGULAR_OUTPUT\n");
-        sh.append("    if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ]; then printf 'RENZO_PROVIDER\\t%s\\tsingular\\n' \"$pkg\"; record=\"$(clean_value \"$singular_sdid\")|$(clean_value \"$singular_install\")|$(clean_value \"$singular_gaid\")\"; printf 'RENZO_DATA\\t%s\\tsingular\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
-        if (deepScan) {
-            sh.append("  if [ -z \"$singular_sdid\" ] || [ -z \"$singular_install\" ]; then\n");
-            sh.append("# RENZO_SINGULAR_FALLBACK\n");
-        // Deep scan every bounded app-private file, including extensionless queues and SQLite sidecars.
-        sh.append("  for app_dir in $APP_DIRS; do\n");
-        sh.append("    for datadir in \"$app_dir/files\" \"$app_dir/no_backup\"; do\n");
-        sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_key_value \"$datadir\" 'sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|singular\\.sdid'); fi\n");
-        sh.append("    if [ -z \"$singular_install\" ]; then singular_install=$(grep_key_value \"$datadir\" 'install_id|singular_install_id|singularInstallId|installId|siid|first_install_id|singular\\.install_id'); fi\n");
-        sh.append("    if [ -z \"$singular_gaid\" ]; then singular_gaid=$(grep_key_value \"$datadir\" 'aifa|gaid|advertising_id|google_aid'); fi\n");
-        sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_singular_device_id \"$datadir\"); fi\n");
-        sh.append("  done\n");
-        sh.append("  done\n");
-        sh.append("  for app_dir in $APP_DIRS; do dbdir=\"$app_dir/databases\"; [ -d \"$dbdir\" ] || continue\n");
-        // Binary-safe fallback also searches -wal and -journal sidecars.
-        sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_key_value \"$dbdir\" 'sdid|singular-id|singular_device_id|singularDeviceId|singular_sdid|singular\\.sdid'); fi\n");
-        sh.append("    if [ -z \"$singular_install\" ]; then singular_install=$(grep_key_value \"$dbdir\" 'install_id|singular_install_id|singularInstallId|installId|siid|first_install_id|singular\\.install_id'); fi\n");
-        sh.append("    if [ -z \"$singular_sdid\" ]; then singular_sdid=$(grep_singular_device_id \"$dbdir\"); fi\n");
-        sh.append("    if [ -z \"$singular_gaid\" ]; then singular_gaid=$(grep_key_value \"$dbdir\" 'aifa|gaid|advertising_id|google_aid'); fi\n");
-        sh.append("  done\n");
-            sh.append("  fi\n");
+        if (!Provider.APPSFLYER.equals(provider) || Provider.ADJUST.equals(provider)
+                || "all".equals(provider)) {
+            String gmsRoot = trimTrailingSlash(gmsDataRoot);
+            if (!gmsRoot.isEmpty()) {
+                systemFiles.add(gmsRoot + "/shared_prefs/adid_settings.xml");
+            }
+            systemFiles.add("/data/user/0/com.google.android.gms/shared_prefs/adid_settings.xml");
         }
-        sh.append("  if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then singular_found=1; fi\n");
-        sh.append("  if [ \"$singular_found\" = 1 ]; then printf 'RENZO_PROVIDER\\t%s\\tsingular\\n' \"$pkg\"; fi\n");
-        sh.append("  if [ -n \"$singular_sdid\" ] || [ -n \"$singular_install\" ] || [ -n \"$singular_gaid\" ]; then record=\"$(clean_value \"$singular_sdid\")|$(clean_value \"$singular_install\")|$(clean_value \"$singular_gaid\")\"; printf 'RENZO_DATA\\t%s\\tsingular\\t%s\\n' \"$pkg\" \"$record\"; fi\n");
-        sh.append("fi\n");
-        sh.append("done\n");
-        sh.append("printf 'RENZO_SCANNED\\t%s\\n' \"$scanned\"\n");
-        sh.append("exit 0\n");
-        return sh.toString();
+
+        if (!systemFiles.isEmpty()) {
+            command.append("for f in ");
+            for (String path : systemFiles) command.append(shellQuote(path)).append(' ');
+            command.append("; do [ -r \"$f\" ] || continue; ")
+                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                    .append("cat \"$f\" 2>/dev/null; ")
+                    .append("printf '\\n").append(FILE_END).append("\\n'; done; ");
+        }
+        command.append("exit 0");
+        return command.toString();
     }
-    private static String parentPath(String value) {
-        if (value == null || value.isEmpty()) return "/";
-        int slash = value.lastIndexOf('/');
-        return slash <= 0 ? "/" : value.substring(0, slash);
+
+    private static List<String> validPackages(List<String> packages) {
+        if (packages == null || packages.isEmpty()) return Collections.emptyList();
+        LinkedHashSet<String> valid = new LinkedHashSet<>();
+        for (String pkg : packages) {
+            if (pkg != null && PACKAGE_NAME.matcher(pkg).matches()) valid.add(pkg);
+        }
+        return new ArrayList<>(valid);
     }
+
+    private static String trimTrailingSlash(String path) {
+        if (path == null) return "";
+        String value = path.trim();
+        while (value.endsWith("/") && value.length() > 1) {
+            value = value.substring(0, value.length() - 1);
+        }
+        return value;
+    }
+
     private static String shellQuote(String value) {
-        String safe = value == null ? "" : value;
-        return "'" + safe.replace("'", "'\"'\"'") + "'";
+        return "'" + (value == null ? "" : value).replace("'", "'\"'\"'") + "'";
     }
+
     static Report parseOutput(String output, int exitCode) {
-        return parseOutput(output, "", exitCode, false);
+        return parseOutput(output, "", exitCode, false, Collections.emptyList());
     }
+
     static Report parseOutput(String output, int exitCode, boolean timedOut) {
-        return parseOutput(output, "", exitCode, timedOut);
+        return parseOutput(output, "", exitCode, timedOut, Collections.emptyList());
     }
+
     static Report parseOutput(String output, String stderr, int exitCode, boolean timedOut) {
+        return parseOutput(output, stderr, exitCode, timedOut, Collections.emptyList());
+    }
+
+    static Report parseOutput(String output, String stderr, int exitCode,
+                              boolean timedOut, List<String> packageNames) {
         Map<String, Set<String>> providers = new LinkedHashMap<>();
         Map<String, Map<String, String>> records = new LinkedHashMap<>();
+        Map<String, Map<String, String>> appFiles = new LinkedHashMap<>();
+        Map<String, String> systemFiles = new LinkedHashMap<>();
+        Set<String> scannedPackages = new LinkedHashSet<>();
+        List<String> packages = validPackages(packageNames);
         boolean root = false;
-        int scanned = 0;
         String diagnostic = "";
-        String deviceGaid = null;
-        if (output != null) {
-            for (String line : output.split("\\r?\\n")) {
-                if (ROOT_MARKER.equals(line)) { root = true; continue; }
-                if (line.startsWith("RENZO_ROOT_DENIED")) {
-                    diagnostic = "Root permission denied";
-                    continue;
+        String[] lines = output == null ? new String[0] : output.split("\\r?\\n", -1);
+
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (ROOT_MARKER.equals(line)) {
+                root = true;
+                continue;
+            }
+            if (line.startsWith("RENZO_ROOT_DENIED")) {
+                diagnostic = "Root permission denied";
+                continue;
+            }
+            if (line.startsWith("RENZO_APP_DIR\\t")) {
+                String[] fields = line.split("\\t", 2);
+                if (fields.length == 2 && PACKAGE_NAME.matcher(fields[1]).matches()) {
+                    scannedPackages.add(fields[1]);
                 }
-                if (line.startsWith("RENZO_DEVICE_GAID\t")) {
-                    String[] gaidFields = line.split("\t", 2);
-                    if (gaidFields.length == 2
-                            && SingularValueValidator.isValidGaid(gaidFields[1])) {
-                        deviceGaid = gaidFields[1];
+                continue;
+            }
+            if (line.startsWith(FILE_BEGIN + "\\t")) {
+                String path = line.substring(FILE_BEGIN.length() + 1);
+                StringBuilder body = new StringBuilder();
+                boolean ended = false;
+                while (++i < lines.length) {
+                    if (FILE_END.equals(lines[i])) {
+                        ended = true;
+                        break;
                     }
-                    continue;
+                    if (body.length() > 0) body.append('\n');
+                    body.append(lines[i]);
                 }
-                String[] fields = line.split("\\t", 4);
-                if (fields.length >= 2 && "RENZO_SCANNED".equals(fields[0])) {
-                    try { scanned = Integer.parseInt(fields[1]); }
-                    catch (NumberFormatException ignored) { scanned = 0; }
-                } else if (fields.length >= 3 && "RENZO_PROVIDER".equals(fields[0])
-                        && Provider.isSupported(fields[2])) {
-                    providers.computeIfAbsent(fields[1], k -> new LinkedHashSet<>()).add(fields[2]);
-                } else if (fields.length == 4 && "RENZO_DATA".equals(fields[0])
-                        && Provider.isSupported(fields[2]) && !fields[3].isEmpty()) {
-                    String record = fields[3];
-                    if (Provider.SINGULAR.equals(fields[2])) {
-                        String[] parts = record.split("\\|", -1);
-                        if (parts.length >= 2) {
-                            String sdid = SingularValueValidator.isValidIdentifier(parts[0]) ? parts[0] : "";
-                            String installId = SingularValueValidator.isValidIdentifier(parts[1]) ? parts[1] : "";
-                            String aifa = parts.length >= 3 && SingularValueValidator.isValidGaid(parts[2])
-                                    ? parts[2] : "";
-                            if (!sdid.isEmpty() || !installId.isEmpty()) {
-                                record = sdid + "|" + installId + "|" + aifa;
-                                providers.computeIfAbsent(fields[1], k -> new LinkedHashSet<>()).add(fields[2]);
-                                records.computeIfAbsent(fields[1], k -> new LinkedHashMap<>()).put(fields[2], record);
-                            }
-                        }
+                if (ended) {
+                    String value = body.toString();
+                    String pkg = packageForPath(path, packages);
+                    if (pkg != null) {
+                        appFiles.computeIfAbsent(pkg, ignored -> new LinkedHashMap<>())
+                                .put(path, value);
+                        scannedPackages.add(pkg);
                     } else {
-                        providers.computeIfAbsent(fields[1], k -> new LinkedHashSet<>()).add(fields[2]);
-                        records.computeIfAbsent(fields[1], k -> new LinkedHashMap<>()).put(fields[2], record);
+                        systemFiles.put(path, value);
                     }
                 }
             }
         }
+
+        String deviceGaid = readDeviceGaid(systemFiles);
+        for (String pkg : packages) {
+            Map<String, String> files = appFiles.get(pkg);
+            if (files == null || files.isEmpty()) continue;
+
+            boolean hasAppsFlyerStorage = false;
+            boolean hasSingularStorage = false;
+            for (String path : files.keySet()) {
+                String normalized = normalizePath(path);
+                if (normalized.endsWith("/shared_prefs/appsflyer-data.xml")
+                        || normalized.endsWith("/no_backup/appsflyer-data.xml")
+                        || normalized.endsWith("/files/AF_INSTALLATION")) {
+                    hasAppsFlyerStorage = true;
+                }
+                if (normalized.endsWith("/shared_prefs/pref-singular-id.xml")
+                        || normalized.endsWith("/shared_prefs/singular-pref-session.xml")
+                        || normalized.endsWith("/shared_prefs/singular_install_id.xml")) {
+                    hasSingularStorage = true;
+                }
+            }
+
+            if (hasAppsFlyerStorage) {
+                addProvider(providers, pkg, Provider.APPSFLYER);
+                String appsFlyerId = firstValidValue(files,
+                        new String[]{"AF_INSTALLATION", "uid", "appsflyer_id",
+                                "af_uid", "appsFlyerId", "af_id"},
+                        RootAttributionScanner::isValidAppsFlyerId);
+                if (appsFlyerId == null) {
+                    String rawInstallation = firstFileEnding(files, "/files/AF_INSTALLATION");
+                    if (rawInstallation != null) {
+                        String candidate = firstNonEmptyLine(rawInstallation);
+                        if (isValidAppsFlyerId(candidate)) appsFlyerId = candidate;
+                    }
+                }
+
+                String cachedAndroidId = firstValidValue(files,
+                        new String[]{"androidIdCached", "android_id_cached"},
+                        RootAttributionScanner::isValidSafeIdentifier);
+                String appSsaid = readPerAppSsaid(systemFiles, pkg);
+                String userAgent = readUserAgent(files);
+
+                if (appsFlyerId != null) {
+                    String record = cleanField(appsFlyerId) + "|"
+                            + cleanField(cachedAndroidId) + "|"
+                            + cleanField(appSsaid) + "|"
+                            + cleanField(userAgent);
+                    records.computeIfAbsent(pkg, ignored -> new LinkedHashMap<>())
+                            .put(Provider.APPSFLYER, record);
+                }
+            }
+
+            if (hasSingularStorage) {
+                addProvider(providers, pkg, Provider.SINGULAR);
+                String sdid = firstSingularValue(files,
+                        new String[]{"sdid", "singular-id", "singular_device_id",
+                                "singularDeviceId", "singular_sdid", "singular.sdid", "device_id"});
+                String installId = firstValidValue(files,
+                        new String[]{"install_id", "singular_install_id", "singularInstallId",
+                                "installId", "siid", "first_install_id", "singular.install_id"},
+                        SingularValueValidator::isValidIdentifier);
+                String singularGaid = firstValidValue(files,
+                        new String[]{"aifa", "gaid", "advertising_id", "google_aid"},
+                        SingularValueValidator::isValidGaid);
+                if (sdid != null || installId != null) {
+                    String record = cleanField(sdid) + "|" + cleanField(installId)
+                            + "|" + cleanField(singularGaid);
+                    records.computeIfAbsent(pkg, ignored -> new LinkedHashMap<>())
+                            .put(Provider.SINGULAR, record);
+                }
+            }
+        }
+
+        String device = deviceGaid;
+        boolean commandSucceeded = !timedOut && exitCode == 0;
         if (timedOut && root) {
             diagnostic = "ROOT SCAN TIME LIMIT • PARTIAL RESULTS PRESERVED";
         } else if (timedOut) {
@@ -345,12 +413,196 @@ final class RootAttributionScanner {
         if (root && !timedOut && exitCode != 0 && diagnostic.isEmpty()) {
             diagnostic = "ROOT UID 0 CONFIRMED • SCAN SHELL EXIT " + exitCode;
         }
-        return new Report(root, providers, records, scanned, diagnostic, deviceGaid,
-                timedOut, !timedOut && exitCode == 0);
+        return new Report(root, providers, records, scannedPackages.size(), diagnostic,
+                device, timedOut, commandSucceeded);
     }
+
+    private static String packageForPath(String path, List<String> packages) {
+        String normalized = normalizePath(path);
+        for (String pkg : packages) {
+            if (normalized.contains("/" + pkg + "/")) return pkg;
+        }
+        return null;
+    }
+
+    private static String normalizePath(String path) {
+        return path == null ? "" : path.replace('\\', '/');
+    }
+
+    private static void addProvider(Map<String, Set<String>> providers, String pkg, String provider) {
+        providers.computeIfAbsent(pkg, ignored -> new LinkedHashSet<>()).add(provider);
+    }
+
+    private static String readDeviceGaid(Map<String, String> systemFiles) {
+        for (Map.Entry<String, String> entry : systemFiles.entrySet()) {
+            if (!normalizePath(entry.getKey()).endsWith("/adid_settings.xml")) continue;
+            String candidate = extractValue(entry.getValue(), "adid_key");
+            if (SingularValueValidator.isValidGaid(candidate)) return candidate;
+        }
+        return null;
+    }
+
+    private static String readPerAppSsaid(Map<String, String> systemFiles, String packageName) {
+        for (Map.Entry<String, String> entry : systemFiles.entrySet()) {
+            if (!normalizePath(entry.getKey()).endsWith("/settings_ssaid.xml")) continue;
+            Matcher tags = XML_TAG.matcher(decodeXml(entry.getValue()));
+            while (tags.find()) {
+                String tag = tags.group();
+                String owner = xmlAttribute(tag, "package");
+                if (!packageName.equals(owner)) continue;
+                String value = xmlAttribute(tag, "value");
+                if (isValidSafeIdentifier(value)) return value;
+            }
+        }
+        return null;
+    }
+
+    private static String readUserAgent(Map<String, String> files) {
+        for (String content : files.values()) {
+            if (content == null) continue;
+            Matcher matcher = USER_AGENT.matcher(decodeXml(content));
+            if (matcher.find()) {
+                String value = matcher.group().trim();
+                if (value.length() > 512) value = value.substring(0, 512);
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private static String firstSingularValue(Map<String, String> files, String[] keys) {
+        for (String key : keys) {
+            for (Map.Entry<String, String> entry : files.entrySet()) {
+                if ("device_id".equals(key)
+                        && !normalizePath(entry.getKey()).contains("singular")) continue;
+                String candidate = extractValue(entry.getValue(), key);
+                if (SingularValueValidator.isValidIdentifier(candidate)) return candidate;
+            }
+        }
+        return null;
+    }
+
+    private interface ValueCheck {
+        boolean isValid(String value);
+    }
+
+    private static String firstValidValue(Map<String, String> files, String[] keys,
+                                          ValueCheck validator) {
+        for (String key : keys) {
+            for (String content : files.values()) {
+                String candidate = extractValue(content, key);
+                if (validator.isValid(candidate)) return candidate.trim();
+            }
+        }
+        return null;
+    }
+
+    private static String firstFileEnding(Map<String, String> files, String suffix) {
+        for (Map.Entry<String, String> entry : files.entrySet()) {
+            if (normalizePath(entry.getKey()).endsWith(suffix)) return entry.getValue();
+        }
+        return null;
+    }
+
+    private static String firstNonEmptyLine(String content) {
+        if (content == null) return null;
+        for (String line : content.split("\\r?\\n")) {
+            String candidate = line.trim();
+            if (!candidate.isEmpty()) return candidate;
+        }
+        return null;
+    }
+
+    /** Reads XML SharedPreferences, JSON embedded in XML strings, and simple key=value text. */
+    static String extractValue(String content, String key) {
+        if (content == null || content.isEmpty() || key == null || key.isEmpty()) return null;
+        String decoded = decodeXml(content);
+
+        Matcher elements = XML_ELEMENT.matcher(decoded);
+        while (elements.find()) {
+            if (key.equals(xmlAttribute(elements.group(2), "name"))) {
+                String candidate = cleanCandidate(elements.group(3));
+                if (candidate != null) return candidate;
+            }
+        }
+
+        Matcher emptyElements = XML_EMPTY_ELEMENT.matcher(decoded);
+        while (emptyElements.find()) {
+            if (key.equals(xmlAttribute(emptyElements.group(2), "name"))) {
+                String candidate = cleanCandidate(xmlAttribute(emptyElements.group(2), "value"));
+                if (candidate != null) return candidate;
+            }
+        }
+
+        String quotedKey = Pattern.quote(key);
+        Pattern json = Pattern.compile("[\\\"']?" + quotedKey
+                + "[\\\"']?\\\\s*:\\\\s*[\\\"']?([^\\\"'\\\\s,}\\\\]]+)",
+                Pattern.CASE_INSENSITIVE);
+        Matcher jsonMatch = json.matcher(decoded);
+        if (jsonMatch.find()) {
+            String candidate = cleanCandidate(jsonMatch.group(1));
+            if (candidate != null) return candidate;
+        }
+
+        Pattern property = Pattern.compile("(?im)(?:^|[\\\\s;,{])" + quotedKey
+                + "\\\\s*[=:]\\\\s*[\\\"']?([^\\\"'\\\\s,;}<>]+)",
+                Pattern.CASE_INSENSITIVE);
+        Matcher propertyMatch = property.matcher(decoded);
+        if (propertyMatch.find()) return cleanCandidate(propertyMatch.group(1));
+        return null;
+    }
+
+    private static String xmlAttribute(String tagAttributes, String name) {
+        if (tagAttributes == null || name == null) return null;
+        Pattern attribute = Pattern.compile("\\\\b" + Pattern.quote(name)
+                + "\\\\s*=\\\\s*([\\\"'])(.*?)\\\\1",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+        Matcher matcher = attribute.matcher(tagAttributes);
+        return matcher.find() ? cleanCandidate(matcher.group(2)) : null;
+    }
+
+    private static String decodeXml(String value) {
+        return value == null ? "" : value.replace("&quot;", "\\\"")
+                .replace("&apos;", "'").replace("&#39;", "'")
+                .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+    }
+
+    private static String cleanCandidate(String raw) {
+        if (raw == null) return null;
+        String value = decodeXml(raw).trim();
+        while (value.length() >= 2 && ((value.startsWith("\\\"") && value.endsWith("\\\""))
+                || (value.startsWith("'") && value.endsWith("'")))) {
+            value = value.substring(1, value.length() - 1).trim();
+        }
+        return value.isEmpty() ? null : value;
+    }
+
+    private static boolean isValidAppsFlyerId(String raw) {
+        if (!isValidSafeIdentifier(raw)) return false;
+        String lower = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        return !lower.equals("null") && !lower.equals("undefined")
+                && !lower.equals("unknown") && !lower.contains("custom_user_id");
+    }
+
+    private static boolean isValidSafeIdentifier(String raw) {
+        if (raw == null) return false;
+        String value = raw.trim();
+        if (!value.equals(raw) || value.length() < 8 || value.length() > 160) return false;
+        if (!value.matches("[A-Za-z0-9][A-Za-z0-9._:-]{7,159}")) return false;
+        String lower = value.toLowerCase(java.util.Locale.ROOT);
+        return !lower.equals("null") && !lower.equals("undefined")
+                && !lower.equals("none") && !lower.equals("unknown");
+    }
+
+    private static String cleanField(String value) {
+        if (value == null) return "";
+        return value.replace('|', ' ').replace('\\t', ' ')
+                .replace('\\r', ' ').replace('\\n', ' ').trim();
+    }
+
     private static String diagnosticSuffix(String stderr) {
         if (stderr == null || stderr.trim().isEmpty()) return "";
-        String cleaned = stderr.replaceAll("[\\r\\n\\t]+", " ").trim();
+        String cleaned = stderr.replaceAll("[\\\\r\\\\n\\\\t]+", " ").trim();
         if (cleaned.length() > 260) cleaned = cleaned.substring(0, 260);
         return " • " + cleaned;
     }

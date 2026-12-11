@@ -1446,13 +1446,15 @@ public class MainActivity extends Activity {
                 || isFinishing() || isDestroyed();
     }
 
-    /** One package/provider per su -c invocation; no progress UI or status messages are changed. */
+    /** Warm all AppsFlyer records first; Singular's lightweight pass follows afterward. */
     private void runBackgroundPrewarm(List<Item> snapshot) {
-        for (Item item : snapshot) {
+        // AppsFlyer has foreground priority across the entire installed-app catalog.
+        // Only after that pass is complete do we spend time on direct Singular preferences.
+        for (String provider : new String[]{Provider.APPSFLYER, Provider.SINGULAR}) {
             if (shouldPauseBackgroundPrewarm()) return;
-            for (String provider : Provider.ORDERED) {
-                if (Provider.ADJUST.equals(provider)
-                        || !item.detectedProviders.contains(provider)) continue;
+            for (Item item : snapshot) {
+                if (shouldPauseBackgroundPrewarm()) return;
+                if (!item.detectedProviders.contains(provider)) continue;
                 String key = prewarmKey(item, provider);
                 if (prewarmedProviderKeys.contains(key)) continue;
                 if (shouldPauseBackgroundPrewarm()) return;
@@ -1466,15 +1468,13 @@ public class MainActivity extends Activity {
                         return;
                     }
                     if (!report.commandSucceeded || report.timedOut) {
-                        prewarmedProviderKeys.add(key);
+                        // Do not mark a failed read complete; a later foreground tap can retry it.
                         continue;
                     }
 
                     Set<String> foundProviders = report.providersByPackage.get(item.pkg);
                     if (foundProviders != null) {
-                        for (String found : foundProviders) {
-                            store.markRootProvider(item.pkg, found);
-                        }
+                        for (String found : foundProviders) store.markRootProvider(item.pkg, found);
                     }
                     Map<String, String> records = report.recordsByPackage.get(item.pkg);
                     if (records != null) {
@@ -1497,14 +1497,12 @@ public class MainActivity extends Activity {
                         });
                     }
                 } catch (IOException error) {
-                    prewarmedProviderKeys.add(key);
-                    // A failed package is isolated; continue with the remaining installed apps.
+                    // Keep the package retryable; continue with the remaining installed apps.
                 } catch (InterruptedException error) {
                     Thread.currentThread().interrupt();
                     return;
                 } catch (SecurityException error) {
-                    prewarmedProviderKeys.add(key);
-                    // A package-specific read failure must not block other installed apps.
+                    // Keep the package retryable; a foreground tap can still retry it.
                 }
             }
         }

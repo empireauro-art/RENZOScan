@@ -1,14 +1,12 @@
 package com.renzo.idscanner;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 
-/** Runs root scripts through a short, non-interactive su -c command. */
+/** Executes one short, non-interactive su -c command and captures both output streams. */
 final class RootShellExecutor {
     static final class Result {
         final String stdout;
@@ -26,44 +24,23 @@ final class RootShellExecutor {
         }
     }
 
-    private static final int MAX_CAPTURE_CHARS = 16000;
+    private static final int MAX_CAPTURE_CHARS = 524288;
 
     private RootShellExecutor() {}
 
-    static Result execute(String script, long timeoutMs) throws IOException, InterruptedException {
-        File scriptFile = createScriptFile(script);
-        try {
-            return executeWithCommand(buildSuCommand(scriptFile), timeoutMs);
-        } finally {
-            try {
-                Files.deleteIfExists(scriptFile.toPath());
-            } catch (IOException ignored) {
-                scriptFile.delete();
-            }
+    /** Production command: su -c followed by a compact command string. */
+    static String[] buildDirectSuCommand(String command) {
+        if (command == null || command.trim().isEmpty()) {
+            throw new IllegalArgumentException("command is required");
         }
+        return new String[]{"su", "-c", command};
     }
 
-    /** Stores script content in a private temporary file; no process stdin is used. */
-    static File createScriptFile(String script) throws IOException {
-        File scriptFile = File.createTempFile("renzo-root-", ".sh");
-        try {
-            Files.write(scriptFile.toPath(),
-                    (script == null ? "" : script).getBytes(StandardCharsets.UTF_8));
-            scriptFile.setReadable(true, false);
-            return scriptFile;
-        } catch (IOException | RuntimeException error) {
-            scriptFile.delete();
-            throw error;
-        }
+    static Result executeDirect(String command, long timeoutMs) throws InterruptedException {
+        return executeWithCommand(buildDirectSuCommand(command), timeoutMs);
     }
 
-    /** Production argv is exactly ProcessBuilder("su", "-c", shortCommand). */
-    static String[] buildSuCommand(File scriptFile) {
-        if (scriptFile == null) throw new IllegalArgumentException("scriptFile is required");
-        return new String[]{"su", "-c", "exec sh " + shellQuote(scriptFile.getAbsolutePath())};
-    }
-
-    /** Injectable direct-command entry point for JVM tests; it never writes to stdin. */
+    /** Injectable process entry point for JVM tests. No script file or stdin payload is used. */
     static Result executeWithCommand(String[] command, long timeoutMs)
             throws InterruptedException {
         try {
@@ -71,7 +48,7 @@ final class RootShellExecutor {
         } catch (IOException error) {
             String message = error.getMessage();
             if (message == null) message = "no detail";
-            message = message.replace('\n', ' ').replace('\r', ' ');
+            message = message.replace('\\n', ' ').replace('\\r', ' ');
             return new Result("", error.getClass().getSimpleName() + ": " + message,
                     -1, false, false);
         }
@@ -89,11 +66,10 @@ final class RootShellExecutor {
         outThread.start();
         errThread.start();
 
-        // Script content is already in the temp file. Close stdin immediately.
         try {
             process.getOutputStream().close();
         } catch (IOException ignored) {
-            // The child may have already closed its unused input stream.
+            // su -c does not consume stdin.
         }
 
         boolean timedOut;
@@ -108,15 +84,14 @@ final class RootShellExecutor {
                 exitCode = process.exitValue();
             }
         } catch (InterruptedException interrupted) {
-            // Selecting another app interrupts this worker and immediately kills its su process.
             process.destroyForcibly();
             outThread.interrupt();
             errThread.interrupt();
             throw interrupted;
         }
 
-        outThread.join(350L);
-        errThread.join(350L);
+        outThread.join(1200L);
+        errThread.join(1200L);
         return new Result(stdout.value(), stderr.value(), exitCode, timedOut, false);
     }
 
@@ -128,13 +103,9 @@ final class RootShellExecutor {
                 return true;
             } catch (IllegalThreadStateException stillRunning) {
                 if (System.currentTimeMillis() >= deadline) return false;
-                Thread.sleep(20L);
+                Thread.sleep(15L);
             }
         }
-    }
-
-    private static String shellQuote(String value) {
-        return "'" + value.replace("'", "'\\''") + "'";
     }
 
     private static final class Capture implements Runnable {
@@ -146,9 +117,9 @@ final class RootShellExecutor {
         }
 
         @Override public void run() {
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                    input, StandardCharsets.UTF_8))) {
-                char[] buffer = new char[1024];
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(input, StandardCharsets.UTF_8))) {
+                char[] buffer = new char[4096];
                 int count;
                 while ((count = reader.read(buffer)) != -1) {
                     synchronized (value) {
@@ -157,7 +128,7 @@ final class RootShellExecutor {
                     }
                 }
             } catch (IOException ignored) {
-                // A destroyed process closes its output streams.
+                // A destroyed process closes its streams.
             }
         }
 
