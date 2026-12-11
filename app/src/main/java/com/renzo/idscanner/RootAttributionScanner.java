@@ -267,7 +267,7 @@ final class RootAttributionScanner {
                     .append("\"$d/databases\" \"$d/cache\" -maxdepth 2 -type f 2>/dev/null | ")
                     .append("while IFS= read -r f; do count=$((count+1)); ")
                     .append("[ \"$count\" -le ").append(DEEP_FILE_LIMIT).append(" ] || break; ")
-                    .append("size=$(wc -c < \"$f\" 2>/dev/null); ")
+                    .append("size=$(wc -c < \"$f\" 2>/dev/null | tr -d '[:space:]'); ")
                     .append("case \"$size\" in ''|*[!0-9]*) continue ;; esac; ")
                     .append("[ \"$size\" -le ").append(DEEP_FILE_LIMIT_BYTES).append(" ] || continue; ")
                     .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
