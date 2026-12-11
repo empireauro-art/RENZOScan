@@ -129,7 +129,7 @@ public final class RootAttributionScannerTest {
         try {
             String pkg = "com.example.game";
             File dataRoot = new File(root, "data");
-            File userRoot = new File(root, "user");
+            File userRoot = new File(new File(root, "user"), "0");
             File userDeRoot = new File(new File(root, "user_de"), "0");
             File gmsRoot = new File(root, "gms");
             File fakeBin = new File(root, "bin");
@@ -267,7 +267,7 @@ public final class RootAttributionScannerTest {
 
             // An app installed under another Android user (/data/user/10/<package>).
             String otherUserPkg = "com.example.otheruser";
-            File otherUserPrefs = new File(new File(new File(root, "10"), otherUserPkg), "shared_prefs");
+            File otherUserPrefs = new File(new File(new File(new File(root, "user"), "10"), otherUserPkg), "shared_prefs");
             if (!otherUserPrefs.mkdirs()) throw new AssertionError("could not create alternate-user fixture");
             Files.write(new File(otherUserPrefs, "pref-singular-id.xml").toPath(),
                     "<map><string name=\"singular-id\">other-user-sdid-12345678</string></map>"
