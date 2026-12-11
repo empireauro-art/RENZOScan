@@ -188,11 +188,11 @@ final class RootAttributionScanner {
         List<String> packages = validPackages(packageNames);
         StringBuilder command = new StringBuilder(1400);
         if (enforceRoot) {
-            command.append("if [ \\"$(id -u 2>/dev/null)\\" = 0 ]; then ")
-                    .append("printf '").append(ROOT_MARKER).append("\\\\n'; ")
-                    .append("else printf 'RENZO_ROOT_DENIED\\\\n'; exit 77; fi; ");
+            command.append("if [ \"$(id -u 2>/dev/null)\" = 0 ]; then ")
+                    .append("printf '").append(ROOT_MARKER).append("\\n'; ")
+                    .append("else printf 'RENZO_ROOT_DENIED\\n'; exit 77; fi; ");
         } else {
-            command.append("printf '").append(ROOT_MARKER).append("\\\\n'; ");
+            command.append("printf '").append(ROOT_MARKER).append("\\n'; ");
         }
         String pattern = "(sdid|singular-id|singular_id|singular_device_id|singulardeviceid|"
                 + "singular_sdid|singular[.]sdid|install_id|singular_install_id|"
@@ -205,27 +205,26 @@ final class RootAttributionScanner {
                     command.append(shellQuote(trimTrailingSlash(root))).append(' ');
                 }
             }
-            command.append("; do d=\\"$base/").append(pkg).append("\\"; [ -d \\"$d\\" ] || continue; ")
-                    .append("printf 'RENZO_APP_DIR\\\\t").append(pkg).append("\\\\n'; ")
+            command.append("; do d=\"$base/").append(pkg).append("\"; [ -d \"$d\" ] || continue; ")
+                    .append("printf 'RENZO_APP_DIR\\t").append(pkg).append("\\n'; ")
                     .append("hits=$(grep -rnaiE ").append(shellQuote(pattern))
-                    .append(" \\"$d/shared_prefs\\" \\"$d/databases\\" \\"$d/files\\" ")
-                    .append("\\"$d/no_backup\\" \\"$d/cache\\" 2>/dev/null | ")
+                    .append(" \"$d/shared_prefs\" \"$d/databases\" \"$d/files\" ")
+                    .append("\"$d/no_backup\" \"$d/cache\" 2>/dev/null | ")
                     .append("cut -c1-512 | head -n 100); ")
-                    .append("if [ -n \\"$hits\\" ]; then ")
-                    .append("printf '\\\\n").append(FILE_BEGIN).append("\\\\t%s/RENZO_SINGULAR_DISCOVERY.txt\\\\n' \\"$d\\"; ")
-                    .append("printf '%s\\\\n' \\"$hits\\"; printf '\\\\n").append(FILE_END).append("\\\\n'; ")
-                    .append("else for q in \\"$d/shared_prefs\\" \\"$d/databases\\" \\"$d/files\\" ")
-                    .append("\\"$d/no_backup\\"; do [ -d \\"$q\\" ] || continue; ")
-                    .append("names=$(ls -1 \\"$q\\" 2>/dev/null | sed -n '1,40p'); ")
-                    .append("if [ -n \\"$names\\" ]; then ")
-                    .append("printf '\\\\n").append(FILE_BEGIN).append("\\\\t%s/RENZO_DISCOVERY_FILES.txt\\\\n' \\"$d\\"; ")
-                    .append("printf '%s\\\\n' \\"$names\\"; printf '\\\\n").append(FILE_END).append("\\\\n'; ")
+                    .append("if [ -n \"$hits\" ]; then ")
+                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s/RENZO_SINGULAR_DISCOVERY.txt\\n' \"$d\"; ")
+                    .append("printf '%s\\n' \"$hits\"; printf '\\n").append(FILE_END).append("\\n'; ")
+                    .append("else for q in \"$d/shared_prefs\" \"$d/databases\" \"$d/files\" ")
+                    .append("\"$d/no_backup\"; do [ -d \"$q\" ] || continue; ")
+                    .append("names=$(ls -1 \"$q\" 2>/dev/null | sed -n '1,40p'); ")
+                    .append("if [ -n \"$names\" ]; then ")
+                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s/RENZO_DISCOVERY_FILES.txt\\n' \"$d\"; ")
+                    .append("printf '%s\\n' \"$names\"; printf '\\n").append(FILE_END).append("\\n'; ")
                     .append("fi; done; fi; done; ");
         }
         command.append("exit 0");
         return command.toString();
     }
-
     static String buildCommand(List<String> packageNames) {
         return buildCommand(packageNames, "all", false);
     }
