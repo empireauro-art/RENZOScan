@@ -1,16 +1,14 @@
 package com.renzo.idscanner;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
-/**
- * Sends long root scripts through stdin instead of placing the whole script in su -c argv.
- * Output streams are drained independently so a full stderr pipe cannot deadlock the process.
- */
+/** Runs root scripts through a short, non-interactive su -c command. */
 final class RootShellExecutor {
     static final class Result {
         final String stdout;
@@ -33,50 +31,53 @@ final class RootShellExecutor {
     private RootShellExecutor() {}
 
     static Result execute(String script, long timeoutMs) throws IOException, InterruptedException {
-        return executeWithCommands(
-                new String[]{"su", "-c", "sh -s"},
-                new String[]{"su"},
-                script,
-                timeoutMs);
+        File scriptFile = createScriptFile(script);
+        try {
+            return executeWithCommand(buildSuCommand(scriptFile), timeoutMs);
+        } finally {
+            try {
+                Files.deleteIfExists(scriptFile.toPath());
+            } catch (IOException ignored) {
+                scriptFile.delete();
+            }
+        }
     }
 
-    /** Package-private injection point for deterministic JVM tests. */
-    static Result executeWithCommands(String[] primaryCommand, String[] fallbackCommand,
-                                      String script, long timeoutMs)
-            throws IOException, InterruptedException {
-        long started = System.currentTimeMillis();
-        Attempt primary;
+    /** Stores script content in a private temporary file; no process stdin is used. */
+    static File createScriptFile(String script) throws IOException {
+        File scriptFile = File.createTempFile("renzo-root-", ".sh");
         try {
-            primary = runAttempt(primaryCommand, script, timeoutMs);
-        } catch (IOException primaryError) {
-            primary = new Attempt("", primaryError.getClass().getSimpleName() + ": "
-                    + safeMessage(primaryError), -1, false);
+            Files.write(scriptFile.toPath(),
+                    (script == null ? "" : script).getBytes(StandardCharsets.UTF_8));
+            scriptFile.setReadable(true, false);
+            return scriptFile;
+        } catch (IOException | RuntimeException error) {
+            scriptFile.delete();
+            throw error;
         }
-
-        if (containsRootMarker(primary.stdout) || primary.stdout.contains("RENZO_ROOT_DENIED")
-                || primary.timedOut || fallbackCommand == null) {
-            return primary.toResult(false);
-        }
-
-        long remaining = timeoutMs - (System.currentTimeMillis() - started);
-        if (remaining <= 150L) return primary.toResult(false);
-
-        Attempt fallback;
-        try {
-            fallback = runAttempt(fallbackCommand, script, remaining);
-        } catch (IOException fallbackError) {
-            String stderr = join(primary.stderr, fallbackError.getClass().getSimpleName()
-                    + ": " + safeMessage(fallbackError));
-            return new Result(primary.stdout, stderr, -1, false, true);
-        }
-
-        String stdout = join(primary.stdout, fallback.stdout);
-        String stderr = join(primary.stderr, fallback.stderr);
-        return new Result(stdout, stderr, fallback.exitCode,
-                fallback.timedOut, true);
     }
 
-    private static Attempt runAttempt(String[] command, String script, long timeoutMs)
+    /** Production argv is exactly ProcessBuilder("su", "-c", shortCommand). */
+    static String[] buildSuCommand(File scriptFile) {
+        if (scriptFile == null) throw new IllegalArgumentException("scriptFile is required");
+        return new String[]{"su", "-c", "exec sh " + shellQuote(scriptFile.getAbsolutePath())};
+    }
+
+    /** Injectable direct-command entry point for JVM tests; it never writes to stdin. */
+    static Result executeWithCommand(String[] command, long timeoutMs)
+            throws InterruptedException {
+        try {
+            return runAttempt(command, timeoutMs);
+        } catch (IOException error) {
+            String message = error.getMessage();
+            if (message == null) message = "no detail";
+            message = message.replace('\n', ' ').replace('\r', ' ');
+            return new Result("", error.getClass().getSimpleName() + ": " + message,
+                    -1, false, false);
+        }
+    }
+
+    private static Result runAttempt(String[] command, long timeoutMs)
             throws IOException, InterruptedException {
         Process process = new ProcessBuilder(command).redirectErrorStream(false).start();
         Capture stdout = new Capture(process.getInputStream());
@@ -88,15 +89,11 @@ final class RootShellExecutor {
         outThread.start();
         errThread.start();
 
-        try (OutputStreamWriter writer = new OutputStreamWriter(
-                process.getOutputStream(), StandardCharsets.UTF_8)) {
-            writer.write(script == null ? "" : script);
-            if (script == null || !script.endsWith("\n")) writer.write('\n');
-            writer.write("exit\n");
-            writer.flush();
-        } catch (IOException writeError) {
-            // A root manager may close stdin immediately when access is denied.
-            // Still collect its exit code and stderr for a useful diagnostic.
+        // Script content is already in the temp file. Close stdin immediately.
+        try {
+            process.getOutputStream().close();
+        } catch (IOException ignored) {
+            // The child may have already closed its unused input stream.
         }
 
         boolean timedOut;
@@ -111,15 +108,16 @@ final class RootShellExecutor {
                 exitCode = process.exitValue();
             }
         } catch (InterruptedException interrupted) {
-            // A new app selection cancels its old root process immediately.
+            // Selecting another app interrupts this worker and immediately kills its su process.
             process.destroyForcibly();
             outThread.interrupt();
             errThread.interrupt();
             throw interrupted;
         }
+
         outThread.join(350L);
         errThread.join(350L);
-        return new Attempt(stdout.value(), stderr.value(), exitCode, timedOut);
+        return new Result(stdout.value(), stderr.value(), exitCode, timedOut, false);
     }
 
     private static boolean waitFor(Process process, long timeoutMs) throws InterruptedException {
@@ -130,46 +128,13 @@ final class RootShellExecutor {
                 return true;
             } catch (IllegalThreadStateException stillRunning) {
                 if (System.currentTimeMillis() >= deadline) return false;
-                Thread.sleep(25L);
+                Thread.sleep(20L);
             }
         }
     }
 
-    private static boolean containsRootMarker(String stdout) {
-        if (stdout == null) return false;
-        for (String line : stdout.split("\\r?\\n")) {
-            if ("RENZO_ROOT_OK".equals(line.trim())) return true;
-        }
-        return false;
-    }
-
-    private static String join(String first, String second) {
-        if (first == null || first.isEmpty()) return second == null ? "" : second;
-        if (second == null || second.isEmpty()) return first;
-        return first + (first.endsWith("\n") ? "" : "\n") + second;
-    }
-
-    private static String safeMessage(Throwable error) {
-        String message = error.getMessage();
-        return message == null ? "no detail" : message.replace('\n', ' ').replace('\r', ' ');
-    }
-
-    private static final class Attempt {
-        final String stdout;
-        final String stderr;
-        final int exitCode;
-        final boolean timedOut;
-
-        Attempt(String stdout, String stderr, int exitCode, boolean timedOut) {
-            this.stdout = stdout;
-            this.stderr = stderr;
-            this.exitCode = exitCode;
-            this.timedOut = timedOut;
-        }
-
-        Result toResult(boolean fallbackUsed) {
-            return new Result(stdout, stderr, exitCode, timedOut, fallbackUsed);
-        }
+    private static String shellQuote(String value) {
+        return "'" + value.replace("'", "'\\''") + "'";
     }
 
     private static final class Capture implements Runnable {
@@ -192,7 +157,7 @@ final class RootShellExecutor {
                     }
                 }
             } catch (IOException ignored) {
-                // A destroyed su process closes its streams.
+                // A destroyed process closes its output streams.
             }
         }
 
