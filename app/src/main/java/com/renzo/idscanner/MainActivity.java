@@ -989,6 +989,7 @@ public class MainActivity extends Activity {
                 gaidCard.value.setText(gaidValue == null ? "NOT AVAILABLE" : gaidValue);
                 gaidCard.value.setTextColor(gaidValue == null ? MUTED : 0xFFD4AF37);
                 renderSelection();
+                updateTileVisuals();
             });
         });
     }
@@ -1534,6 +1535,7 @@ public class MainActivity extends Activity {
                             if (selectedItem != null && item.pkg.equals(selectedItem.pkg)) {
                                 renderSelection();
                             }
+                            updateTileVisuals();
                         });
                     }
                 } catch (IOException error) {
@@ -2174,6 +2176,7 @@ public class MainActivity extends Activity {
                     gaidCard.value.setText(gaidValue);
                     gaidCard.value.setTextColor(0xFFD4AF37);
                     renderSelection();
+                    updateTileVisuals();
                     if (scanStatus != null && selectedItem == null) {
                         scanStatus.setText("ROOT READY  •  DEVICE GAID READ");
                     }
