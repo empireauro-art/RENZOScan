@@ -794,24 +794,27 @@ final class RootAttributionScanner {
             }
 
             if (hasSingularStorage || deepScan || singularFallback) {
-                String sdid = firstSingularValue(files,
-                        new String[]{"sdid", "singular-id", "singular_id",
+                String singularGaid = firstValidValue(files,
+                        new String[]{"aifa", "gaid", "advertising_id", "google_aid"},
+                        SingularValueValidator::isValidGaid);
+                String sdid = singularFallback
+                        ? firstSingularValue(files, new String[]{"sdid", "singular-id", "singular_id",
                                 "singular_device_id", "singularDeviceId", "singularId",
                                 "singular_sdid", "singular.sdid", "device_id", "deviceId",
-                                "d", "id", "uid"}, deviceGaid, null);
+                                "d", "id", "uid"}, deviceGaid, singularGaid)
+                        : firstSingularValue(files, new String[]{"sdid", "singular-id", "singular_id",
+                                "singular_device_id", "singularDeviceId", "singular_sdid",
+                                "singular.sdid", "device_id"});
                 String installId = extractInstallId ? firstSingularValue(files,
                         new String[]{"install_id", "singular_install_id", "singular-install-id",
                                 "singularInstallId", "installId", "siid", "first_install_id",
                                 "first_install", "first_install_time", "singular_first_install",
                                 "singular_first_install_id", "singular.install_id",
-                                "install_receipt_id", "attribution_install_id", "install_time", "i"},
-                        deviceGaid, null)
+                                "install_receipt_id", "attribution_install_id", "install_time", "i"})
                         : null;
-                String singularGaid = firstValidValue(files,
-                        new String[]{"aifa", "gaid", "advertising_id", "google_aid"},
-                        SingularValueValidator::isValidGaid);
                 if (sdid == null) {
-                    sdid = firstUuidFromExplicitSingularFile(files, deviceGaid, singularGaid);
+                    sdid = firstUuidFromExplicitSingularFile(files, deviceGaid, singularGaid,
+                            singularFallback);
                 }
                 if (sdid != null || installId != null) {
                     hasSingularStorage = true;
@@ -1296,7 +1299,8 @@ final class RootAttributionScanner {
 
     private static String firstUuidFromExplicitSingularFile(Map<String, String> files,
                                                             String deviceGaid,
-                                                            String singularGaid) {
+                                                            String singularGaid,
+                                                            boolean broadFallback) {
         for (Map.Entry<String, String> entry : files.entrySet()) {
             String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
             String name = path.substring(path.lastIndexOf('/') + 1);
@@ -1304,7 +1308,7 @@ final class RootAttributionScanner {
                     .replace((char) 0, ' ');
             // Filename/content evidence is restricted to Singular stores and Unity PlayerPrefs.
             if (!name.contains("singular") && !hasSingularKeyContext(content)
-                    && !isUnityPlayerPrefsPath(path)) continue;
+                    && !(broadFallback && isUnityPlayerPrefsPath(path))) continue;
             Matcher matcher = UUID_OR_HEX32.matcher(content);
             while (matcher.find()) {
                 String candidate = normalizeUuidCandidate(matcher.group());
@@ -1317,13 +1321,43 @@ final class RootAttributionScanner {
         return null;
     }
 
+    private static String firstSingularValue(Map<String, String> files, String[] keys) {
+        for (String key : keys) {
+            for (Map.Entry<String, String> entry : files.entrySet()) {
+                String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
+                String content = decodeUrlEncoded(decodeXml(entry.getValue())).replace('\0', ' ');
+                if (!isSingularSearchSource(path, content)) continue;
+                if ("device_id".equals(key) && !hasExplicitSingularContext(path, content)) continue;
+                if (("i".equals(key) || "install_time".equals(key))
+                        && !isSingularInstallEvent(path, content)) continue;
+
+                String candidate = extractSingularCandidate(content, key);
+                if (!SingularValueValidator.isValidIdentifier(candidate) && isSingularSdidKey(key)) {
+                    candidate = extractContextualSingularIdentifier(content);
+                }
+                if (SingularValueValidator.isValidIdentifier(candidate)) return candidate.trim();
+
+                Matcher encoded = BASE64_TOKEN.matcher(content);
+                while (encoded.find()) {
+                    String decoded = decodeBase64Text(encoded.group());
+                    if (decoded == null) continue;
+                    decoded = decodeUrlEncoded(decodeXml(decoded));
+                    candidate = extractSingularCandidate(decoded, key);
+                    if (SingularValueValidator.isValidIdentifier(candidate)) return candidate.trim();
+                }
+            }
+        }
+        return null;
+    }
+
     private static String firstSingularValue(Map<String, String> files, String[] keys,
                                               String deviceGaid, String singularGaid) {
         for (String key : keys) {
             for (Map.Entry<String, String> entry : files.entrySet()) {
                 String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
                 String content = decodeUrlEncoded(decodeXml(entry.getValue())).replace('\0', ' ');
-                if (!isSingularSearchSource(path, content)) continue;
+                if (!isSingularSearchSource(path, content)
+                        && !(isUnityPlayerPrefsPath(path))) continue;
                 if (("device_id".equalsIgnoreCase(key) || "deviceId".equalsIgnoreCase(key))
                         && !hasExplicitSingularContext(path, content)) continue;
                 if (isGenericSingularKey(key)
@@ -1485,7 +1519,8 @@ final class RootAttributionScanner {
 
     private static boolean isSingularSearchSource(String path, String content) {
         String lowerPath = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
-        if (lowerPath.contains("singular") || isUnityPlayerPrefsPath(lowerPath)) return true;
+        if (lowerPath.contains("singular")) return true;
+        // Unity PlayerPrefs is only evidence when its contents contain a Singular key.
         return hasSingularKeyContext(content);
     }
 

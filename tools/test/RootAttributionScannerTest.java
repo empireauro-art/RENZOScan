@@ -602,11 +602,12 @@ public final class RootAttributionScannerTest {
                     new File(root, "user_de").getAbsolutePath(),
                     new File(root, "Android/data").getAbsolutePath(),
                     new File(root, "storage/emulated/0/Android/data").getAbsolutePath(), false);
-            check(fallbackCommand.contains("2097153c")
+            check(fallbackCommand.contains("4194305c")
                             && !fallbackCommand.contains("65536c")
+                            && !fallbackCommand.contains("2097153c")
                             && fallbackCommand.contains("cache")
                             && fallbackCommand.contains("databases"),
-                    "fallback must cover large preferences, app files, cache and all database files up to 2MB");
+                    "fallback must cover large preferences, app files, cache and all database files up to 4MB");
             RootShellExecutor.Result fallbackShell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", fallbackCommand}, 15000L);
             RootAttributionScanner.Report fallback = RootAttributionScanner.parseOutput(
