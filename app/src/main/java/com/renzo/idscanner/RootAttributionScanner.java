@@ -465,10 +465,14 @@ final class RootAttributionScanner {
                 // SharedPreferences are the fast/common Singular source. Read all XML files
                 // regardless of name; defer broad files/no_backup/database traversal to fallback.
                 command.append("for f in \"$d/shared_prefs/\"*.xml; do rs \"$f\"; done; ")
+                        .append("for f in \"$d/shared_prefs/\".*; do rs \"$f\"; done; ")
                         .append("for f in \"$d/files/\"*singular* \"$d/files/\"*Singular* ")
                         .append("\"$d/files/\"*sdid* \"$d/files/\"*SDID* ")
+                        .append("\"$d/files/.singular\" \"$d/files/.singular/\"* \"$d/files/.singular/\".* ")
                         .append("\"$d/no_backup/\"*singular* \"$d/no_backup/\"*Singular* ")
-                        .append("\"$d/no_backup/\"*sdid* \"$d/no_backup/\"*SDID*; do ")
+                        .append("\"$d/no_backup/\"*sdid* \"$d/no_backup/\"*SDID* ")
+                        .append("\"$d/no_backup/.singular\" \"$d/no_backup/.singular/\"* ")
+                        .append("\"$d/no_backup/.singular/\".*; do ")
                         .append("rs \"$f\"; done; ");
             } else if (singularQuick) {
                 // Keep the existing lightweight prewarm path unchanged for the all-provider scan.
@@ -508,7 +512,8 @@ final class RootAttributionScanner {
                     }
                     command.append("; do d=\"$b/$p/files\"; ");
                     command.append("for f in \"$d/\"*singular* \"$d/\"*Singular* ")
-                            .append("\"$d/\"*sdid* \"$d/\"*SDID*; do ")
+                            .append("\"$d/\"*sdid* \"$d/\"*SDID* ")
+                            .append("\"$d/.singular\" \"$d/.singular/\"* \"$d/.singular/\".*; do ")
                             .append("rs \"$f\"; done; done; ");
                 }
             }

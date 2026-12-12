@@ -364,17 +364,21 @@ public final class RootAttributionScannerTest {
         try {
             String pkg = "com.example.boxcatjam";
             String externalPkg = "com.example.externalquick";
+            String arrowsPkg = "com.example.arrowsquick";
             String sdid = "a0b62465-023e-4499-8c87-b67e070508d8";
             String externalSdid = "3bd7a8a5-0d2d-4d4d-8a7b-2a3bbd9a0f37";
+            String arrowsSdid = "d6682500-f0cb-8a61-6a1b-f52c66af7be2";
             File app = new File(new File(root, "data"), pkg);
             File prefs = new File(app, "shared_prefs");
             File files = new File(app, "files");
             File noBackup = new File(app, "no_backup");
             File externalRoot = new File(root, "external/Android/data");
             File externalFiles = new File(new File(externalRoot, externalPkg), "files");
+            File arrowsHidden = new File(new File(new File(root, "data"), arrowsPkg),
+                    "files/.singular");
             check(prefs.mkdirs() && files.mkdirs() && noBackup.mkdirs()
-                            && externalFiles.mkdirs(),
-                    "fixed and external Singular quick fixture directories should be created");
+                            && externalFiles.mkdirs() && arrowsHidden.mkdirs(),
+                    "fixed, hidden Arrows and external Singular quick fixture directories should be created");
             Files.write(new File(prefs, "UnityPlayer.xml").toPath(),
                     createAbxPreferences(sdid, "c871ca42-32fe-45e3-9f68-9cb311fd4d2e"));
             write(new File(prefs, "com.singular.sdk.prefs.xml"),
@@ -387,9 +391,11 @@ public final class RootAttributionScannerTest {
                     "{\"install_state\":\"saved\"}");
             write(new File(externalFiles, "singular_id"),
                     "{\"singular_device_id\":\"" + externalSdid + "\"}");
+            write(new File(arrowsHidden, "id"),
+                    "<map><string name=\"sdid\">" + arrowsSdid + "</string></map>");
 
             String command = RootAttributionScanner.buildCommandForPaths(
-                    Arrays.asList(pkg, externalPkg),
+                    Arrays.asList(pkg, externalPkg, arrowsPkg),
                     new File(root, "data").getAbsolutePath(),
                     new File(root, "user").getAbsolutePath(),
                     new File(root, "user_de").getAbsolutePath(),
@@ -401,6 +407,10 @@ public final class RootAttributionScannerTest {
             check(command.contains("for f in \"$d/shared_prefs/\"*.xml")
                             && command.contains("$p.v2.playerprefs.xml"),
                     "fast Singular command must read all SharedPreferences XML including Unity PlayerPrefs");
+            check(command.contains("$d/files/.singular/")
+                            && command.contains("$d/no_backup/.singular/")
+                            && command.contains("$d/.singular/"),
+                    "fast Singular command must include private, no_backup and external hidden .singular paths");
             check(command.contains("for f in \"$d/shared_prefs/\"*.xml")
                             && command.contains("*singular*")
                             && command.contains("*sdid*")
@@ -415,7 +425,7 @@ public final class RootAttributionScannerTest {
                     new String[]{"sh", "-c", command}, 3500L);
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
                     shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
-                    Arrays.asList(pkg, externalPkg), Provider.SINGULAR, false);
+                    Arrays.asList(pkg, externalPkg, arrowsPkg), Provider.SINGULAR, false);
             String record = report.recordsByPackage.get(pkg).get(Provider.SINGULAR);
             check(report.rootAvailable && report.commandSucceeded && !report.timedOut,
                     "targeted Singular fast command must finish as a valid shell command");
@@ -427,6 +437,9 @@ public final class RootAttributionScannerTest {
             String externalRecord = report.recordsByPackage.get(externalPkg).get(Provider.SINGULAR);
             check(externalSdid.equals(SelectionExport.singularSdid(externalRecord)),
                     "fast Singular path must read a named extensionless SDID file from Android/data");
+            String arrowsRecord = report.recordsByPackage.get(arrowsPkg).get(Provider.SINGULAR);
+            check(arrowsSdid.equals(SelectionExport.singularSdid(arrowsRecord)),
+                    "Arrows SDID in its hidden .singular directory must be recovered by the fast path");
         } finally {
             deleteTree(root);
         }
