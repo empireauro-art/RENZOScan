@@ -3476,29 +3476,55 @@ public class MainActivity extends Activity {
 
     /** Lightweight premium black/gold background painted in Canvas, with no bitmap asset. */
     /** Custom metallic royal crest: layered facets, engraved rim and moving specular glint. */
-    /** Static heraldic crown with metallic facets and four precision-set highlights. */
+    /** Sculpted five-peak crown. Only the upper rim receives a restrained 4-second glint. */
     private final class CrownMarkView extends View {
         private final Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint metal = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint facet = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint band = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint gem = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint jewel = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path crown = new Path();
-        private final Path leftFacet = new Path();
-        private final Path rightFacet = new Path();
+        private final Path upperRim = new Path();
+        private final Path facetPath = new Path();
+        private ValueAnimator rimAnimator;
+        private float glintProgress;
 
         CrownMarkView(Context context) {
             super(context);
             halo.setStyle(Paint.Style.FILL);
             metal.setStyle(Paint.Style.FILL);
-            edge.setStyle(Paint.Style.STROKE);
-            edge.setStrokeWidth(dp(0.85f));
-            edge.setStrokeJoin(Paint.Join.ROUND);
+            rim.setStyle(Paint.Style.STROKE);
+            rim.setStrokeJoin(Paint.Join.ROUND);
+            rim.setStrokeCap(Paint.Cap.ROUND);
             facet.setStyle(Paint.Style.FILL);
             band.setStyle(Paint.Style.FILL);
-            gem.setStyle(Paint.Style.FILL);
+            jewel.setStyle(Paint.Style.FILL);
+            glint.setStyle(Paint.Style.FILL);
             setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (rimAnimator != null) rimAnimator.cancel();
+            rimAnimator = ValueAnimator.ofFloat(0f, 1f);
+            rimAnimator.setDuration(4000L);
+            rimAnimator.setRepeatCount(ValueAnimator.INFINITE);
+            rimAnimator.setInterpolator(new android.view.animation.LinearInterpolator());
+            rimAnimator.addUpdateListener(value -> {
+                glintProgress = (Float) value.getAnimatedValue();
+                invalidate();
+            });
+            rimAnimator.start();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            if (rimAnimator != null) {
+                rimAnimator.cancel();
+                rimAnimator = null;
+            }
+            super.onDetachedFromWindow();
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -3506,77 +3532,109 @@ public class MainActivity extends Activity {
             float w = getWidth(), h = getHeight();
             if (w <= 0f || h <= 0f) return;
 
-            halo.setShader(new RadialGradient(w * 0.5f, h * 0.55f, h * 0.95f,
-                    new int[]{0x665E461B, 0x224A3510, 0x004A3510},
+            halo.setShader(new RadialGradient(w * 0.5f, h * 0.58f, h * 0.92f,
+                    new int[]{0x665E461B, 0x283D2C0A, 0x003D2C0A},
                     null, Shader.TileMode.CLAMP));
-            canvas.drawCircle(w * 0.5f, h * 0.52f, h * 0.95f, halo);
+            canvas.drawCircle(w * 0.5f, h * 0.56f, h * 0.92f, halo);
 
             crown.reset();
-            crown.moveTo(w * 0.09f, h * 0.24f);
-            crown.lineTo(w * 0.27f, h * 0.45f);
-            crown.lineTo(w * 0.34f, h * 0.16f);
-            crown.quadTo(w * 0.37f, h * 0.08f, w * 0.41f, h * 0.19f);
-            crown.lineTo(w * 0.50f, h * 0.47f);
-            crown.lineTo(w * 0.59f, h * 0.19f);
-            crown.quadTo(w * 0.63f, h * 0.08f, w * 0.66f, h * 0.16f);
-            crown.lineTo(w * 0.73f, h * 0.45f);
-            crown.lineTo(w * 0.91f, h * 0.24f);
-            crown.lineTo(w * 0.82f, h * 0.78f);
-            crown.quadTo(w * 0.50f, h * 0.91f, w * 0.18f, h * 0.78f);
+            crown.moveTo(w * 0.08f, h * 0.30f);
+            crown.quadTo(w * 0.095f, h * 0.18f, w * 0.13f, h * 0.12f);
+            crown.quadTo(w * 0.18f, h * 0.28f, w * 0.23f, h * 0.38f);
+            crown.quadTo(w * 0.28f, h * 0.45f, w * 0.31f, h * 0.12f);
+            crown.quadTo(w * 0.34f, h * 0.04f, w * 0.38f, h * 0.16f);
+            crown.quadTo(w * 0.43f, h * 0.36f, w * 0.50f, h * 0.43f);
+            crown.quadTo(w * 0.57f, h * 0.36f, w * 0.62f, h * 0.16f);
+            crown.quadTo(w * 0.66f, h * 0.04f, w * 0.69f, h * 0.12f);
+            crown.quadTo(w * 0.72f, h * 0.45f, w * 0.77f, h * 0.38f);
+            crown.quadTo(w * 0.82f, h * 0.28f, w * 0.87f, h * 0.12f);
+            crown.quadTo(w * 0.905f, h * 0.18f, w * 0.92f, h * 0.30f);
+            crown.lineTo(w * 0.83f, h * 0.79f);
+            crown.quadTo(w * 0.50f, h * 0.96f, w * 0.17f, h * 0.79f);
             crown.close();
 
-            metal.setShader(new LinearGradient(0, h * 0.06f, 0, h * 0.91f,
-                    new int[]{0xFFFFF7D6, 0xFFF4D77F, 0xFFD4A63D, 0xFF805514},
-                    new float[]{0f, 0.23f, 0.68f, 1f}, Shader.TileMode.CLAMP));
+            metal.setShader(new LinearGradient(0, h * 0.05f, 0, h * 0.96f,
+                    new int[]{0xFFFFF3C4, 0xFFF5D061, 0xFFD4AF37, 0xFF8A6314, 0xFF3D2C0A},
+                    new float[]{0f, 0.22f, 0.52f, 0.82f, 1f}, Shader.TileMode.CLAMP));
+            metal.setShadowLayer(dp(2.4f), 0, dp(1.2f), 0xAA3D2C0A);
             canvas.drawPath(crown, metal);
-            edge.setColor(0xFFFFEDB0);
-            canvas.drawPath(crown, edge);
+            metal.clearShadowLayer();
 
-            leftFacet.reset();
-            leftFacet.moveTo(w * 0.12f, h * 0.29f);
-            leftFacet.lineTo(w * 0.32f, h * 0.53f);
-            leftFacet.lineTo(w * 0.38f, h * 0.26f);
-            leftFacet.lineTo(w * 0.47f, h * 0.60f);
-            leftFacet.close();
-            facet.setShader(new LinearGradient(0, h * 0.20f, w * 0.50f, h * 0.65f,
-                    new int[]{0x66FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
-            canvas.drawPath(leftFacet, facet);
-
-            rightFacet.reset();
-            rightFacet.moveTo(w * 0.53f, h * 0.60f);
-            rightFacet.lineTo(w * 0.62f, h * 0.26f);
-            rightFacet.lineTo(w * 0.68f, h * 0.53f);
-            rightFacet.lineTo(w * 0.88f, h * 0.29f);
-            rightFacet.close();
-            facet.setShader(new LinearGradient(w * 0.50f, h * 0.18f, w, h * 0.65f,
-                    new int[]{0x55FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
-            canvas.drawPath(rightFacet, facet);
-
-            edge.setColor(0x99FFF0BE);
-            edge.setStrokeWidth(dp(0.65f));
-            canvas.drawLine(w * 0.27f, h * 0.47f, w * 0.50f, h * 0.70f, edge);
-            canvas.drawLine(w * 0.50f, h * 0.70f, w * 0.73f, h * 0.47f, edge);
-
-            band.setShader(new LinearGradient(0, h * 0.69f, 0, h * 0.94f,
-                    new int[]{0xFFFFF0B5, 0xFFE5BC55, 0xFF93651C},
+            rim.setStrokeWidth(dp(1.05f));
+            rim.setShader(new LinearGradient(0, 0, w, h,
+                    new int[]{0xFFF5D061, 0xFFFFF3C4, 0xFFD4AF37},
                     null, Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(w * 0.16f, h * 0.70f, w * 0.84f, h * 0.92f,
-                    dp(3), dp(3), band);
-            edge.setColor(0xFFFFE8A0);
-            canvas.drawRoundRect(w * 0.16f, h * 0.70f, w * 0.84f, h * 0.92f,
-                    dp(3), dp(3), edge);
-            edge.setColor(0xAAFFF5D2);
-            canvas.drawLine(w * 0.22f, h * 0.75f, w * 0.78f, h * 0.75f, edge);
-            canvas.drawLine(w * 0.25f, h * 0.84f, w * 0.75f, h * 0.84f, edge);
+            canvas.drawPath(crown, rim);
 
-            gem.setColor(0xFFFFFBE8);
-            canvas.drawCircle(w * 0.09f, h * 0.24f, dp(1.7f), gem);
-            canvas.drawCircle(w * 0.34f, h * 0.15f, dp(1.9f), gem);
-            canvas.drawCircle(w * 0.50f, h * 0.45f, dp(2.0f), gem);
-            canvas.drawCircle(w * 0.66f, h * 0.15f, dp(1.9f), gem);
-            canvas.drawCircle(w * 0.91f, h * 0.24f, dp(1.7f), gem);
-            gem.setColor(0xFFFFD77B);
-            canvas.drawCircle(w * 0.50f, h * 0.81f, dp(2.1f), gem);
+            facetPath.reset();
+            facetPath.moveTo(w * 0.12f, h * 0.20f);
+            facetPath.quadTo(w * 0.23f, h * 0.38f, w * 0.31f, h * 0.18f);
+            facetPath.quadTo(w * 0.39f, h * 0.52f, w * 0.50f, h * 0.48f);
+            facetPath.quadTo(w * 0.61f, h * 0.52f, w * 0.69f, h * 0.18f);
+            facetPath.quadTo(w * 0.77f, h * 0.38f, w * 0.88f, h * 0.20f);
+            facetPath.lineTo(w * 0.79f, h * 0.68f);
+            facetPath.quadTo(w * 0.50f, h * 0.83f, w * 0.21f, h * 0.68f);
+            facetPath.close();
+            facet.setShader(new LinearGradient(0, h * 0.12f, w, h * 0.76f,
+                    new int[]{0x55FFFFFF, 0x08FFFFFF, 0x0040300B},
+                    null, Shader.TileMode.CLAMP));
+            canvas.drawPath(facetPath, facet);
+
+            band.setShader(new LinearGradient(0, h * 0.72f, 0, h * 0.96f,
+                    new int[]{0xFFFFF3C4, 0xFFE5BC55, 0xFF8A6314},
+                    null, Shader.TileMode.CLAMP));
+            canvas.drawRoundRect(w * 0.16f, h * 0.72f, w * 0.84f, h * 0.92f,
+                    dp(3), dp(3), band);
+            rim.setShader(null);
+            rim.setColor(0xFFFFE19A);
+            rim.setStrokeWidth(dp(0.75f));
+            canvas.drawRoundRect(w * 0.16f, h * 0.72f, w * 0.84f, h * 0.92f,
+                    dp(3), dp(3), rim);
+            rim.setColor(0x995A3D10);
+            canvas.drawLine(w * 0.24f, h * 0.80f, w * 0.76f, h * 0.80f, rim);
+            canvas.drawLine(w * 0.29f, h * 0.87f, w * 0.71f, h * 0.87f, rim);
+
+            float[] tips = {0.13f, 0.31f, 0.50f, 0.69f, 0.87f};
+            for (float tip : tips) {
+                jewel.setShader(new RadialGradient(w * tip, h * 0.13f, dp(3.5f),
+                        new int[]{0xFFFFF3C4, 0xFFF5D061, 0xFF8A6314},
+                        null, Shader.TileMode.CLAMP));
+                canvas.drawCircle(w * tip, h * (tip == 0.50f ? 0.43f : 0.12f),
+                        dp(2.4f), jewel);
+            }
+            jewel.setShader(null);
+            canvas.drawCircle(w * 0.50f, h * 0.82f, dp(1.8f), jewel);
+
+            upperRim.reset();
+            upperRim.moveTo(w * 0.08f, h * 0.30f);
+            upperRim.quadTo(w * 0.095f, h * 0.18f, w * 0.13f, h * 0.12f);
+            upperRim.quadTo(w * 0.18f, h * 0.28f, w * 0.23f, h * 0.38f);
+            upperRim.quadTo(w * 0.28f, h * 0.45f, w * 0.31f, h * 0.12f);
+            upperRim.quadTo(w * 0.34f, h * 0.04f, w * 0.38f, h * 0.16f);
+            upperRim.quadTo(w * 0.43f, h * 0.36f, w * 0.50f, h * 0.43f);
+            upperRim.quadTo(w * 0.57f, h * 0.36f, w * 0.62f, h * 0.16f);
+            upperRim.quadTo(w * 0.66f, h * 0.04f, w * 0.69f, h * 0.12f);
+            upperRim.quadTo(w * 0.72f, h * 0.45f, w * 0.77f, h * 0.38f);
+            upperRim.quadTo(w * 0.82f, h * 0.28f, w * 0.87f, h * 0.12f);
+            upperRim.quadTo(w * 0.905f, h * 0.18f, w * 0.92f, h * 0.30f);
+
+            PathMeasure pathMeasure = new PathMeasure(upperRim, false);
+            float[] position = new float[2];
+            float[] tangent = new float[2];
+            float pulse = (float) Math.sin(glintProgress * Math.PI);
+            if (pathMeasure.getLength() > 0f
+                    && pathMeasure.getPosTan(pathMeasure.getLength() * glintProgress,
+                    position, tangent)) {
+                glint.setShader(new RadialGradient(position[0], position[1], dp(8),
+                        new int[]{0xCCFFF3C4, 0x66F5D061, 0x00D4AF37},
+                        null, Shader.TileMode.CLAMP));
+                glint.setAlpha((int) (220f * pulse));
+                canvas.drawCircle(position[0], position[1], dp(8), glint);
+                rim.setShader(null);
+                rim.setColor(0xCCFFF3C4);
+                rim.setStrokeWidth(dp(1.5f));
+                canvas.drawCircle(position[0], position[1], dp(1.35f), rim);
+            }
         }
     }
 
@@ -3657,122 +3715,171 @@ public class MainActivity extends Activity {
     }
 
 
-    /** Static cinematic midnight backdrop: layered aurora ribbons, jewel-tone light and stars. */
+    /** Royal black-and-gold silk backdrop with edge wordmarks and a subtle hex engraving. */
     private final class RenzoBackgroundView extends View {
         private final Paint base = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint blueGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint violetGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint goldGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ribbon = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ribbonGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint warmGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint lowerGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint silkGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint silk = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint orbit = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint stars = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint hex = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint watermark = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint scrim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint accents = new Paint(Paint.ANTI_ALIAS_FLAG);
         private Shader baseShader;
-        private Path auroraOne;
-        private Path auroraTwo;
-        private Path auroraThree;
+        private Path waveOne;
+        private Path waveTwo;
+        private Path waveThree;
 
         RenzoBackgroundView(Context context) {
             super(context);
             setLayerType(View.LAYER_TYPE_HARDWARE, null);
-            ribbon.setStyle(Paint.Style.STROKE);
-            ribbon.setStrokeCap(Paint.Cap.ROUND);
-            ribbon.setStrokeJoin(Paint.Join.ROUND);
-            ribbonGlow.setStyle(Paint.Style.STROKE);
-            ribbonGlow.setStrokeCap(Paint.Cap.ROUND);
+            silk.setStyle(Paint.Style.STROKE);
+            silk.setStrokeCap(Paint.Cap.ROUND);
+            silk.setStrokeJoin(Paint.Join.ROUND);
+            silkGlow.setStyle(Paint.Style.STROKE);
+            silkGlow.setStrokeCap(Paint.Cap.ROUND);
             orbit.setStyle(Paint.Style.STROKE);
-            orbit.setStrokeWidth(dp(1));
-            stars.setStyle(Paint.Style.FILL);
+            hex.setStyle(Paint.Style.STROKE);
+            hex.setStrokeWidth(dp(0.7f));
+            watermark.setTypeface(Typeface.create("serif", Typeface.BOLD));
+            watermark.setTextSize(dp(24));
+            watermark.setTextScaleX(1.08f);
+            watermark.setStyle(Paint.Style.FILL);
+            accents.setStyle(Paint.Style.FILL);
         }
 
         @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
             baseShader = new LinearGradient(0, 0, w, h,
-                    new int[]{0xFF050711, 0xFF0A1222, 0xFF111022, 0xFF070812},
-                    new float[]{0f, 0.38f, 0.72f, 1f}, Shader.TileMode.CLAMP);
+                    new int[]{0xFF050507, 0xFF0C0B08, 0xFF100C06, 0xFF050507},
+                    new float[]{0f, 0.38f, 0.70f, 1f}, Shader.TileMode.CLAMP);
             base.setShader(baseShader);
-            blueGlow.setShader(new RadialGradient(w * 0.13f, h * 0.22f,
+            warmGlow.setShader(new RadialGradient(w * 0.14f, h * 0.17f,
+                    Math.max(w, h) * 0.64f,
+                    new int[]{0x3FD4AF37, 0x1B8A6314, 0x003D2C0A},
+                    null, Shader.TileMode.CLAMP));
+            lowerGlow.setShader(new RadialGradient(w * 0.90f, h * 0.82f,
                     Math.max(w, h) * 0.72f,
-                    new int[]{0x552C6EAA, 0x2524518D, 0x00334E8B},
-                    null, Shader.TileMode.CLAMP));
-            violetGlow.setShader(new RadialGradient(w * 0.91f, h * 0.57f,
-                    Math.max(w, h) * 0.65f,
-                    new int[]{0x4C553080, 0x26341D67, 0x00341D67},
-                    null, Shader.TileMode.CLAMP));
-            goldGlow.setShader(new RadialGradient(w * 0.52f, h * 0.10f,
-                    Math.max(w, h) * 0.36f,
-                    new int[]{0x4D806027, 0x263D2E17, 0x003D2E17},
+                    new int[]{0x2EF5D061, 0x178A6314, 0x003D2C0A},
                     null, Shader.TileMode.CLAMP));
 
-            auroraOne = new Path();
-            auroraOne.moveTo(-w * 0.12f, h * 0.38f);
-            auroraOne.cubicTo(w * 0.22f, h * 0.19f, w * 0.44f, h * 0.56f,
-                    w * 1.10f, h * 0.30f);
-            auroraTwo = new Path();
-            auroraTwo.moveTo(-w * 0.15f, h * 0.67f);
-            auroraTwo.cubicTo(w * 0.26f, h * 0.42f, w * 0.57f, h * 0.88f,
-                    w * 1.12f, h * 0.61f);
-            auroraThree = new Path();
-            auroraThree.moveTo(-w * 0.10f, h * 0.17f);
-            auroraThree.cubicTo(w * 0.28f, h * 0.03f, w * 0.68f, h * 0.31f,
-                    w * 1.08f, h * 0.13f);
+            waveOne = new Path();
+            waveOne.moveTo(-w * 0.14f, h * 0.20f);
+            waveOne.cubicTo(w * 0.18f, h * 0.02f, w * 0.52f, h * 0.37f,
+                    w * 1.12f, h * 0.13f);
+            waveTwo = new Path();
+            waveTwo.moveTo(-w * 0.16f, h * 0.72f);
+            waveTwo.cubicTo(w * 0.18f, h * 0.46f, w * 0.60f, h * 0.93f,
+                    w * 1.14f, h * 0.65f);
+            waveThree = new Path();
+            waveThree.moveTo(-w * 0.12f, h * 0.91f);
+            waveThree.cubicTo(w * 0.24f, h * 0.70f, w * 0.57f, h * 1.04f,
+                    w * 1.10f, h * 0.83f);
         }
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             float w = getWidth(), h = getHeight();
+            if (w <= 0f || h <= 0f) return;
             canvas.drawRect(0, 0, w, h, base);
-            canvas.drawRect(0, 0, w, h, blueGlow);
-            canvas.drawRect(0, 0, w, h, violetGlow);
-            canvas.drawRect(0, 0, w, h, goldGlow);
+            canvas.drawRect(0, 0, w, h, warmGlow);
+            canvas.drawRect(0, 0, w, h, lowerGlow);
 
-            // Soft color bands are static; all motion is removed from the background.
-            ribbonGlow.setStrokeWidth(dp(26));
-            ribbonGlow.setColor(0x163B9FDC);
-            ribbonGlow.setShadowLayer(dp(16), 0, 0, 0x503B8CC7);
-            if (auroraOne != null) canvas.drawPath(auroraOne, ribbonGlow);
-            ribbonGlow.setColor(0x183F6AC0);
-            ribbonGlow.setStrokeWidth(dp(20));
-            ribbonGlow.setShadowLayer(dp(15), 0, 0, 0x473C59A8);
-            if (auroraTwo != null) canvas.drawPath(auroraTwo, ribbonGlow);
-            ribbonGlow.setColor(0x14C59A4D);
-            ribbonGlow.setStrokeWidth(dp(12));
-            ribbonGlow.setShadowLayer(dp(12), 0, 0, 0x3FBE8A39);
-            if (auroraThree != null) canvas.drawPath(auroraThree, ribbonGlow);
+            silkGlow.setStrokeWidth(dp(31));
+            silkGlow.setColor(0x163D2C0A);
+            silkGlow.setShadowLayer(dp(16), 0, 0, 0x668A6314);
+            if (waveOne != null) canvas.drawPath(waveOne, silkGlow);
+            silkGlow.setStrokeWidth(dp(26));
+            silkGlow.setColor(0x1DD4AF37);
+            silkGlow.setShadowLayer(dp(14), 0, 0, 0x55D4AF37);
+            if (waveTwo != null) canvas.drawPath(waveTwo, silkGlow);
+            silkGlow.setStrokeWidth(dp(18));
+            silkGlow.setColor(0x18F5D061);
+            silkGlow.setShadowLayer(dp(12), 0, 0, 0x448A6314);
+            if (waveThree != null) canvas.drawPath(waveThree, silkGlow);
 
-            ribbon.setStrokeWidth(dp(1.15f));
-            ribbon.setShader(new LinearGradient(0, h * 0.2f, w, h * 0.55f,
-                    new int[]{0x003F9CD8, 0x704D8DBA, 0x003B64A1},
+            silk.setStrokeWidth(dp(1.35f));
+            silk.setShader(new LinearGradient(0, h * 0.1f, w, h * 0.55f,
+                    new int[]{0x00D4AF37, 0x99F5D061, 0x55D4AF37, 0x00D4AF37},
                     null, Shader.TileMode.CLAMP));
-            if (auroraOne != null) canvas.drawPath(auroraOne, ribbon);
-            ribbon.setStrokeWidth(dp(0.9f));
-            ribbon.setShader(new LinearGradient(0, h * 0.5f, w, h * 0.9f,
-                    new int[]{0x003D68B7, 0x504C70B7, 0x003B4C90},
+            if (waveOne != null) canvas.drawPath(waveOne, silk);
+            silk.setStrokeWidth(dp(0.95f));
+            silk.setShader(new LinearGradient(0, h * 0.45f, w, h,
+                    new int[]{0x00D4AF37, 0x88D4AF37, 0x66FFF3C4, 0x00D4AF37},
                     null, Shader.TileMode.CLAMP));
-            if (auroraTwo != null) canvas.drawPath(auroraTwo, ribbon);
+            if (waveTwo != null) canvas.drawPath(waveTwo, silk);
+            silk.setStrokeWidth(dp(0.75f));
+            silk.setShader(new LinearGradient(0, h * 0.7f, w, h,
+                    new int[]{0x008A6314, 0x77F5D061, 0x00D4AF37},
+                    null, Shader.TileMode.CLAMP));
+            if (waveThree != null) canvas.drawPath(waveThree, silk);
 
-            orbit.setColor(0x183B78B6);
-            canvas.save();
-            canvas.rotate(-22f, w * 0.79f, h * 0.79f);
-            canvas.drawOval(w * 0.55f, h * 0.62f, w * 1.10f, h * 0.97f, orbit);
-            orbit.setColor(0x12D8B66B);
-            canvas.drawOval(w * 0.61f, h * 0.66f, w * 1.04f, h * 0.93f, orbit);
-            canvas.restore();
-
-            // Fixed, deterministic pin lights; no timers and no per-frame random work.
-            for (int i = 0; i < 78; i++) {
-                float x = ((i * 73 + 29) % 997) / 997f * w;
-                float y = ((i * 151 + 47) % 991) / 991f * h;
-                int alpha = 24 + ((i * 19) % 55);
-                stars.setColor((alpha << 24) | 0x00DDEBFF);
-                float radius = dp((i % 11 == 0) ? 1.15f : 0.55f);
-                canvas.drawCircle(x, y, radius, stars);
-                if (i % 19 == 0) {
-                    stars.setColor(0x4DFFE4A0);
-                    canvas.drawLine(x - dp(2), y, x + dp(2), y, stars);
-                    canvas.drawLine(x, y - dp(2), x, y + dp(2), stars);
+            // Fine engraved hexagons live around the perimeter, leaving the content center calm.
+            float cell = dp(35);
+            float radius = dp(11);
+            for (int row = 0; row * cell < h + cell; row++) {
+                float y = row * cell;
+                float offset = (row % 2 == 0) ? 0f : cell * 0.5f;
+                for (float x = -cell + offset; x < w + cell; x += cell) {
+                    float edgeDistance = Math.min(Math.min(x + cell, w - x),
+                            Math.min(y + cell, h - y));
+                    if (edgeDistance > dp(105)) continue;
+                    int alpha = Math.max(5, Math.min(22,
+                            21 - (int) (Math.max(0, edgeDistance) / dp(8))));
+                    hex.setColor((alpha << 24) | 0x00D4AF37);
+                    Path cellPath = new Path();
+                    for (int k = 0; k < 6; k++) {
+                        double angle = Math.toRadians(60 * k - 30);
+                        float px = x + (float) Math.cos(angle) * radius;
+                        float py = y + (float) Math.sin(angle) * radius;
+                        if (k == 0) cellPath.moveTo(px, py); else cellPath.lineTo(px, py);
+                    }
+                    cellPath.close();
+                    canvas.drawPath(cellPath, hex);
                 }
             }
+
+            // Repeated RENZO signature is intentionally concentrated along the screen edges.
+            canvas.save();
+            canvas.rotate(-23f, w * 0.5f, h * 0.5f);
+            float stepX = dp(154);
+            float stepY = dp(100);
+            for (float y = -h * 0.20f; y < h * 1.20f; y += stepY) {
+                for (float x = -w * 0.30f; x < w * 1.30f; x += stepX) {
+                    float nx = (x + w * 0.30f) / (w * 1.60f);
+                    float ny = y / Math.max(1f, h);
+                    boolean perimeter = nx < 0.22f || nx > 0.78f || ny < 0.19f || ny > 0.81f;
+                    if (!perimeter) continue;
+                    watermark.setColor(0x19D4AF37);
+                    canvas.drawText("RENZO", x, y, watermark);
+                }
+            }
+            canvas.restore();
+
+            orbit.setStrokeWidth(dp(0.8f));
+            orbit.setColor(0x1CD4AF37);
+            canvas.save();
+            canvas.rotate(-18f, w * 0.80f, h * 0.82f);
+            canvas.drawOval(w * 0.64f, h * 0.72f, w * 1.12f, h * 0.97f, orbit);
+            orbit.setColor(0x16F5D061);
+            canvas.drawOval(w * 0.69f, h * 0.76f, w * 1.07f, h * 0.94f, orbit);
+            canvas.restore();
+
+            // Restrained gold pin-lights, deterministic and completely static.
+            for (int i = 0; i < 42; i++) {
+                float x = ((i * 73 + 29) % 997) / 997f * w;
+                float y = ((i * 151 + 47) % 991) / 991f * h;
+                int alpha = 18 + ((i * 13) % 28);
+                accents.setColor((alpha << 24) | 0x00F5D061);
+                canvas.drawCircle(x, y, dp((i % 9 == 0) ? 1.05f : 0.5f), accents);
+            }
+
+            scrim.setShader(new LinearGradient(0, 0, 0, h,
+                    new int[]{0x00000000, 0x12000000, 0x26000000, 0x1A000000, 0x00000000},
+                    new float[]{0f, 0.22f, 0.50f, 0.82f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, w, h, scrim);
         }
     }
 
