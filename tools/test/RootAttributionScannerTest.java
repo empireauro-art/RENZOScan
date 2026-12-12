@@ -22,6 +22,7 @@ public final class RootAttributionScannerTest {
         testSingularFallbackUsesPackageDataDirAndGenericUuidKeys();
         testSingularFallbackReportsFilesAndRejectsNonSdidUuids();
         testHoleCollectInstallIdIsPromotedToSdid();
+        testSingularFallbackDecodesBase64UnityHiddenFilesAndRawBlobUuid();
         testJavaParsesAppsFlyerAndSingularFiles();
         testRawInstallationFallbackAndCachedAid();
         testFastScanSkipsSystemSsaidAndPreservesCachedAidAndGaid();
@@ -715,7 +716,8 @@ public final class RootAttributionScannerTest {
             File prefs = new File(appDir, "shared_prefs");
             File databases = new File(appDir, "databases");
             File files = new File(appDir, "files");
-            check(prefs.mkdirs() && databases.mkdirs() && files.mkdirs(),
+            File hidden = new File(files, ".singular");
+            check(prefs.mkdirs() && databases.mkdirs() && files.mkdirs() && hidden.mkdirs(),
                     "diagnostic fixture directories should be created");
 
             String sessionUuid = "11111111-2222-4333-8444-555555555555";
@@ -734,6 +736,7 @@ public final class RootAttributionScannerTest {
                             + "\"unity\":\"" + unityUuid + "\","
                             + "\"custom_user_id\":\"" + customUuid + "\"}");
             write(new File(files, "player_cache.bin"), "no attribution ids in this file");
+            write(new File(hidden, "id"), "unreadable-hidden-value");
 
             String command = RootAttributionScanner.buildSingularFallbackCommandForPaths(
                     Collections.singletonList(pkg),
@@ -749,6 +752,13 @@ public final class RootAttributionScannerTest {
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
                     shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
                     Collections.singletonList(pkg), Provider.SINGULAR, false, false, true);
+            RootAttributionScanner.Report primary = new RootAttributionScanner.Report(
+                    true, Collections.emptyMap(), Collections.emptyMap(), 1,
+                    "ROOT OK • 0 ID RECORDS READ", null, false, true);
+            RootAttributionScanner.Report merged = RootAttributionScanner.mergeSingularFallback(
+                    primary, report);
+            check(merged.diagnostic.contains(".singular/id"),
+                    "fallback file inventory must survive merging over primary generic status");
 
             Map<String, String> records = report.recordsByPackage.get(pkg);
             check(records == null || SelectionExport.singularSdid(
@@ -757,8 +767,9 @@ public final class RootAttributionScannerTest {
             check(report.diagnostic.contains("NO SDID")
                             && report.diagnostic.contains("app_prefs.xml")
                             && report.diagnostic.contains("game_cache.db")
-                            && report.diagnostic.contains("player_cache.bin"),
-                    "failed Singular extraction must expose selected app preference/database/files names");
+                            && report.diagnostic.contains("player_cache.bin")
+                            && report.diagnostic.contains(".singular/id"),
+                    "failed Singular extraction must expose normal and hidden relative file paths");
         } finally {
             deleteTree(root);
         }
@@ -842,6 +853,91 @@ public final class RootAttributionScannerTest {
         check(!result.timedOut && result.exitCode == 0,
                 "Singular install_id fallback shell must complete");
         return result.stdout;
+    }
+
+
+    private static void testSingularFallbackDecodesBase64UnityHiddenFilesAndRawBlobUuid()
+            throws Exception {
+        File root = Files.createTempDirectory("renzo-singular-hidden-base64-blob").toFile();
+        try {
+            String unityPkg = "com.example.playerprefsencoded";
+            String hiddenPkg = "com.example.hiddenstore";
+            String blobPkg = "com.example.sqliteblob";
+            String unitySdid = "a0b62465-023e-4499-8c87-b67e070508d8";
+            String hiddenSdid = "f0556262-6a39-43f0-8216-f8cef9a32d10";
+            String blobSdid = "8f7d9c31-1e3b-4f45-a9b0-4e245aa32c18";
+            File realRoot = new File(root, "package-manager-data");
+            File unityDir = new File(realRoot, unityPkg);
+            File hiddenDir = new File(realRoot, hiddenPkg);
+            File blobDir = new File(realRoot, blobPkg);
+
+            File playerPrefs = new File(new File(unityDir, "shared_prefs"),
+                    unityPkg + ".v2.playerprefs.xml");
+            check(playerPrefs.getParentFile().mkdirs(), "Unity PlayerPrefs directory should exist");
+            String encodedJson = java.util.Base64.getEncoder().encodeToString(
+                    ("{\\"provider\\":\\"singular\\",\\"singular_install_id\\":\\""
+                            + unitySdid + "\\"}").getBytes(StandardCharsets.UTF_8));
+            write(playerPrefs, "<map><string name=\\"opaque_value\\">"
+                    + encodedJson + "</string></map>");
+
+            File hiddenId = new File(new File(hiddenDir, "files/.singular"), "id");
+            check(hiddenId.getParentFile().mkdirs(), "hidden .singular directory should exist");
+            String encodedHidden = java.util.Base64.getEncoder().encodeToString(
+                    hiddenSdid.getBytes(StandardCharsets.UTF_8));
+            write(hiddenId, encodedHidden);
+
+            File database = new File(new File(blobDir, "databases"), "singular-1.db");
+            check(database.getParentFile().mkdirs(), "SQLite BLOB directory should exist");
+            String sqliteScript = "import sqlite3,sys; "
+                    + "db=sqlite3.connect(sys.argv[1]); "
+                    + "db.execute('CREATE TABLE singular_state (marker TEXT, value BLOB)'); "
+                    + "db.execute('INSERT INTO singular_state VALUES (?,?)',"
+                    + "('singular_sdid',bytes.fromhex(sys.argv[2].replace('-','')))); "
+                    + "db.commit(); db.close()";
+            Process sqlite = new ProcessBuilder("python3", "-c", sqliteScript,
+                    database.getAbsolutePath(), blobSdid).redirectErrorStream(true).start();
+            byte[] sqliteOutput = sqlite.getInputStream().readAllBytes();
+            int sqliteExit = sqlite.waitFor();
+            check(sqliteExit == 0, "SQLite raw BLOB fixture creation must succeed: "
+                    + new String(sqliteOutput, StandardCharsets.UTF_8));
+
+            String command = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                    Arrays.asList(unityPkg, hiddenPkg, blobPkg),
+                    new File(root, "unused-user").getAbsolutePath(),
+                    new File(root, "unused-data").getAbsolutePath(),
+                    new File(root, "unused-user-de").getAbsolutePath(),
+                    new File(root, "unused-external").getAbsolutePath(),
+                    new File(root, "unused-external-alt").getAbsolutePath(), false);
+            check(command.contains("-maxdepth 4") && command.contains("4194305c"),
+                    "fallback must traverse hidden paths to depth four within the 4MB cap");
+
+            String fakeDumpsys = "dumpsys(){ case \\"$2\\" in "
+                    + "'" + unityPkg + "') printf 'dataDir=%s\\\\n' '" + unityDir.getAbsolutePath() + "' ;; "
+                    + "'" + hiddenPkg + "') printf 'dataDir=%s\\\\n' '" + hiddenDir.getAbsolutePath() + "' ;; "
+                    + "'" + blobPkg + "') printf 'dataDir=%s\\\\n' '" + blobDir.getAbsolutePath() + "' ;; "
+                    + "esac; }; ";
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", fakeDumpsys + command}, 15000L);
+            check(shell.stdout.contains("files/.singular/id"),
+                    "fallback inventory must include hidden relative paths");
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Arrays.asList(unityPkg, hiddenPkg, blobPkg),
+                    Provider.SINGULAR, false, false, true);
+            check(!shell.timedOut && report.commandSucceeded,
+                    "Base64/hidden/SQLite raw BLOB fallback should complete");
+            check(unitySdid.equals(SelectionExport.singularSdid(
+                            report.recordsByPackage.get(unityPkg).get(Provider.SINGULAR))),
+                    "Base64 JSON stored under unknown Unity PlayerPrefs key must yield SDID");
+            check(hiddenSdid.equals(SelectionExport.singularSdid(
+                            report.recordsByPackage.get(hiddenPkg).get(Provider.SINGULAR))),
+                    "Base64 UUID inside hidden files/.singular/id must yield SDID");
+            check(blobSdid.equals(SelectionExport.singularSdid(
+                            report.recordsByPackage.get(blobPkg).get(Provider.SINGULAR))),
+                    "16-byte raw UUID BLOB adjacent to singular_sdid in SQLite must yield SDID");
+        } finally {
+            deleteTree(root);
+        }
     }
 
     private static void testAppsFlyerNoXmlUaIsCompletedByRuntimeAgent() throws Exception {

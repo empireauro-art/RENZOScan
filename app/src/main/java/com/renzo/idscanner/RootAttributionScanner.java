@@ -489,23 +489,23 @@ final class RootAttributionScanner {
                 .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
                 .append("printf '\\n").append(FILE_END).append("\\n'; }; ")
                 .append("sf(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                .append("find \"$root\" -type f -size -")
+                .append("find \"$root\" -maxdepth 4 -type f -size -")
                 .append(SINGULAR_FALLBACK_FILE_LIMIT_BYTES + 1L).append("c 2>/dev/null | ")
                 .append("while IFS= read -r f; do rf \"$f\"; done; }; ")
                 .append("df(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                .append("find \"$root\" -type f -size -")
+                .append("find \"$root\" -maxdepth 4 -type f -size -")
                 .append(SINGULAR_FALLBACK_FILE_LIMIT_BYTES + 1L).append("c 2>/dev/null | ")
                 .append("while IFS= read -r f; do rf \"$f\"; done; }; ")
-                .append("lf(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                .append("find \"$root\" -type f 2>/dev/null | head -n 40 | ")
-                .append("while IFS= read -r f; do ")
-                .append("printf 'RENZO_SINGULAR_FILE\\t%s\\t%s\\n' \"$p\" \"$(basename \"$f\")\"; ")
+                .append("lf(){ root=\"$1\"; base=\"$2\"; [ -d \"$root\" ] || return; ")
+                .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | head -n 40 | ")
+                .append("while IFS= read -r f; do rel=$(printf '%s' \"$f\" | sed \"s#^$base/##\"); ")
+                .append("printf 'RENZO_SINGULAR_FILE\\t%s\\t%s\\n' \"$p\" \"$rel\"; ")
                 .append("done; }; ")
                 .append("scanapp(){ d=\"$1\"; [ -d \"$d\" ] || return; ")
                 .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; ")
                 .append("for c in shared_prefs files no_backup cache; do ")
-                .append("sf \"$d/$c\"; lf \"$d/$c\"; done; ")
-                .append("df \"$d/databases\"; lf \"$d/databases\"; }; ");
+                .append("sf \"$d/$c\"; lf \"$d/$c\" \"$d\"; done; ")
+                .append("df \"$d/databases\"; lf \"$d/databases\" \"$d\"; }; ");
 
         for (String pkg : packages) {
             command.append("p=").append(shellQuote(pkg)).append("; ");
@@ -523,8 +523,8 @@ final class RootAttributionScanner {
                 String trimmed = trimTrailingSlash(base);
                 if (trimmed.isEmpty()) continue;
                 command.append("ext=")
-                        .append(shellQuote(trimmed + "/" + pkg + "/files"))
-                        .append("; sf \"$ext\"; lf \"$ext\"; ");
+                        .append(shellQuote(trimmed + "/" + pkg))
+                        .append("; sf \"$ext\"; lf \"$ext\" \"$ext\"; ");
             }
         }
         command.append("exit 0");
@@ -556,7 +556,7 @@ final class RootAttributionScanner {
         return missing;
     }
 
-    private static Report mergeSingularFallback(Report primary, Report fallback) {
+    static Report mergeSingularFallback(Report primary, Report fallback) {
         Map<String, Set<String>> providers = new LinkedHashMap<>();
         for (Map.Entry<String, Set<String>> entry : primary.providersByPackage.entrySet()) {
             providers.put(entry.getKey(), new LinkedHashSet<>(entry.getValue()));
@@ -584,8 +584,10 @@ final class RootAttributionScanner {
 
         String diagnostic = recovered > 0
                 ? "ROOT OK • SINGULAR FALLBACK READ " + recovered + " SDID RECORDS"
+                : (fallback.diagnostic != null && fallback.diagnostic.startsWith("NO SDID")
+                ? fallback.diagnostic
                 : (primary.diagnostic != null && !primary.diagnostic.isEmpty()
-                ? primary.diagnostic : fallback.diagnostic);
+                ? primary.diagnostic : fallback.diagnostic));
         boolean timedOut = fallback.timedOut || (primary.timedOut && recovered == 0);
         boolean commandSucceeded = primary.commandSucceeded || fallback.commandSucceeded;
         return new Report(primary.rootAvailable || fallback.rootAvailable,
@@ -832,6 +834,9 @@ final class RootAttributionScanner {
                     sdid = firstUuidFromExplicitSingularFile(files, deviceGaid, singularGaid,
                             singularFallback);
                 }
+                if (sdid == null && singularFallback) {
+                    sdid = firstUuidFromBase64SingularPayload(files, deviceGaid, singularGaid);
+                }
                 if (sdid != null || installId != null) {
                     hasSingularStorage = true;
                     String record = cleanField(sdid) + "|" + cleanField(installId)
@@ -904,18 +909,96 @@ final class RootAttributionScanner {
     private static String decodeAppFilePayload(String path, byte[] bytes,
                                                boolean decodeSingularUtf16Le) {
         if (bytes == null) return "";
+        String rawUuid = decodeSingularUtf16Le ? findRawUuidNearSingularMarker(bytes) : null;
+        String rawEvidence = rawUuid == null ? "" : "\nsingular_sdid=" + rawUuid;
         if (bytes.length >= 4 && bytes[0] == 0x41 && bytes[1] == 0x42
                 && bytes[2] == 0x58 && bytes[3] == 0x00) {
             String decoded = decodeAbxKeyValues(bytes);
-            return decoded == null ? "" : decoded;
+            return (decoded == null ? "" : decoded) + rawEvidence;
         }
         String utf8 = new String(bytes, StandardCharsets.UTF_8);
         if (!decodeSingularUtf16Le) return utf8;
         String normalizedPath = normalizePath(path).toLowerCase(java.util.Locale.ROOT);
         boolean databaseFile = normalizedPath.contains("/databases/");
-        if (!databaseFile && bytes.length <= 65536) return utf8;
+        if (!databaseFile && bytes.length <= 65536) return utf8 + rawEvidence;
         String utf16Le = decodeUtf16LeTextRuns(bytes);
-        return utf16Le.isEmpty() ? utf8 : utf8 + "\n" + utf16Le;
+        return (utf16Le.isEmpty() ? utf8 : utf8 + "\n" + utf16Le) + rawEvidence;
+    }
+
+    /** Finds a 16-byte UUID immediately adjacent to an explicit Singular marker in a binary file. */
+    private static String findRawUuidNearSingularMarker(byte[] bytes) {
+        if (bytes == null || bytes.length < 20) return null;
+        String[] markers = new String[]{
+                "singular_install_id", "singular_sdid", "singular-id",
+                "singular_id", "singular", "install_id", "sdid"
+        };
+        for (String marker : markers) {
+            String found = findRawUuidNearMarker(bytes, marker.getBytes(StandardCharsets.US_ASCII));
+            if (found != null) return found;
+            found = findRawUuidNearMarker(bytes, marker.getBytes(StandardCharsets.UTF_16LE));
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static String findRawUuidNearMarker(byte[] bytes, byte[] marker) {
+        if (marker.length == 0 || marker.length > bytes.length) return null;
+        for (int markerAt = indexOfIgnoreCase(bytes, marker, 0);
+             markerAt >= 0;
+             markerAt = indexOfIgnoreCase(bytes, marker, markerAt + 1)) {
+            int afterStart = markerAt + marker.length;
+            int afterEnd = Math.min(bytes.length - 16, afterStart + 96);
+            for (int at = afterStart; at <= afterEnd; at++) {
+                String candidate = uuidFromBinary(bytes, at, false);
+                if (candidate != null) return candidate;
+                candidate = uuidFromBinary(bytes, at, true);
+                if (candidate != null) return candidate;
+            }
+            int beforeStart = Math.max(0, markerAt - 32);
+            for (int at = beforeStart; at + 16 <= markerAt; at++) {
+                String candidate = uuidFromBinary(bytes, at, false);
+                if (candidate != null) return candidate;
+                candidate = uuidFromBinary(bytes, at, true);
+                if (candidate != null) return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static int indexOfIgnoreCase(byte[] bytes, byte[] needle, int from) {
+        int limit = bytes.length - needle.length;
+        for (int i = Math.max(0, from); i <= limit; i++) {
+            boolean match = true;
+            for (int j = 0; j < needle.length; j++) {
+                int actual = bytes[i + j] & 0xff;
+                int expected = needle[j] & 0xff;
+                if (actual >= 'A' && actual <= 'Z') actual += 'a' - 'A';
+                if (expected >= 'A' && expected <= 'Z') expected += 'a' - 'A';
+                if (actual != expected) { match = false; break; }
+            }
+            if (match) return i;
+        }
+        return -1;
+    }
+
+    private static String uuidFromBinary(byte[] bytes, int offset, boolean dotNetByteOrder) {
+        if (offset < 0 || offset + 16 > bytes.length) return null;
+        byte[] value = new byte[16];
+        System.arraycopy(bytes, offset, value, 0, 16);
+        if (dotNetByteOrder) {
+            byte a = value[0]; value[0] = value[3]; value[3] = a;
+            a = value[1]; value[1] = value[2]; value[2] = a;
+            a = value[4]; value[4] = value[5]; value[5] = a;
+            a = value[6]; value[6] = value[7]; value[7] = a;
+        }
+        int version = (value[6] >>> 4) & 0x0f;
+        int variant = value[8] & 0xc0;
+        if (version < 1 || version > 8 || variant != 0x80) return null;
+        String hex = toHex(value);
+        String candidate = hex.substring(0, 8) + "-" + hex.substring(8, 12) + "-"
+                + hex.substring(12, 16) + "-" + hex.substring(16, 20) + "-"
+                + hex.substring(20);
+        return normalizeUuidCandidate(candidate);
     }
 
     /** Extract printable UTF-16LE runs at both byte alignments; SQLite cell text may not
@@ -1421,6 +1504,57 @@ final class RootAttributionScanner {
                             && !hasExcludedUuidContextForValue(decoded, candidate)) {
                         return candidate.trim();
                     }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String firstUuidFromBase64SingularPayload(Map<String, String> files,
+                                                               String deviceGaid,
+                                                               String singularGaid) {
+        String[] keys = new String[]{
+                "sdid", "singular-id", "singular_id", "singular_device_id",
+                "singularDeviceId", "singular_sdid", "singular.sdid",
+                "install_id", "singular_install_id", "singular-install-id",
+                "singularInstallId", "installId", "siid", "first_install_id"
+        };
+        for (Map.Entry<String, String> entry : files.entrySet()) {
+            String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
+            String content = decodeUrlEncoded(decodeXml(entry.getValue()));
+            boolean sourceEvidence = path.contains("singular") || isUnityPlayerPrefsPath(path)
+                    || hasSingularKeyContext(content);
+            if (!sourceEvidence) continue;
+            Matcher tokens = BASE64_TOKEN.matcher(content);
+            while (tokens.find()) {
+                String token = tokens.group();
+                if (token.length() < 20 || token.length() > 512) continue;
+                byte[] decodedBytes = decodeBase64Payload(token);
+                if (decodedBytes == null) continue;
+
+                if (decodedBytes.length == 16) {
+                    String binaryUuid = uuidFromBinary(decodedBytes, 0, false);
+                    if (binaryUuid == null) binaryUuid = uuidFromBinary(decodedBytes, 0, true);
+                    if (binaryUuid != null && !binaryUuid.equalsIgnoreCase(deviceGaid)
+                            && !binaryUuid.equalsIgnoreCase(singularGaid)) return binaryUuid;
+                }
+
+                String decoded = new String(decodedBytes, StandardCharsets.UTF_8);
+                decoded = decodeUrlEncoded(decodeXml(decoded)).replace((char) 0, ' ');
+                for (String key : keys) {
+                    String candidate = normalizeUuidCandidate(extractSingularCandidate(decoded, key));
+                    if (candidate != null && !candidate.equalsIgnoreCase(deviceGaid)
+                            && !candidate.equalsIgnoreCase(singularGaid)
+                            && !hasExcludedUuidContextForValue(decoded, candidate)) return candidate;
+                }
+
+                Matcher uuids = UUID_OR_HEX32.matcher(decoded);
+                while (uuids.find()) {
+                    String candidate = normalizeUuidCandidate(uuids.group());
+                    if (candidate == null || candidate.equalsIgnoreCase(deviceGaid)
+                            || candidate.equalsIgnoreCase(singularGaid)) continue;
+                    if (hasExcludedUuidContext(decoded, uuids.start(), uuids.end())) continue;
+                    return candidate;
                 }
             }
         }

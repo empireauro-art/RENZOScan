@@ -1980,7 +1980,8 @@ public class MainActivity extends Activity {
             }
             if (report.timedOut || !report.commandSucceeded) {
                 lastRootDiagnostic = report.diagnostic;
-            } else if (deepScan && !TextUtils.isEmpty(report.diagnostic)) {
+            } else if ((deepScan || Provider.SINGULAR.equals(onlyProvider))
+                    && !TextUtils.isEmpty(report.diagnostic)) {
                 lastRootDiagnostic = report.diagnostic;
             } else if (report.scannedPackages == 0 && !TextUtils.isEmpty(report.deviceGaid)) {
                 lastRootDiagnostic = "ROOT OK  •  DEVICE GAID READ";
@@ -2467,7 +2468,7 @@ public class MainActivity extends Activity {
             singularInstallValue.setTextColor(TextUtils.isEmpty(selectedSingularInstallId)
                     ? MUTED : 0xFFD4AF37);
             singularSdidValue.setText(TextUtils.isEmpty(selectedSingularSdid)
-                    ? "NOT FOUND" : selectedSingularSdid);
+                    ? singularSdidFailureText() : selectedSingularSdid);
             singularSdidValue.setTextColor(TextUtils.isEmpty(selectedSingularSdid)
                     ? MUTED : 0xFFD4AF37);
             selectedAppText.setText(selectedItem.label + "  •  SINGULAR");
@@ -2507,6 +2508,16 @@ public class MainActivity extends Activity {
             selectedAppText.setTextColor(MUTED);
         }
         renderSecondaryProviderAction();
+    }
+
+    private String singularSdidFailureText() {
+        String diagnostic = lastRootDiagnostic == null ? "" : lastRootDiagnostic;
+        String marker = "NO SDID • FILES:";
+        int start = diagnostic.indexOf(marker);
+        if (start < 0) return "NOT FOUND";
+        String files = diagnostic.substring(start + marker.length()).trim();
+        String text = "NOT FOUND • FILES: " + files;
+        return text.length() <= 104 ? text : text.substring(0, 101) + "…";
     }
 
     private String compact(String text, int max) {
