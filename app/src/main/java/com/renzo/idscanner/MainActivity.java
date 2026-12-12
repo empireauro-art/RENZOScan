@@ -867,19 +867,35 @@ public class MainActivity extends Activity {
         statusPanel.setOrientation(LinearLayout.HORIZONTAL);
         statusPanel.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         statusPanel.setGravity(Gravity.CENTER);
-        statusPanel.setPadding(dp(14), dp(4), dp(14), dp(4));
+        statusPanel.setPadding(dp(12), dp(3), dp(12), dp(3));
         LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
         statusLp.topMargin = dp(5);
         statusLp.bottomMargin = dp(4);
+
+        // One wrap-content row keeps the checkmark and the complete signature centered as a unit.
+        LinearLayout statusContent = new LinearLayout(this);
+        statusContent.setOrientation(LinearLayout.HORIZONTAL);
+        statusContent.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        statusContent.setGravity(Gravity.CENTER);
+        statusContent.setBaselineAligned(false);
+        statusContent.setClipChildren(false);
+        statusContent.setClipToPadding(false);
+        statusPanel.addView(statusContent, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         scanStatusIcon = new TextView(this);
         scanStatusIcon.setText("•");
-        scanStatusIcon.setTextSize(12f);
-        scanStatusIcon.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        scanStatusIcon.setTextSize(13f);
+        scanStatusIcon.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        scanStatusIcon.setGravity(Gravity.CENTER);
+        scanStatusIcon.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        scanStatusIcon.setTextDirection(View.TEXT_DIRECTION_LTR);
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        iconLp.rightMargin = dp(7);
-        statusPanel.addView(scanStatusIcon, iconLp);
+        iconLp.setMarginEnd(dp(6));
+        statusContent.addView(scanStatusIcon, iconLp);
+
         scanStatus = new TextView(this);
         scanStatus.setTextSize(10.5f);
         scanStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -888,21 +904,22 @@ public class MainActivity extends Activity {
         scanStatus.setTextDirection(View.TEXT_DIRECTION_LTR);
         scanStatus.setMaxLines(1);
         scanStatus.setEllipsize(TextUtils.TruncateAt.END);
-        statusPanel.addView(scanStatus, new LinearLayout.LayoutParams(
+        statusContent.addView(scanStatus, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         statusDivider = new TextView(this);
         statusDivider.setText("|");
-        statusDivider.setTextColor(Color.argb(102, 220, 225, 230));
+        statusDivider.setTextColor(Color.argb(89, 245, 208, 97));
         statusDivider.setTextSize(10.5f);
         statusDivider.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         statusDivider.setGravity(Gravity.CENTER);
+        statusDivider.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         statusDivider.setVisibility(View.GONE);
         LinearLayout.LayoutParams dividerLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
         dividerLp.setMarginStart(dp(7));
         dividerLp.setMarginEnd(dp(7));
-        statusPanel.addView(statusDivider, dividerLp);
+        statusContent.addView(statusDivider, dividerLp);
 
         statusBrand = new TextView(this);
         statusBrand.setText("RENZORETO");
@@ -911,9 +928,10 @@ public class MainActivity extends Activity {
         statusBrand.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         statusBrand.setLetterSpacing(0.10f);
         statusBrand.setGravity(Gravity.CENTER);
+        statusBrand.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         statusBrand.setSingleLine(true);
         statusBrand.setVisibility(View.GONE);
-        statusPanel.addView(statusBrand, new LinearLayout.LayoutParams(
+        statusContent.addView(statusBrand, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
         page.addView(statusPanel, statusLp);
         setScanStatus(ScanStatus.READY);
@@ -1005,11 +1023,28 @@ public class MainActivity extends Activity {
             icon = "◆";
         }
 
-        GradientDrawable banner = new GradientDrawable();
-        banner.setColor(background);
-        banner.setCornerRadius(dp(13));
-        banner.setStroke(dp(1), border);
-        statusPanel.setBackground(banner);
+        if (completed) {
+            // A fine gold gradient frame surrounds the dark royal-to-emerald interior.
+            GradientDrawable goldFrame = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{0x80D4AF37, 0xC8D4AF37, 0x80D4AF37});
+            goldFrame.setCornerRadius(dp(14));
+            GradientDrawable luxuryFill = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{0xFF1A160B, 0xFF0E1F18, 0xFF1A160B});
+            luxuryFill.setCornerRadius(dp(13));
+            android.graphics.drawable.LayerDrawable luxuryBanner =
+                    new android.graphics.drawable.LayerDrawable(
+                            new android.graphics.drawable.Drawable[]{goldFrame, luxuryFill});
+            luxuryBanner.setLayerInset(1, dp(1), dp(1), dp(1), dp(1));
+            statusPanel.setBackground(luxuryBanner);
+        } else {
+            GradientDrawable banner = new GradientDrawable();
+            banner.setColor(background);
+            banner.setCornerRadius(dp(14));
+            banner.setStroke(dp(1), border);
+            statusPanel.setBackground(banner);
+        }
 
         scanStatusIcon.setText(icon);
         scanStatusIcon.setTextColor(foreground);
@@ -1021,6 +1056,8 @@ public class MainActivity extends Activity {
             scanStatus.setTextColor(0xFF34D399);
             scanStatus.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
             scanStatus.setLetterSpacing(0.04f);
+            scanStatusIcon.setTextColor(0xFF34D399);
+            statusDivider.setTextColor(Color.argb(89, 245, 208, 97));
             statusDivider.setVisibility(View.VISIBLE);
             statusBrand.setVisibility(View.VISIBLE);
             statusBrand.setTextColor(0xFFF5D061);
