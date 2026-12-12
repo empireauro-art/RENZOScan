@@ -27,6 +27,7 @@ import android.os.Bundle;
 import android.os.Build;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -237,6 +238,42 @@ public class MainActivity extends Activity {
     private TextView gateStatus;
     private TextView gateCheckButton;
     private TextView gateContinueButton;
+    private TextView brandTitleView;
+    private CrownMarkView crownMarkView;
+    private ValueAnimator activeLuxuryShimmer;
+    private boolean luxuryShimmerPaused = true;
+    private final Runnable luxuryShimmerTask = new Runnable() {
+        @Override public void run() {
+            if (luxuryShimmerPaused || brandTitleView == null
+                    || isFinishing() || isDestroyed()) return;
+            final TextView title = brandTitleView;
+            ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+            activeLuxuryShimmer = animator;
+            animator.setDuration(720L);
+            animator.addUpdateListener(value -> {
+                float progress = (Float) value.getAnimatedValue();
+                float offset = dp(-13f + progress * 26f);
+                title.setShadowLayer(dp(8), offset, dp(2), 0x99FFF0B2);
+                if (crownMarkView != null) crownMarkView.setShimmerProgress(progress);
+                if (statusPanel != null && scanStatus != null
+                        && "VERIFIED".contentEquals(scanStatus.getText())) {
+                    statusPanel.setAlpha(0.97f + 0.03f * (float) Math.sin(progress * Math.PI));
+                }
+            });
+            animator.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator animation) {
+                    title.setShadowLayer(dp(6), 0, dp(2), 0x665A3D10);
+                    if (crownMarkView != null) crownMarkView.setShimmerProgress(0.5f);
+                    if (statusPanel != null) statusPanel.setAlpha(1f);
+                    if (!luxuryShimmerPaused && brandTitleView != null
+                            && !isFinishing() && !isDestroyed()) {
+                        brandTitleView.postDelayed(luxuryShimmerTask, 6400L);
+                    }
+                }
+            });
+            animator.start();
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -823,22 +860,27 @@ public class MainActivity extends Activity {
         brand.setPadding(0, dp(4), 0, dp(8));
 
         CrownMarkView crown = new CrownMarkView(this);
-        LinearLayout.LayoutParams crownLp = new LinearLayout.LayoutParams(dp(48), dp(25));
+        crownMarkView = crown;
+        LinearLayout.LayoutParams crownLp = new LinearLayout.LayoutParams(dp(54), dp(31));
         crownLp.bottomMargin = dp(-1);
         brand.addView(crown, crownLp);
 
         TextView title = new TextView(this);
+        brandTitleView = title;
         title.setText("RENZO");
         title.setTextColor(WHITE);
-        title.setTextSize(31);
+        title.setTextSize(32);
         title.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
-        title.setLetterSpacing(0.12f);
+        title.setLetterSpacing(0.18f);
         title.setGravity(Gravity.CENTER);
+        title.getPaint().setShader(new LinearGradient(0, 0, 0, dp(40),
+                new int[]{0xFFFFFFFF, 0xFFF5D061}, null, Shader.TileMode.CLAMP));
+        title.setShadowLayer(dp(6), 0, dp(2), 0x665A3D10);
         brand.addView(title);
 
         TextView sub = new TextView(this);
         sub.setText("ID SCANNER");
-        sub.setTextColor(WHITE);
+        sub.setTextColor(0xFFD4AF37);
         sub.setTextSize(9);
         sub.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         sub.setLetterSpacing(0.36f);
@@ -854,6 +896,7 @@ public class MainActivity extends Activity {
         lineLp.topMargin = dp(8);
         brand.addView(line, lineLp);
         page.addView(brand);
+        startLuxuryShimmer();
     }
 
     private void buildMetricCards() {
@@ -894,6 +937,16 @@ public class MainActivity extends Activity {
         box.setClickable(true);
         box.setFocusable(true);
         box.setOnClickListener(listener);
+        box.setOnTouchListener((view, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                view.animate().cancel();
+                view.animate().scaleX(0.97f).scaleY(0.97f).setDuration(60L).start();
+            } else if (event.getAction() == MotionEvent.ACTION_UP
+                    || event.getAction() == MotionEvent.ACTION_CANCEL) {
+                view.animate().scaleX(1f).scaleY(1f).setDuration(60L).start();
+            }
+            return false;
+        });
 
         TextView heading = new TextView(this);
         heading.setText(headingText);
@@ -1277,7 +1330,7 @@ public class MainActivity extends Activity {
 
     private void buildAppGrid() {
         appGrid = new GridLayout(this);
-        appGrid.setColumnCount(4);
+        appGrid.setColumnCount(3);
         appGrid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
         appGrid.setUseDefaultMargins(false);
         page.addView(appGrid, new LinearLayout.LayoutParams(
@@ -2266,7 +2319,7 @@ public class MainActivity extends Activity {
             LinearLayout tile = new LinearLayout(this);
             tile.setOrientation(LinearLayout.VERTICAL);
             tile.setGravity(Gravity.CENTER);
-            tile.setPadding(dp(4), dp(6), dp(4), dp(5));
+            tile.setPadding(dp(5), dp(7), dp(5), dp(6));
             boolean selected = selectedItem != null && selectedItem.pkg.equals(item.pkg);
             boolean hasProvider = !TextUtils.isEmpty(categoryAndProvider(item));
             tile.setBackground(selected ? selectedTileDrawable()
@@ -2278,20 +2331,23 @@ public class MainActivity extends Activity {
             tile.setOnClickListener(v -> onAppTap(item));
 
             TextView selectionMark = new TextView(this);
-            selectionMark.setText(selected ? "✓ SELECTED" : "");
-            selectionMark.setTextColor(0xFFE0BD4F);
-            selectionMark.setTextSize(9.5f);
+            selectionMark.setText(selected ? "• SELECTED" : "");
+            selectionMark.setTextColor(selected ? 0xFFFFE6A1 : 0x00FFFFFF);
+            selectionMark.setTextSize(8.2f);
+            selectionMark.setLetterSpacing(0.08f);
             selectionMark.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             selectionMark.setGravity(Gravity.CENTER);
+            selectionMark.setPadding(dp(7), 0, dp(7), 0);
+            selectionMark.setBackground(selected ? selectedBadgeDrawable() : null);
             tile.addView(selectionMark, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(14)));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(18)));
 
             ImageView icon = new ImageView(this);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             icon.setImageDrawable(item.icon);
             icon.setContentDescription(item.label);
             icon.setAlpha(selected || hasProvider ? 1f : 0.54f);
-            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(46), dp(46));
+            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(50), dp(50));
             iconLp.bottomMargin = dp(4);
             tile.addView(icon, iconLp);
 
@@ -2299,7 +2355,7 @@ public class MainActivity extends Activity {
             name.setText(item.label);
             name.setTextColor(selected ? 0xFFFFD86B
                     : (hasProvider ? 0xFFE7EAF0 : 0xFF77808B));
-            name.setTextSize(12.2f);
+            name.setTextSize(11.8f);
             name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             name.setGravity(Gravity.CENTER);
             name.setMaxLines(2);
@@ -2312,7 +2368,7 @@ public class MainActivity extends Activity {
             kind.setText(providerLabel);
             kind.setVisibility(TextUtils.isEmpty(providerLabel) ? View.GONE : View.VISIBLE);
             kind.setTextColor(selected ? 0xFFFFD86B : 0xFFC5A64B);
-            kind.setTextSize(10.2f);
+            kind.setTextSize(9.2f);
             kind.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             kind.setGravity(Gravity.CENTER);
             kind.setSingleLine(true);
@@ -2321,9 +2377,9 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(15)));
 
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
-                    GridLayout.spec(index / 4), GridLayout.spec(index % 4, GridLayout.FILL, 1f));
+                    GridLayout.spec(index / 3), GridLayout.spec(index % 3, GridLayout.FILL, 1f));
             lp.width = 0;
-            lp.height = dp(128);
+            lp.height = dp(136);
             lp.setMargins(dp(3), dp(4), dp(3), dp(4));
             appGrid.addView(tile, lp);
             appTiles.put(item.pkg, new AppTile(tile, name, kind, selectionMark, icon));
@@ -2337,9 +2393,9 @@ public class MainActivity extends Activity {
         if (selected == null) return;
         View tile = selected.root;
         tile.animate().cancel();
-        tile.setScaleX(0.96f);
-        tile.setScaleY(0.96f);
-        tile.animate().scaleX(1f).scaleY(1f).setDuration(170).start();
+        tile.setScaleX(0.97f);
+        tile.setScaleY(0.97f);
+        tile.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
     }
 
     private void updateTileVisuals() {
@@ -2361,7 +2417,9 @@ public class MainActivity extends Activity {
                 : (hasProvider ? glassDrawable(false) : inactiveTileDrawable()));
         tile.root.setElevation(dp(selected ? 9 : 1));
         tile.root.setTranslationZ(dp(selected ? 5 : 0));
-        tile.selectedMark.setText(selected ? "● SELECTED" : "");
+        tile.selectedMark.setText(selected ? "• SELECTED" : "");
+        tile.selectedMark.setBackground(selected ? selectedBadgeDrawable() : null);
+        tile.selectedMark.setTextColor(selected ? 0xFFFFE6A1 : 0x00FFFFFF);
         tile.name.setTextColor(selected ? 0xFFFFD86B
                 : (hasProvider ? 0xFFE7EAF0 : 0xFF77808B));
         tile.icon.setAlpha(selected || hasProvider ? 1f : 0.54f);
