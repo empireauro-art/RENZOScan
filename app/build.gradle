@@ -18,11 +18,7 @@ android {
         resConfigs 'en', 'ar'
     }
 
-    // Keep source artwork byte-for-byte; disable the legacy PNG cruncher.
-    aaptOptions {
-        cruncherEnabled = false
-    }
-
+    // AAPT's PNG crunching is lossless; keep it enabled to reduce packaged image bytes.
     if (ksFile.exists()) {
         signingConfigs {
             release {
