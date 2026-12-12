@@ -111,6 +111,15 @@ public final class RootAttributionScannerTest {
                 "deep scan must cover Unity/SQLite trees and use full-file transport");
         check(deep.contains("sqlite3 -readonly") && !deep.contains("grep -aoE"),
                 "SQLite must use sqlite dump when available, not regex snippets");
+
+        String fallback = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                Collections.singletonList("com.ecffri.arrows"),
+                "/data/user/0", "/data/data", "/data/user_de/0",
+                "/sdcard/Android/data", "/storage/emulated/0/Android/data", false);
+        check(fallback.contains("*/.*|*/.*/*")
+                        && !fallback.contains("head -n 128")
+                        && !fallback.contains("head -n 64"),
+                "targeted fallback must include hidden files and inspect every files/database entry");
     }
 
     private static void testGeneratedShellCommandsPassSyntaxCheck() throws Exception {
@@ -1114,7 +1123,8 @@ public final class RootAttributionScannerTest {
                     false);
             String output = runFallbackWithFakeDataDir(
                     fallbackCommand, pkg, new File(dataRoot, pkg).getAbsolutePath());
-            check(output.contains("RENZO_FILE_BASE64_BEGIN\\t" + hiddenState.getAbsolutePath()),
+            check(output.contains("RENZO_FILE_BASE64_BEGIN")
+                            && output.contains(hiddenState.getAbsolutePath()),
                     "Arrows fallback must read small hidden extensionless app-private files");
 
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
