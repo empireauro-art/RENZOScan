@@ -1341,7 +1341,7 @@ public class MainActivity extends Activity {
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setGravity(Gravity.CENTER);
-        footer.setPadding(dp(15), dp(6), dp(19), dp(6));
+        footer.setPadding(dp(17), dp(6), dp(20), dp(6));
         footer.setBackground(glassDrawable(true));
         footer.setElevation(dp(12));
 
@@ -2653,6 +2653,7 @@ public class MainActivity extends Activity {
             fullExportCard.value.setTextColor(MUTED);
             selectedAppText.setText("TAP AN APP TO VIEW ITS ATTRIBUTION ID");
             selectedAppText.setTextColor(MUTED);
+            refreshMetricCardGlows();
             return;
         }
 
@@ -2681,6 +2682,7 @@ public class MainActivity extends Activity {
             selectedAppText.setTextColor(MUTED);
             singularPanel.setVisibility(View.GONE);
             renderSecondaryProviderAction();
+            refreshMetricCardGlows();
             return;
         }
 
@@ -2729,6 +2731,7 @@ public class MainActivity extends Activity {
             selectedAppText.setText(selectedItem.label + "  •  ADJUST");
             selectedAppText.setTextColor(WHITE);
             renderSecondaryProviderAction();
+            refreshMetricCardGlows();
             return;
         } else {
             selectedAppText.setText(selectedItem.label);
@@ -2751,6 +2754,24 @@ public class MainActivity extends Activity {
             selectedAppText.setTextColor(MUTED);
         }
         renderSecondaryProviderAction();
+        refreshMetricCardGlows();
+    }
+
+    private void refreshMetricCardGlows() {
+        if (providerCard != null) {
+            providerCard.root.setBackground(!TextUtils.isEmpty(selectedProviderId)
+                    ? readyMetricDrawable() : glassDrawable(false));
+        }
+        if (fullExportCard != null) {
+            fullExportCard.root.setBackground(!TextUtils.isEmpty(selectedFullExport)
+                    ? readyMetricDrawable() : glassDrawable(false));
+        }
+        if (adjustGaidCard != null) {
+            boolean adjustReady = adjustGaidCard.root.getVisibility() == View.VISIBLE
+                    && SingularValueValidator.isValidGaid(selectedGaidValue);
+            adjustGaidCard.root.setBackground(adjustReady
+                    ? readyMetricDrawable() : glassDrawable(false));
+        }
     }
 
     private String singularSdidFailureText() {
@@ -3355,8 +3376,8 @@ public class MainActivity extends Activity {
 
     private Drawable glassDrawable(boolean strong) {
         int[] frameColors = strong
-                ? new int[]{0x66D4AF37, 0xA0D4AF37, 0x66D4AF37}
-                : new int[]{0x26FFFFFF, 0x26FFFFFF, 0x26FFFFFF};
+                ? new int[]{0x88D4AF37, 0xE0D4AF37, 0x88D4AF37}
+                : new int[]{0x2ED4AF37, 0x55D4AF37, 0x2ED4AF37};
         int[] fillColors = strong
                 ? new int[]{0xFF211B10, 0xFF121318, 0xFF19150D}
                 : new int[]{0xFF14161C, 0xFF1A1812, 0xFF111318};
@@ -3373,21 +3394,53 @@ public class MainActivity extends Activity {
                 ColorStateList.valueOf(strong ? 0x44D4AF37 : 0x26FFFFFF), layered, null);
     }
 
-    private Drawable selectedTileDrawable() {
-        GradientDrawable surface = new GradientDrawable(
+    private Drawable readyMetricDrawable() {
+        GradientDrawable frame = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFFD4AF37, 0xFFFFE59A, 0xFFD4AF37});
+        frame.setCornerRadius(dp(14));
+        GradientDrawable fill = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF11100B, 0xFF070809, 0xFF12100A});
-        surface.setCornerRadius(dp(14));
-        surface.setStroke(dp(2), 0xFFE0BD4F);
-        return new RippleDrawable(ColorStateList.valueOf(0x66E0BD4F), surface, null);
+                new int[]{0xFF211B10, 0xFF111318, 0xFF18140C});
+        fill.setCornerRadius(dp(13));
+        fill.setStroke(dp(1), 0xA6D4AF37);
+        android.graphics.drawable.LayerDrawable layered =
+                new android.graphics.drawable.LayerDrawable(new Drawable[]{frame, fill});
+        layered.setLayerInset(1, dp(1), dp(1), dp(1), dp(1));
+        return new RippleDrawable(ColorStateList.valueOf(0x55E0BD4F), layered, null);
+    }
+
+    private Drawable selectedBadgeDrawable() {
+        GradientDrawable badge = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFF72551C, 0xFF30230E});
+        badge.setCornerRadius(dp(10));
+        badge.setStroke(dp(1), 0xFFE5C158);
+        return badge;
+    }
+
+    private Drawable selectedTileDrawable() {
+        GradientDrawable outer = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFF8D6B27, 0xFFFFE49A, 0xFFD4AF37});
+        outer.setCornerRadius(dp(18));
+        GradientDrawable inner = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF211A0D, 0xFF090A0D, 0xFF171309});
+        inner.setCornerRadius(dp(16));
+        inner.setStroke(dp(1), 0xBFE8C45C);
+        android.graphics.drawable.LayerDrawable layered =
+                new android.graphics.drawable.LayerDrawable(new Drawable[]{outer, inner});
+        layered.setLayerInset(1, dp(2), dp(2), dp(2), dp(2));
+        return new RippleDrawable(ColorStateList.valueOf(0x66E0BD4F), layered, null);
     }
 
     private Drawable inactiveTileDrawable() {
         GradientDrawable surface = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF101216, 0xFF08090C});
-        surface.setCornerRadius(dp(14));
-        surface.setStroke(dp(1), 0x1FFFFFFF);
+                new int[]{0xFF141720, 0xFF090B10});
+        surface.setCornerRadius(dp(18));
+        surface.setStroke(dp(1), 0x22D4AF37);
         return new RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), surface, null);
     }
 
@@ -3460,7 +3513,7 @@ public class MainActivity extends Activity {
 
         RenzoBackgroundView(Context context) {
             super(context);
-            watermark.setColor(0x16FFFFFF);
+            watermark.setColor(0x0DFFFFFF);
             watermark.setTextSize(dp(25));
             watermark.setTypeface(Typeface.create("sans-serif-black", Typeface.ITALIC));
             accents.setColor(0x1FC5A64B);
@@ -3472,11 +3525,11 @@ public class MainActivity extends Activity {
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
             baseShader = new LinearGradient(0, 0, w, h,
-                    new int[]{0xFF090A0D, 0xFF111318, 0xFF0B0C10},
+                    new int[]{0xFF07080B, 0xFF0D1017, 0xFF080A0F},
                     null, Shader.TileMode.CLAMP);
-            goldGlow = new RadialGradient(w * 0.88f, h * 0.12f,
-                    Math.max(w, h) * 0.58f,
-                    new int[]{0x263E2E0D, 0x1233260E, 0x00000000},
+            goldGlow = new RadialGradient(w * 0.50f, h * 0.12f,
+                    Math.max(w, h) * 0.48f,
+                    new int[]{0x333E2E0D, 0x1433260E, 0x00000000},
                     null, Shader.TileMode.CLAMP);
             base.setShader(baseShader);
             glow.setShader(goldGlow);
