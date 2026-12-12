@@ -1785,8 +1785,7 @@ final class RootAttributionScanner {
         for (Map.Entry<String, String> entry : files.entrySet()) {
             String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
             String name = path.substring(path.lastIndexOf('/') + 1);
-            String content = decodeUrlEncoded(decodeXml(entry.getValue()))
-                    .replace((char) 0, ' ');
+            String content = decodeUrlEncoded(decodeXml(removeNulCharacters(entry.getValue())));
             // Filename/content evidence is restricted to Singular stores and Unity PlayerPrefs.
             if (!name.contains("singular") && !hasSingularKeyContext(content)
                     && !(broadFallback && isUnityPlayerPrefsPath(path))) continue;
@@ -1815,7 +1814,7 @@ final class RootAttributionScanner {
         for (String key : keys) {
             for (Map.Entry<String, String> entry : files.entrySet()) {
                 String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
-                String content = decodeUrlEncoded(decodeXml(entry.getValue())).replace('\0', ' ');
+                String content = decodeUrlEncoded(decodeXml(removeNulCharacters(entry.getValue())));
                 if (!isSingularSearchSource(path, content)) continue;
                 if ("device_id".equals(key) && !hasExplicitSingularContext(path, content)) continue;
                 if (("i".equals(key) || "install_time".equals(key))
@@ -1845,8 +1844,8 @@ final class RootAttributionScanner {
         for (String key : keys) {
             for (Map.Entry<String, String> entry : files.entrySet()) {
                 String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
-                // Remove UTF-16LE interleaved NULs before URL decoding; otherwise %xx sequences are broken.
-                String content = decodeUrlEncoded(decodeXml(entry.getValue()).replace('\0', ' '));
+                // Remove UTF-16LE interleaved NULs before URL decoding; spaces break %xx sequences.
+                String content = decodeUrlEncoded(decodeXml(removeNulCharacters(entry.getValue())));
                 if (!isSingularSearchSource(path, content)
                         && !(isUnityPlayerPrefsPath(path))
                         && !(isSingularInstallIdKey(key))) continue;
@@ -1926,7 +1925,7 @@ final class RootAttributionScanner {
                 }
 
                 String decoded = new String(decodedBytes, StandardCharsets.UTF_8);
-                decoded = decodeUrlEncoded(decodeXml(decoded)).replace((char) 0, ' ');
+                decoded = decodeUrlEncoded(decodeXml(removeNulCharacters(decoded)));
                 for (String key : keys) {
                     String candidate = normalizeUuidCandidate(extractSingularCandidate(decoded, key));
                     if (candidate != null && !candidate.equalsIgnoreCase(deviceGaid)
@@ -2234,6 +2233,10 @@ final class RootAttributionScanner {
                 Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
         Matcher matcher = attribute.matcher(tagAttributes);
         return matcher.find() ? cleanCandidate(matcher.group(2)) : null;
+    }
+
+    private static String removeNulCharacters(String value) {
+        return value == null ? "" : value.replace(String.valueOf((char) 0), "");
     }
 
     private static String decodeXml(String value) {
