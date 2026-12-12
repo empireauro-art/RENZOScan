@@ -504,18 +504,20 @@ public final class RootAttributionScannerTest {
                     new File(root, "Android/data").getAbsolutePath(),
                     new File(root, "storage/emulated/0/Android/data").getAbsolutePath(), false);
             check(fallbackCommand.contains("find ")
-                            && fallbackCommand.contains("4194305c")
-                            && !fallbackCommand.contains("65536c")
-                            && !fallbackCommand.contains("2097153c")
+                            && fallbackCommand.contains("-maxdepth 4")
+                            && fallbackCommand.contains("65536")
+                            && !fallbackCommand.contains("4194305c")
+                            && fallbackCommand.contains("grep -aoEi")
+                            && fallbackCommand.contains("head -c 16384")
                             && fallbackCommand.contains("databases")
                             && fallbackCommand.contains("no_backup")
-                            && fallbackCommand.contains("cache")
+                            && !fallbackCommand.contains("/cache")
                             && fallbackCommand.contains("dumpsys package")
                             && fallbackCommand.contains("dataDir=")
                             && fallbackCommand.contains("RENZO_SINGULAR_FILE")
                             && fallbackCommand.contains(new File(root, "Android/data").getAbsolutePath())
                             && !fallbackCommand.contains("grep -rlaiE"),
-                    "selected-app fallback must read all bounded stores up to 2MB for Java parsing");
+                    "fallback must base64 only small preferences and grep bounded files without cache");
             RootShellExecutor.Result fallbackShell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", fallbackCommand}, 4500L);
             RootAttributionScanner.Report fallback = RootAttributionScanner.parseOutput(
@@ -604,12 +606,14 @@ public final class RootAttributionScannerTest {
                     new File(root, "user_de").getAbsolutePath(),
                     new File(root, "Android/data").getAbsolutePath(),
                     new File(root, "storage/emulated/0/Android/data").getAbsolutePath(), false);
-            check(fallbackCommand.contains("4194305c")
-                            && !fallbackCommand.contains("65536c")
-                            && !fallbackCommand.contains("2097153c")
-                            && fallbackCommand.contains("cache")
+            check(fallbackCommand.contains("65536")
+                            && fallbackCommand.contains("grep -aoEi")
+                            && fallbackCommand.contains("grep -aobEi")
+                            && fallbackCommand.contains("head -c 16384")
+                            && !fallbackCommand.contains("4194305c")
+                            && !fallbackCommand.contains("/cache")
                             && fallbackCommand.contains("databases"),
-                    "fallback must cover large preferences, app files, cache and all database files up to 4MB");
+                    "fallback must use small-file Base64 and bounded grep/hex snippets for large Unity and SQLite stores");
             RootShellExecutor.Result fallbackShell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", fallbackCommand}, 15000L);
             RootAttributionScanner.Report fallback = RootAttributionScanner.parseOutput(
@@ -875,9 +879,9 @@ public final class RootAttributionScannerTest {
                     unityPkg + ".v2.playerprefs.xml");
             check(playerPrefs.getParentFile().mkdirs(), "Unity PlayerPrefs directory should exist");
             String encodedJson = java.util.Base64.getEncoder().encodeToString(
-                    ("{\\"provider\\":\\"singular\\",\\"singular_install_id\\":\\""
-                            + unitySdid + "\\"}").getBytes(StandardCharsets.UTF_8));
-            write(playerPrefs, "<map><string name=\\"opaque_value\\">"
+                    ("{\"provider\":\"singular\",\"singular_install_id\":\""
+                            + unitySdid + "\"}").getBytes(StandardCharsets.UTF_8));
+            write(playerPrefs, "<map><string name=\"opaque_value\">"
                     + encodedJson + "</string></map>");
 
             File hiddenId = new File(new File(hiddenDir, "files/.singular"), "id");
@@ -908,13 +912,16 @@ public final class RootAttributionScannerTest {
                     new File(root, "unused-user-de").getAbsolutePath(),
                     new File(root, "unused-external").getAbsolutePath(),
                     new File(root, "unused-external-alt").getAbsolutePath(), false);
-            check(command.contains("-maxdepth 4") && command.contains("4194305c"),
-                    "fallback must traverse hidden paths to depth four within the 4MB cap");
+            check(command.contains("-maxdepth 4") && command.contains("65536")
+                            && command.contains("grep -aoEi") && command.contains("grep -aobEi")
+                            && command.contains("head -c 16384")
+                            && !command.contains("4194305c") && !command.contains("/cache"),
+                    "fallback must use hidden traversal, <=64KB Base64, bounded grep/hex and no cache");
 
-            String fakeDumpsys = "dumpsys(){ case \\"$2\\" in "
-                    + "'" + unityPkg + "') printf 'dataDir=%s\\\\n' '" + unityDir.getAbsolutePath() + "' ;; "
-                    + "'" + hiddenPkg + "') printf 'dataDir=%s\\\\n' '" + hiddenDir.getAbsolutePath() + "' ;; "
-                    + "'" + blobPkg + "') printf 'dataDir=%s\\\\n' '" + blobDir.getAbsolutePath() + "' ;; "
+            String fakeDumpsys = "dumpsys(){ case \"$2\" in "
+                    + "'" + unityPkg + "') printf 'dataDir=%s\\n' '" + unityDir.getAbsolutePath() + "' ;; "
+                    + "'" + hiddenPkg + "') printf 'dataDir=%s\\n' '" + hiddenDir.getAbsolutePath() + "' ;; "
+                    + "'" + blobPkg + "') printf 'dataDir=%s\\n' '" + blobDir.getAbsolutePath() + "' ;; "
                     + "esac; }; ";
             RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", fakeDumpsys + command}, 15000L);
