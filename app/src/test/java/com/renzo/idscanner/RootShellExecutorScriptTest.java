@@ -11,36 +11,48 @@ import static org.junit.Assert.assertTrue;
 
 public final class RootShellExecutorScriptTest {
     @Test
-    public void productionSuInvocationStaysShort() throws Exception {
-        File cache = Files.createTempDirectory("renzo script path with spaces").toFile();
+    public void executesScriptFromClosedStdinWithoutTemporaryFiles() throws Exception {
+        File cache = Files.createTempDirectory("renzo-stdin-gradle-test").toFile();
         try {
-            File script = new File(cache, "renzo_scan_123.sh");
-            String[] command = RootShellExecutor.buildScriptFileSuCommand(script);
-            assertEquals(3, command.length);
-            assertEquals("su", command[0]);
-            assertEquals("-c", command[1]);
-            assertTrue(command[2].startsWith("sh '"));
-            assertTrue(command[2].endsWith("'"));
-            assertTrue(command[2].length() < 180);
+            RootShellExecutor.Result result = RootShellExecutor.executeScriptFileForTest(
+                    "printf 'GRADLE_SCRIPT_OK\\\\n'; printf 'stderr-ok\\\\n' >&2; exit 0",
+                    cache, 3000L);
+
+            assertFalse("stdin execution must not use a temporary script file", result.usedScriptFile);
+            assertEquals("", result.scriptPath);
+            assertEquals("sh (stdin; closed)", result.executionCommand);
+            assertTrue(result.stdout.contains("RENZO_SCRIPT_FILE_STARTED"));
+            assertTrue(result.stdout.contains("GRADLE_SCRIPT_OK"));
+            assertTrue(result.stderr.contains("stderr-ok"));
+            assertEquals(0, result.exitCode);
+            assertFalse(result.timedOut);
+            String[] leftovers = cache.list();
+            assertTrue("stdin mode must leave the cache directory untouched",
+                    leftovers == null || leftovers.length == 0);
         } finally {
             deleteTree(cache);
         }
     }
 
     @Test
-    public void writesExecutesAndDeletesTemporaryScript() throws Exception {
-        File cache = Files.createTempDirectory("renzo-script-gradle-test").toFile();
+    public void closesStdinAfterWritingLargeScriptWithoutHanging() throws Exception {
+        File cache = Files.createTempDirectory("renzo-stdin-large-gradle-test").toFile();
         try {
+            StringBuilder script = new StringBuilder(256 * 1024);
+            script.append("printf 'LARGE_BEGIN\\\\n';\\n");
+            for (int i = 0; i < 12000; i++) {
+                script.append(": # large-stdin-line-").append(i).append('\\n');
+            }
+            script.append("printf 'LARGE_END\\\\n';\\n");
+
             RootShellExecutor.Result result = RootShellExecutor.executeScriptFileForTest(
-                    "printf 'GRADLE_SCRIPT_OK\\n'; printf 'stderr-ok\\n' >&2; exit 0",
-                    cache, 3000L);
-            assertTrue(result.usedScriptFile);
-            assertTrue(result.stdout.contains("RENZO_SCRIPT_FILE_STARTED"));
-            assertTrue(result.stdout.contains("GRADLE_SCRIPT_OK"));
-            assertTrue(result.stderr.contains("stderr-ok"));
-            assertEquals(0, result.exitCode);
+                    script.toString(), cache, 5000L);
             assertFalse(result.timedOut);
-            assertFalse(new File(result.scriptPath).exists());
+            assertEquals(0, result.exitCode);
+            assertTrue(result.stdout.contains("LARGE_BEGIN"));
+            assertTrue(result.stdout.contains("LARGE_END"));
+            assertFalse(result.usedScriptFile);
+            assertEquals("", result.scriptPath);
         } finally {
             deleteTree(cache);
         }
@@ -48,7 +60,9 @@ public final class RootShellExecutorScriptTest {
 
     private static void deleteTree(File file) throws Exception {
         File[] children = file.listFiles();
-        if (children != null) for (File child : children) deleteTree(child);
+        if (children != null) {
+            for (File child : children) deleteTree(child);
+        }
         Files.deleteIfExists(file.toPath());
     }
 }
