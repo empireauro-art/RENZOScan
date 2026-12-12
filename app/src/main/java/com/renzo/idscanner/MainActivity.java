@@ -45,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -71,6 +72,16 @@ public class MainActivity extends Activity {
         Drawable icon;
         List<String> detectedProviders = Collections.emptyList();
         List<String> rootProviders = Collections.emptyList();
+    }
+
+    private static final class SdkScanResult {
+        final Item item;
+        final List<String> providers;
+
+        SdkScanResult(Item item, List<String> providers) {
+            this.item = item;
+            this.providers = providers == null ? Collections.emptyList() : providers;
+        }
     }
 
     private static final class AppTile {
@@ -108,6 +119,12 @@ public class MainActivity extends Activity {
     private final ExecutorService selectionWorker = Executors.newSingleThreadExecutor();
     // Root pre-warming runs silently and serially; a foreground selection cancels it immediately.
     private final ExecutorService bgPrewarmExecutor = Executors.newSingleThreadExecutor();
+    // Two independent DEX readers classify APKs concurrently without blocking root extraction.
+    private final ExecutorService sdkScanWorkers = Executors.newFixedThreadPool(2);
+    private final Set<Future<?>> activeSdkScanTasks =
+            Collections.synchronizedSet(new HashSet<>());
+    private final Map<String, Future<?>> activeSdkScanByPackage =
+            Collections.synchronizedMap(new HashMap<>());
     private volatile Future<?> activeSelectionTask;
     private volatile Future<?> activePrewarmTask;
     private volatile boolean prewarmPauseRequested;
@@ -331,8 +348,8 @@ public class MainActivity extends Activity {
             return loaded;
         });
 
-        // APK SDK classification starts while the intro is visible, but never blocks the
-        // package-list worker or the UI. Cached entries skip DEX completely.
+        // APK SDK classification starts during the branded intro. DEX files are read in
+        // parallel so SDK labels appear progressively instead of waiting for a serial sweep.
         startupDexTask = workers.submit(() -> {
             List<Item> loaded;
             try {
@@ -344,50 +361,150 @@ public class MainActivity extends Activity {
                 lastRootDiagnostic = "APP CATALOG FAILED • " + error.getClass().getSimpleName();
                 return;
             }
+            classifyAppsInBackground(loaded);
+        });
+    }
 
-            final int total = loaded.size();
-            int completed = 0;
-            for (Item item : loaded) {
-                if (Thread.currentThread().isInterrupted()) return;
-                if (!item.scanComplete) {
-                    List<String> providers;
-                    try {
-                        providers = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
-                    } catch (RuntimeException error) {
-                        providers = Collections.emptyList();
-                    }
-                    item.detectedProviders = new ArrayList<>(providers);
-                    item.scanComplete = true;
-                    writeSdkScanCache(item.pkg, item.firstInstallTime,
-                            item.lastUpdateTime, providers);
-                }
+    /**
+     * Classifies APKs concurrently and publishes each completed app immediately. A selected
+     * app can cancel its queued background DEX task and use the dedicated foreground worker.
+     */
+    private void classifyAppsInBackground(List<Item> snapshot) {
+        if (snapshot == null || snapshot.isEmpty()) {
+            publishSdkClassificationFinished();
+            return;
+        }
+
+        ExecutorCompletionService<SdkScanResult> completedScans =
+                new ExecutorCompletionService<>(sdkScanWorkers);
+        Map<Future<SdkScanResult>, Item> owners = new HashMap<>();
+        int pending = 0;
+        int completed = 0;
+
+        for (Item item : snapshot) {
+            if (item == null) continue;
+            if (item.scanComplete) {
                 completed++;
-                final int progress = completed;
-                runOnUiThread(() -> {
-                    if (appScreenVisible && !isFinishing() && !isDestroyed()) {
-                        Item current = findItem(item.pkg);
-                        if (current != null && current.lastUpdateTime == item.lastUpdateTime) {
-                            current.detectedProviders = new ArrayList<>(item.detectedProviders);
-                            current.scanComplete = item.scanComplete;
-                            applyTileVisual(item.pkg, selectedItem != null
-                                    && item.pkg.equals(selectedItem.pkg));
-                            if (selectedItem != null && selectedItem.pkg.equals(item.pkg)) {
-                                if (!selectedProviderManuallyChosen) {
-                                    selectedProvider = preferredProvider(current);
-                                }
-                                renderSelection();
+                continue;
+            }
+            Future<SdkScanResult> task = completedScans.submit(() -> {
+                List<String> providers;
+                try {
+                    providers = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
+                } catch (RuntimeException error) {
+                    providers = Collections.emptyList();
+                }
+                return new SdkScanResult(item, providers);
+            });
+            owners.put(task, item);
+            activeSdkScanTasks.add(task);
+            activeSdkScanByPackage.put(item.pkg, task);
+            pending++;
+        }
+
+        if (pending == 0) {
+            publishSdkClassificationFinished();
+            return;
+        }
+
+        while (pending > 0) {
+            if (Thread.currentThread().isInterrupted()) return;
+            Future<SdkScanResult> finished;
+            try {
+                finished = completedScans.take();
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+
+            Item owner = owners.remove(finished);
+            activeSdkScanTasks.remove(finished);
+            if (owner != null) activeSdkScanByPackage.remove(owner.pkg, finished);
+
+            SdkScanResult result;
+            try {
+                result = finished.get();
+            } catch (java.util.concurrent.CancellationException error) {
+                pending--;
+                continue;
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (java.util.concurrent.ExecutionException error) {
+                result = new SdkScanResult(owner, Collections.emptyList());
+            }
+            pending--;
+            if (result.item == null) continue;
+
+            Item item = result.item;
+            List<String> providers = new ArrayList<>(result.providers);
+            item.detectedProviders = providers;
+            item.scanComplete = true;
+            writeSdkScanCache(item.pkg, item.firstInstallTime, item.lastUpdateTime, providers);
+
+            final int progress = ++completed;
+            runOnUiThread(() -> {
+                if (appScreenVisible && !isFinishing() && !isDestroyed()) {
+                    Item current = findItem(item.pkg);
+                    if (current != null && current.lastUpdateTime == item.lastUpdateTime) {
+                        current.detectedProviders = new ArrayList<>(providers);
+                        current.scanComplete = true;
+                        applyTileVisual(item.pkg, selectedItem != null
+                                && item.pkg.equals(selectedItem.pkg));
+                        if (selectedItem != null && selectedItem.pkg.equals(item.pkg)) {
+                            if (!selectedProviderManuallyChosen) {
+                                selectedProvider = preferredProvider(current);
+                            }
+                            renderSelection();
+                            if (Provider.ADJUST.equals(selectedProvider)) {
+                                setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
+                                        ? ScanStatus.COMPLETED : ScanStatus.READY);
+                            } else {
+                                setScanStatus(ScanStatus.SCANNING);
                             }
                         }
-                        if (progress == total && selectedItem == null && scanStatus != null) {
-                            setScanStatus(ScanStatus.READY);
-                        }
-                        requestBackgroundPrewarm();
-                    } else if (rootGateVisible && gateStatus != null) {
-                        gateStatus.setText("PREPARING APP INDEX  •  " + progress + "/" + total);
                     }
-                });
+                    if (progress >= snapshot.size() && selectedItem == null) {
+                        setScanStatus(ScanStatus.READY);
+                    }
+                    requestBackgroundPrewarm();
+                } else if (rootGateVisible && gateStatus != null) {
+                    gateStatus.setText("PREPARING APP INDEX  •  " + progress + "/" + snapshot.size());
+                }
+            });
+        }
+
+        publishSdkClassificationFinished();
+    }
+
+    private void publishSdkClassificationFinished() {
+        runOnUiThread(() -> {
+            if (appScreenVisible && !isFinishing() && !isDestroyed()) {
+                if (selectedItem == null && scanStatus != null) setScanStatus(ScanStatus.READY);
+                requestBackgroundPrewarm();
+            } else if (rootGateVisible && gateStatus != null) {
+                gateStatus.setText("APP INDEX READY");
             }
         });
+    }
+
+    private void cancelSdkScanForPackage(String packageName) {
+        if (TextUtils.isEmpty(packageName)) return;
+        Future<?> task = activeSdkScanByPackage.remove(packageName);
+        if (task != null) {
+            task.cancel(true);
+            activeSdkScanTasks.remove(task);
+        }
+    }
+
+    private void cancelActiveSdkScans() {
+        List<Future<?>> pending = new ArrayList<>();
+        synchronized (activeSdkScanTasks) {
+            pending.addAll(activeSdkScanTasks);
+            activeSdkScanTasks.clear();
+        }
+        for (Future<?> task : pending) task.cancel(true);
+        activeSdkScanByPackage.clear();
     }
 
     private void prepareInitialCatalog(boolean withRoot) {
@@ -624,6 +741,7 @@ public class MainActivity extends Activity {
             rebuildGrid();
             renderSelection();
             loadAppIconsInBackground(preparedItems);
+            requestBackgroundPrewarm();
             if (scanStatus != null) {
                 setScanStatus(ScanStatus.READY);
             }
@@ -820,7 +938,7 @@ public class MainActivity extends Activity {
         appCount.setBackground(countBadge);
         LinearLayout.LayoutParams countLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(25));
-        countLp.rightMargin = dp(10);
+        countLp.setMarginEnd(dp(12));
         row.addView(appCount, countLp);
         row.addView(updateAppsButton, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
@@ -868,8 +986,29 @@ public class MainActivity extends Activity {
         scanStatus.setLetterSpacing(0.08f);
         scanStatus.setTextDirection(View.TEXT_DIRECTION_LTR);
         scanStatus.setGravity(Gravity.CENTER);
-    }
 
+        statusPanel.animate().cancel();
+        if (ScanStatus.COMPLETED.equals(status)) {
+            // Fade + restrained lift/scale: 250ms, after the selected data has rendered.
+            statusPanel.setAlpha(0f);
+            statusPanel.setTranslationY(dp(3));
+            statusPanel.setScaleX(0.985f);
+            statusPanel.setScaleY(0.985f);
+            statusPanel.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(250L)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                    .start();
+        } else {
+            statusPanel.setAlpha(1f);
+            statusPanel.setTranslationY(0f);
+            statusPanel.setScaleX(1f);
+            statusPanel.setScaleY(1f);
+        }
+    }
 
     private void buildSelectedInfo() {
         selectedAppText = new TextView(this);
@@ -925,7 +1064,7 @@ public class MainActivity extends Activity {
         box.setOnClickListener(v -> {
             if (installId) {
                 if (TextUtils.isEmpty(selectedSingularInstallId)) {
-                    startSingularInstallIdExtraction();
+                    scanInstallId();
                 } else {
                     copyValue("Install ID", selectedSingularInstallId,
                             "Singular Install ID not found in this app's local data");
@@ -1072,6 +1211,10 @@ public class MainActivity extends Activity {
                 gaidCard.value.setTextColor(gaidValue == null ? MUTED : 0xFFD4AF37);
                 renderSelection();
                 updateTileVisuals();
+                if (selectedItem != null && Provider.ADJUST.equals(selectedProvider)) {
+                    setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
+                            ? ScanStatus.COMPLETED : ScanStatus.READY);
+                }
             });
         });
     }
@@ -1095,6 +1238,7 @@ public class MainActivity extends Activity {
         activeSelectionTask = null;
         Future<?> startupDex = startupDexTask;
         if (startupDex != null && !startupDex.isDone()) startupDex.cancel(true);
+        cancelActiveSdkScans();
 
         appListRefreshRunning = true;
         if (updateAppsButton != null) {
@@ -1319,50 +1463,9 @@ public class MainActivity extends Activity {
         if (snapshot == null || snapshot.isEmpty()) return;
         Future<?> startupScan = startupDexTask;
         if (startupScan != null && !startupScan.isDone()) return;
-        workers.execute(() -> {
-            boolean interrupted = false;
-            for (Item item : snapshot) {
-                if (Thread.currentThread().isInterrupted()) {
-                    interrupted = true;
-                    break;
-                }
-                if (item.scanComplete) continue;
-                List<String> scanResult;
-                try {
-                    scanResult = SdkScanner.scan(item.sourceDir, item.splitSourceDirs);
-                } catch (RuntimeException error) {
-                    scanResult = Collections.emptyList();
-                }
-                final List<String> foundProviders = new ArrayList<>(scanResult);
-                item.detectedProviders = foundProviders;
-                item.scanComplete = true;
-                writeSdkScanCache(item.pkg, item.firstInstallTime, item.lastUpdateTime, foundProviders);
-                runOnUiThread(() -> {
-                    if (!appScreenVisible || isFinishing() || isDestroyed()) return;
-                    Item current = findItem(item.pkg);
-                    if (current == null || current.lastUpdateTime != item.lastUpdateTime) return;
-                    current.detectedProviders = new ArrayList<>(foundProviders);
-                    current.scanComplete = true;
-                    applyTileVisual(item.pkg, selectedItem != null
-                            && item.pkg.equals(selectedItem.pkg));
-                    if (selectedItem != null && selectedItem.pkg.equals(item.pkg)) {
-                        if (!selectedProviderManuallyChosen) selectedProvider = preferredProvider(current);
-                        renderSelection();
-                    }
-                });
-            }
-            final boolean wasInterrupted = interrupted;
-            runOnUiThread(() -> {
-                if (!appScreenVisible || isFinishing() || isDestroyed()) return;
-                if (scanStatus != null && selectedItem == null) {
-                    setScanStatus(ScanStatus.READY);
-                }
-                if (!wasInterrupted && (activeSelectionTask == null || activeSelectionTask.isDone())) {
-                    resumeBackgroundPrewarm();
-                }
-            });
-        });
+        workers.execute(() -> classifyAppsInBackground(snapshot));
     }
+
 
     /** A list refresh never calls this method. Every app tap requests a fresh ID read. */
     private void startSelectedAppScan(Item item, long requestId) {
@@ -1376,6 +1479,7 @@ public class MainActivity extends Activity {
         activeSelectionTask = null;
 
         final String packageName = item.pkg;
+        if (!item.scanComplete) cancelSdkScanForPackage(packageName);
         final String sourceDir = item.sourceDir;
         final String[] splitDirs = item.splitSourceDirs == null
                 ? null : item.splitSourceDirs.clone();
@@ -1416,17 +1520,34 @@ public class MainActivity extends Activity {
             boolean rootScanSucceeded = false;
             boolean rootScanAttempted = false;
             if (rootWasVerified) {
-                String savedRecord = selectedProvider == null
-                        ? null : store.get(packageName, selectedProvider);
-                boolean cachedReady = Provider.ADJUST.equals(selectedProvider)
+                List<String> rootProviders = store.getRootProviders(packageName);
+                Map<String, String> records = store.getForPackage(packageName);
+                List<String> activeProviders = ProviderResolver.activeProviders(
+                        detected, rootProviders, records, gaidValue);
+                String rememberedProvider = state.getString("primary_provider::" + packageName, null);
+                String providerForRead = providerForRootScan;
+                if (TextUtils.isEmpty(providerForRead)) {
+                    providerForRead = Provider.isSupported(rememberedProvider)
+                            && activeProviders.contains(rememberedProvider)
+                            ? rememberedProvider
+                            : ProviderResolver.preferred(detected, rootProviders, records, gaidValue);
+                }
+
+                String savedRecord = providerForRead == null
+                        ? null : store.get(packageName, providerForRead);
+                boolean cachedReady = Provider.ADJUST.equals(providerForRead)
                         ? SingularValueValidator.isValidGaid(gaidValue)
-                        : hasExtractedIdentifier(selectedProvider, savedRecord);
-                if (!cachedReady) {
+                        : hasExtractedIdentifier(providerForRead, savedRecord);
+
+                if (Provider.ADJUST.equals(providerForRead)) {
+                    // Adjust uses the device-wide advertising ID; never start a per-app spinner.
+                    rootScanSucceeded = SingularValueValidator.isValidGaid(gaidValue);
+                } else if (!cachedReady) {
                     rootScanAttempted = true;
                     Item scanTarget = new Item();
                     scanTarget.pkg = packageName;
                     List<String> packagesToRead = Collections.singletonList(packageName);
-                    // Restore #242's complete-file deep read for a selected app that is not prewarmed.
+                    // Restore the complete-file deep read only for an app without prewarmed IDs.
                     rootScanSucceeded = runRootExtraction(
                             Collections.singletonList(scanTarget), packagesToRead, "all", true);
                 } else {
@@ -1473,11 +1594,16 @@ public class MainActivity extends Activity {
                         && (Provider.ADJUST.equals(selectedProvider)
                         ? SingularValueValidator.isValidGaid(gaidValue)
                         : hasExtractedIdentifier(selectedProvider, selectedRecord));
-                boolean scanCompleted = rootAttemptedResult && rootSucceededResult
-                        && !lastRootDiagnostic.contains("TIME LIMIT")
-                        && !lastRootDiagnostic.contains("SHELL EXIT");
-                setScanStatus(scanCompleted && selectedHasData
-                        ? ScanStatus.COMPLETED : ScanStatus.FAILED);
+                if (Provider.ADJUST.equals(selectedProvider)) {
+                    setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
+                            ? ScanStatus.COMPLETED : ScanStatus.READY);
+                } else {
+                    boolean scanCompleted = rootSucceededResult
+                            && !lastRootDiagnostic.contains("TIME LIMIT")
+                            && !lastRootDiagnostic.contains("SHELL EXIT");
+                    setScanStatus(scanCompleted && selectedHasData
+                            ? ScanStatus.COMPLETED : ScanStatus.FAILED);
+                }
                 renderSecondaryProviderAction();
                 resumeBackgroundPrewarm();
             });
@@ -1606,8 +1732,13 @@ public class MainActivity extends Activity {
                             selectedProvider = selectedProviderManuallyChosen
                                     ? selectedProvider : preferredProvider(current);
                             renderSelection();
-                            setScanStatus(hasImmediateSelectionData(current)
-                                    ? ScanStatus.COMPLETED : ScanStatus.FAILED);
+                            if (Provider.ADJUST.equals(selectedProvider)) {
+                                setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
+                                        ? ScanStatus.COMPLETED : ScanStatus.READY);
+                            } else {
+                                setScanStatus(hasImmediateSelectionData(current)
+                                        ? ScanStatus.COMPLETED : ScanStatus.FAILED);
+                            }
                         }
                     }
                 });
@@ -1799,7 +1930,7 @@ public class MainActivity extends Activity {
     }
 
 
-    private void startSingularInstallIdExtraction() {
+    private void scanInstallId() {
         if (selectedItem == null || !Provider.SINGULAR.equals(selectedProvider)) return;
         if (!state.getBoolean(ROOT_VERIFIED, false)) {
             setScanStatus(ScanStatus.FAILED);
@@ -2035,6 +2166,15 @@ public class MainActivity extends Activity {
 
     private void showSelectedAppOrScan(Item item, long requestId) {
         if (item == null) return;
+        if (Provider.ADJUST.equals(selectedProvider)) {
+            // Adjust exposes the device GAID already fetched by Play Services/root preflight.
+            renderSelection();
+            updateTileVisuals();
+            setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
+                    ? ScanStatus.COMPLETED : ScanStatus.READY);
+            resumeBackgroundPrewarm();
+            return;
+        }
         if (hasImmediateSelectionData(item)) {
             renderSelection();
             updateTileVisuals();
@@ -2073,7 +2213,16 @@ public class MainActivity extends Activity {
                 Provider.displayName(selectedProvider).toUpperCase() + " • UPDATING"));
         selectedAppText.setTextColor(0xFFFFD86B);
         renderSecondaryProviderAction();
-        if (scanStatus != null) setScanStatus(ScanStatus.SCANNING);
+        if (scanStatus != null) {
+            if (Provider.ADJUST.equals(selectedProvider)) {
+                setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
+                        ? ScanStatus.COMPLETED : ScanStatus.READY);
+            } else if (selectedProvider == null) {
+                setScanStatus(ScanStatus.READY);
+            } else {
+                setScanStatus(ScanStatus.SCANNING);
+            }
+        }
     }
 
     private void renderProviderSelector(List<String> available) {
@@ -2271,7 +2420,10 @@ public class MainActivity extends Activity {
                     gaidCard.value.setTextColor(0xFFD4AF37);
                     renderSelection();
                     updateTileVisuals();
-                    if (scanStatus != null && selectedItem == null) {
+                    if (selectedItem != null && Provider.ADJUST.equals(selectedProvider)) {
+                        setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
+                                ? ScanStatus.COMPLETED : ScanStatus.READY);
+                    } else if (scanStatus != null && selectedItem == null) {
                         setScanStatus(ScanStatus.READY);
                     }
                 });
@@ -2355,6 +2507,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        cancelActiveSdkScans();
+        sdkScanWorkers.shutdownNow();
         workers.shutdownNow();
         appListWorker.shutdownNow();
         selectionWorker.shutdownNow();
