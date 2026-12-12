@@ -5,7 +5,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Semaphore;
 
@@ -156,46 +155,6 @@ final class RootShellExecutor {
         } finally {
             SCRIPT_EXECUTION_LOCK.release();
         }
-    }
-
-    static File writeScriptFile(File cacheDirectory, String script) throws IOException {
-        if (cacheDirectory == null) throw new IOException("cache directory is unavailable");
-        if (!cacheDirectory.isDirectory() && !cacheDirectory.mkdirs()) {
-            throw new IOException("cannot create cache directory: " + cacheDirectory);
-        }
-        File file = File.createTempFile("renzo_scan_", ".sh", cacheDirectory);
-        boolean ready = false;
-        try {
-            try (FileOutputStream output = new FileOutputStream(file, false)) {
-                output.write((script == null ? "" : script).getBytes(StandardCharsets.UTF_8));
-                output.flush();
-                output.getFD().sync();
-            }
-            if (!file.setReadable(true, false)) {
-                throw new IOException("cannot make temporary script readable by root shell");
-            }
-            if (!file.setExecutable(true, false)) {
-                throw new IOException("cannot make temporary script executable");
-            }
-            ready = true;
-            return file;
-        } finally {
-            if (!ready && file.exists()) file.delete();
-        }
-    }
-
-    static String[] buildScriptFileSuCommand(File scriptFile) {
-        if (scriptFile == null) throw new IllegalArgumentException("script file is required");
-        return new String[]{"su", "-c", "sh " + shellQuote(scriptFile.getAbsolutePath())};
-    }
-
-    static String[] buildLocalScriptCommand(File scriptFile) {
-        if (scriptFile == null) throw new IllegalArgumentException("script file is required");
-        return new String[]{"sh", scriptFile.getAbsolutePath()};
-    }
-
-    private static String shellQuote(String value) {
-        return "'" + value.replace("'", "'\\''") + "'";
     }
 
     private static String describeCommand(String[] command) {
