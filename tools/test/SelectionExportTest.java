@@ -17,6 +17,20 @@ public final class SelectionExportTest {
         check("cached-aid-12345678".equals(SelectionExport.androidId(cachedFirstRecord)),
                 "androidIdCached must be preferred over per-app SSAID");
         String fallbackUa = "Mozilla/5.0 (Linux; Android 17; Test Device) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36";
+        String noXmlUaRecord = "af-id|cached-aid||";
+        check(SelectionExport.build(gaid, noXmlUaRecord) == null,
+                "AppsFlyer export must remain incomplete until the device runtime UA is applied");
+        check(fallbackUa.equals(SelectionExport.defaultUserAgent("", fallbackUa)),
+                "System http.agent must be used when WebSettings UA is unavailable");
+        check(fallbackUa.equals(SelectionExport.defaultUserAgent(fallbackUa,
+                        "Mozilla/5.0 (System Agent)")),
+                "WebSettings UA must be preferred over System http.agent");
+        String completedWithoutXmlUa = SelectionExport.withDefaultUserAgent(
+                noXmlUaRecord, SelectionExport.defaultUserAgent("", fallbackUa));
+        check(("5de02817-44cf-4d4b-88cc-c672addd8d83|af-id|cached-aid|" + fallbackUa)
+                        .equals(SelectionExport.build(
+                                "5de02817-44cf-4d4b-88cc-c672addd8d83", completedWithoutXmlUa)),
+                "AppsFlyer Full Export must complete without any User-Agent stored in app XML");
         String completedRecord = SelectionExport.withDefaultUserAgent(cachedFirstRecord, fallbackUa);
         check(fallbackUa.equals(SelectionExport.userAgent(completedRecord)),
                 "real WebSettings default UA must fill a missing app UA");

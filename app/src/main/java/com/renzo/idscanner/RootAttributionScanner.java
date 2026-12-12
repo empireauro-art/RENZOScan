@@ -39,6 +39,7 @@ final class RootAttributionScanner {
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final long SCAN_TIMEOUT_MS = 3000L;
     private static final long DEEP_SCAN_TIMEOUT_MS = 45000L;
+    private static final long SINGULAR_FALLBACK_SCAN_TIMEOUT_MS = 8000L;
     private static final long INSTALL_ID_SCAN_TIMEOUT_MS = 60000L;
     private static final long DEEP_FILE_LIMIT_BYTES = 4L * 1024L * 1024L;
     private static final String ROOT_MARKER = "RENZO_ROOT_OK";
@@ -161,8 +162,21 @@ final class RootAttributionScanner {
                        long timeoutMs) throws IOException, InterruptedException {
         String command = buildCommand(packageNames, onlyProvider, deepScan);
         RootShellExecutor.Result result = RootShellExecutor.executeDirect(command, timeoutMs);
-        return parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
+        Report primary = parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
                 packageNames, onlyProvider, deepScan, false);
+        if (Provider.SINGULAR.equals(onlyProvider) && !deepScan && primary.rootAvailable) {
+            List<String> missingSdid = packagesMissingSingularSdid(packageNames, primary);
+            if (!missingSdid.isEmpty()) {
+                String fallbackCommand = buildSingularFallbackCommand(missingSdid);
+                RootShellExecutor.Result fallbackResult = RootShellExecutor.executeDirect(
+                        fallbackCommand, SINGULAR_FALLBACK_SCAN_TIMEOUT_MS);
+                Report fallback = parseOutput(fallbackResult.stdout, fallbackResult.stderr,
+                        fallbackResult.exitCode, fallbackResult.timedOut,
+                        missingSdid, Provider.SINGULAR, false, false);
+                primary = mergeSingularFallback(primary, fallback);
+            }
+        }
+        return primary;
     }
 
     /** Called only by the explicit INSTALL ID card; SDID scans never request this field. */
@@ -232,7 +246,7 @@ final class RootAttributionScanner {
                                        boolean enforceRoot, String onlyProvider, boolean deepScan) {
         return buildCommandForPaths(packageNames, dataRoot, userDataRoot, userDeRoot,
                 ssaidFile, gmsDataRoot, secureSettingsFile, enforceRoot, onlyProvider, deepScan,
-                (deepScan || Provider.SINGULAR.equals(onlyProvider))
+                deepScan
                         ? java.util.Arrays.asList("/sdcard/Android/data",
                                 "/storage/emulated/0/Android/data")
                         : Collections.emptyList());
@@ -282,13 +296,7 @@ final class RootAttributionScanner {
                 .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
                 .append("printf '\\n").append(FILE_END).append("\\n'; }\n");
 
-        boolean universalSingularQuick = Provider.SINGULAR.equals(provider) && !deepScan;
-        if (universalSingularQuick) {
-            command.append("sr(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                    .append("grep -rlaiE 'sdid|singular-id|singular_id|singular_device_id|singularDeviceId|singular_sdid|singular.sdid' ")
-                    .append("\"$root\" 2>/dev/null | head -n 64 | ")
-                    .append("while IFS= read -r f; do [ -f \"$f\" ] || continue; rf \"$f\"; done; }\n");
-        }
+        boolean singularQuick = Provider.SINGULAR.equals(provider) && !deepScan;
 
         boolean appsFlyerQuick = Provider.APPSFLYER.equals(provider) && !deepScan;
         if (appsFlyerQuick) {
@@ -311,24 +319,18 @@ final class RootAttributionScanner {
             if (appsFlyerQuick) command.append("ua \"$d/shared_prefs\"; ");
             if (Provider.SINGULAR.equals(provider) || "all".equals(provider)) {
                 command.append("rf \"$d/shared_prefs/$p.v2.playerprefs.xml\"; ");
-            if (universalSingularQuick) {
-                command.append("for f in \"$d/shared_prefs/\"*.xml; do ")
-                        .append("[ -f \"$f\" ] || continue; rf \"$f\"; done; ")
-                        .append("sr \"$d/files\"; sr \"$d/no_backup\"; ")
-                        .append("sr \"$d/databases\"; ");
             }
+            if (singularQuick) {
+                command.append("for f in ")
+                        .append("\"$d/shared_prefs/\"*singular* ")
+                        .append("\"$d/shared_prefs/\"*Singular* ")
+                        .append("\"$d/files/\"*singular* ")
+                        .append("\"$d/files/\"*Singular* ")
+                        .append("\"$d/no_backup/\"*singular* ")
+                        .append("\"$d/no_backup/\"*Singular*; do ")
+                        .append("[ -f \"$f\" ] || continue; rf \"$f\"; done; ");
             }
-            command.append("done; ");
-            if (universalSingularQuick && externalAppDataRoots != null) {
-                command.append("for b in ");
-                for (String externalRoot : externalAppDataRoots) {
-                    if (externalRoot != null && !externalRoot.trim().isEmpty()) {
-                        command.append(shellQuote(trimTrailingSlash(externalRoot))).append(' ');
-                    }
-                }
-                command.append("; do sr \"$b/$p/files\"; done; ");
-            }
-            command.append("done; ");
+            command.append("done; done; ");
         }
 
         LinkedHashSet<String> systemFiles = new LinkedHashSet<>();
@@ -386,6 +388,107 @@ final class RootAttributionScanner {
         }
         command.append("exit 0");
         return command.toString();
+    }
+
+    /** Runs only after the fixed-file Singular quick scan failed to return an SDID. */
+    private static String buildSingularFallbackCommand(List<String> packageNames) {
+        return buildSingularFallbackCommandForPaths(packageNames,
+                "/data/user/0", "/data/data", "/data/user_de/0",
+                "/sdcard/Android/data", "/storage/emulated/0/Android/data", true);
+    }
+
+    /** Path-injectable fallback command so its recursive grep behavior is JVM-testable. */
+    static String buildSingularFallbackCommandForPaths(List<String> packageNames,
+                                                        String userDataRoot,
+                                                        String dataRoot,
+                                                        String userDeRoot,
+                                                        String externalDataRoot,
+                                                        String alternateExternalDataRoot,
+                                                        boolean enforceRoot) {
+        List<String> packages = validPackages(packageNames);
+        StringBuilder command = new StringBuilder(1100);
+        if (enforceRoot) {
+            command.append("if [ \"$(id -u 2>/dev/null)\" != 0 ]; then ")
+                    .append("printf 'RENZO_ROOT_DENIED\\n'; exit 77; fi; ");
+        }
+        command.append("printf '").append(ROOT_MARKER).append("\\n'; ")
+                .append("rf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
+                .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
+                .append("printf '\\n").append(FILE_END).append("\\n'; }\n")
+                .append("sf(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
+                .append("grep -rlaiE '(sdid|singular-id|singular_id|singular_device_id|singularDeviceId)' ")
+                .append("\"$root\" 2>/dev/null | head -n 64 | ")
+                .append("while IFS= read -r f; do [ -f \"$f\" ] || continue; rf \"$f\"; done; }\n");
+
+        for (String pkg : packages) {
+            command.append("printf 'RENZO_APP_DIR\\t").append(pkg).append("\\n'; ");
+            for (String base : new String[]{userDataRoot, dataRoot, userDeRoot}) {
+                String trimmed = trimTrailingSlash(base);
+                if (trimmed.isEmpty()) continue;
+                command.append("d=").append(shellQuote(trimmed + "/" + pkg)).append("; ");
+                for (String child : new String[]{"shared_prefs", "files", "no_backup", "databases"}) {
+                    command.append("sf \"$d/").append(child).append("\"; ");
+                }
+            }
+            for (String base : new String[]{externalDataRoot, alternateExternalDataRoot}) {
+                String trimmed = trimTrailingSlash(base);
+                if (trimmed.isEmpty()) continue;
+                command.append("sf ")
+                        .append(shellQuote(trimmed + "/" + pkg + "/files"))
+                        .append("; ");
+            }
+        }
+        command.append("exit 0");
+        return command.toString();
+    }
+
+    static List<String> packagesMissingSingularSdid(List<String> packageNames, Report report) {
+        List<String> missing = new ArrayList<>();
+        for (String pkg : validPackages(packageNames)) {
+            Map<String, String> records = report == null ? null : report.recordsByPackage.get(pkg);
+            String record = records == null ? null : records.get(Provider.SINGULAR);
+            if (SelectionExport.singularSdid(record) == null) missing.add(pkg);
+        }
+        return missing;
+    }
+
+    private static Report mergeSingularFallback(Report primary, Report fallback) {
+        Map<String, Set<String>> providers = new LinkedHashMap<>();
+        for (Map.Entry<String, Set<String>> entry : primary.providersByPackage.entrySet()) {
+            providers.put(entry.getKey(), new LinkedHashSet<>(entry.getValue()));
+        }
+        Map<String, Map<String, String>> records = new LinkedHashMap<>();
+        for (Map.Entry<String, Map<String, String>> entry : primary.recordsByPackage.entrySet()) {
+            records.put(entry.getKey(), new LinkedHashMap<>(entry.getValue()));
+        }
+
+        int recovered = 0;
+        for (Map.Entry<String, Map<String, String>> app : fallback.recordsByPackage.entrySet()) {
+            String incoming = app.getValue().get(Provider.SINGULAR);
+            if (SelectionExport.singularSdid(incoming) == null) continue;
+            Map<String, String> appRecords = records.computeIfAbsent(
+                    app.getKey(), ignored -> new LinkedHashMap<>());
+            String merged = ProviderRecordMerger.merge(
+                    Provider.SINGULAR, appRecords.get(Provider.SINGULAR), incoming);
+            if (SelectionExport.singularSdid(merged) != null) {
+                appRecords.put(Provider.SINGULAR, merged);
+                providers.computeIfAbsent(app.getKey(), ignored -> new LinkedHashSet<>())
+                        .add(Provider.SINGULAR);
+                recovered++;
+            }
+        }
+
+        String diagnostic = recovered > 0
+                ? "ROOT OK • SINGULAR FALLBACK READ " + recovered + " SDID RECORDS"
+                : (primary.diagnostic != null && !primary.diagnostic.isEmpty()
+                ? primary.diagnostic : fallback.diagnostic);
+        boolean timedOut = fallback.timedOut || (primary.timedOut && recovered == 0);
+        boolean commandSucceeded = primary.commandSucceeded || fallback.commandSucceeded;
+        return new Report(primary.rootAvailable || fallback.rootAvailable,
+                providers, records, Math.max(primary.scannedPackages, fallback.scannedPackages),
+                diagnostic, primary.deviceGaid != null ? primary.deviceGaid : fallback.deviceGaid,
+                timedOut, commandSucceeded);
     }
 
     private static List<String> validPackages(List<String> packages) {

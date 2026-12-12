@@ -22,19 +22,31 @@ final class SelectionExport {
         return fields == null ? null : nonEmpty(fields[3]);
     }
 
+    /** Selects the Android WebView UA first, then the system HTTP agent as fallback. */
+    static String defaultUserAgent(String webViewUserAgent, String systemHttpAgent) {
+        if (isUsableUserAgent(webViewUserAgent)) return webViewUserAgent.trim();
+        if (isUsableUserAgent(systemHttpAgent)) return systemHttpAgent.trim();
+        return null;
+    }
+
+    private static boolean isUsableUserAgent(String candidate) {
+        if (candidate == null || !candidate.trim().startsWith("Mozilla/5.0")
+                || candidate.indexOf('|') >= 0) return false;
+        for (int i = 0; i < candidate.length(); i++) {
+            if (Character.isISOControl(candidate.charAt(i))) return false;
+        }
+        return true;
+    }
+
     /**
-     * Fills a missing app-stored UA with Android WebView's real runtime default.
+     * Fills a missing app-stored UA with the Android runtime default.
      * It never overwrites an actual UA found inside the selected app's files.
      */
     static String withDefaultUserAgent(String record, String defaultUserAgent) {
         String[] values = fields(record);
         if (values == null || nonEmpty(values[3]) != null) return record;
-        String candidate = nonEmpty(defaultUserAgent);
-        if (candidate == null || !candidate.startsWith("Mozilla/5.0")
-                || candidate.indexOf('|') >= 0) return record;
-        for (int i = 0; i < candidate.length(); i++) {
-            if (Character.isISOControl(candidate.charAt(i))) return record;
-        }
+        String candidate = defaultUserAgent(defaultUserAgent, null);
+        if (candidate == null) return record;
         values[3] = candidate;
         return String.join("|", values);
     }

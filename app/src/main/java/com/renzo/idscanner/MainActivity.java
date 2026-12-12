@@ -213,31 +213,43 @@ public class MainActivity extends Activity {
 
     private void preloadDefaultAppsFlyerUserAgent() {
         workers.execute(() -> {
+            String webViewAgent = null;
             try {
-                String value = WebSettings.getDefaultUserAgent(getApplicationContext());
-                if (!TextUtils.isEmpty(value) && value.startsWith("Mozilla/5.0")) {
-                    defaultAppsFlyerUserAgent = value;
-                }
+                webViewAgent = WebSettings.getDefaultUserAgent(getApplicationContext());
             } catch (RuntimeException ignored) {
-                // Keep UA unavailable rather than constructing a synthetic value.
+                // Use the system HTTP agent below when WebView is unavailable.
             }
+            String systemAgent = null;
+            try {
+                systemAgent = System.getProperty("http.agent");
+            } catch (SecurityException ignored) {
+                // The WebView value remains preferred when available.
+            }
+            defaultAppsFlyerUserAgent =
+                    SelectionExport.defaultUserAgent(webViewAgent, systemAgent);
         });
     }
 
-    /** Applies a real Android WebView default UA only when the selected app stores no UA. */
+    /** Applies a real device UA only when the selected app stores no UA. */
     private String completeAppsFlyerUserAgent(String provider, String record) {
         if (!Provider.APPSFLYER.equals(provider) || TextUtils.isEmpty(record)
                 || !TextUtils.isEmpty(SelectionExport.userAgent(record))) return record;
         String fallback = defaultAppsFlyerUserAgent;
         if (TextUtils.isEmpty(fallback)) {
+            String webViewAgent = null;
             try {
-                fallback = WebSettings.getDefaultUserAgent(getApplicationContext());
-                if (!TextUtils.isEmpty(fallback) && fallback.startsWith("Mozilla/5.0")) {
-                    defaultAppsFlyerUserAgent = fallback;
-                }
+                webViewAgent = WebSettings.getDefaultUserAgent(getApplicationContext());
             } catch (RuntimeException ignored) {
-                return record;
+                // Continue to System.getProperty("http.agent").
             }
+            String systemAgent = null;
+            try {
+                systemAgent = System.getProperty("http.agent");
+            } catch (SecurityException ignored) {
+                // Both system sources can be unavailable on restricted Android builds.
+            }
+            fallback = SelectionExport.defaultUserAgent(webViewAgent, systemAgent);
+            if (!TextUtils.isEmpty(fallback)) defaultAppsFlyerUserAgent = fallback;
         }
         return SelectionExport.withDefaultUserAgent(record, fallback);
     }

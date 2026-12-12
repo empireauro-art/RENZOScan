@@ -14,11 +14,13 @@ public final class RootAttributionScannerTest {
         testCommandIsShortAndReadsCompleteFiles();
         testArrowsQuickAndDeepCommandsStayCompact();
         testQuickSingularReadDoesNotExtractInstallId();
-        testQuickSingularDiscoversAdditionalPrefsAndStorageTrees();
+        testQuickSingularReadsOnlyTargetedFiles();
+        testSingularFallbackScansStorageOnlyWhenSdidIsMissing();
         testJavaParsesAppsFlyerAndSingularFiles();
         testRawInstallationFallbackAndCachedAid();
         testFastScanSkipsSystemSsaidAndPreservesCachedAidAndGaid();
         testFastScanRestoresPerAppSsaidFallback();
+        testAppsFlyerNoXmlUaIsCompletedByRuntimeAgent();
         testDeepScanDiscoversSingularInstallId();
         testSingularBase64Payload();
         testAppBinaryXmlSingularValues();
@@ -217,6 +219,176 @@ public final class RootAttributionScannerTest {
         Map<String, String> records = report.recordsByPackage.get(pkg);
         check(records != null && expected.equals(
                         SelectionExport.singularSdid(records.get(Provider.SINGULAR))), message);
+    }
+
+    private static void testQuickSingularReadsOnlyTargetedFiles() throws Exception {
+        File root = Files.createTempDirectory("renzo-singular-fixed-quick").toFile();
+        try {
+            String pkg = "com.example.boxcatjam";
+            String sdid = "a0b62465-023e-4499-8c87-b67e070508d8";
+            File app = new File(new File(root, "data"), pkg);
+            File prefs = new File(app, "shared_prefs");
+            File files = new File(app, "files");
+            File noBackup = new File(app, "no_backup");
+            check(prefs.mkdirs() && files.mkdirs() && noBackup.mkdirs(),
+                    "fixed Singular quick fixture directories should be created");
+            write(new File(prefs, "pref-singular-id.xml"),
+                    "<map><string name=\"sdid\">" + sdid + "</string></map>");
+            write(new File(prefs, "com.singular.sdk.prefs.xml"),
+                    "<map><string name=\"custom_user_id\">99999999-9999-4999-8999-999999999999</string></map>");
+            write(new File(prefs, pkg + ".v2.playerprefs.xml"),
+                    "<map><string name=\"unity_state\">active</string></map>");
+            write(new File(files, "singular_state"),
+                    "{\"custom_user_id\":\"99999999-9999-4999-8999-999999999999\"}");
+            write(new File(noBackup, "SingularInstallState.json"),
+                    "{\"install_state\":\"saved\"}");
+
+            String command = RootAttributionScanner.buildCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(root, "data").getAbsolutePath(),
+                    new File(root, "user").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(),
+                    new File(root, "system/settings_secure.xml").getAbsolutePath(),
+                    false, Provider.SINGULAR, false, Collections.emptyList());
+            check(command.contains("pref-singular-id.xml")
+                            && command.contains("singular-pref-session.xml")
+                            && command.contains("singular_install_id.xml")
+                            && command.contains("$p.v2.playerprefs.xml")
+                            && command.contains("*singular*")
+                            && command.contains("*Singular*"),
+                    "fast Singular command must read known prefs, Unity PlayerPrefs and named Singular files");
+            check(!command.contains("grep -rlaiE")
+                            && !command.contains("for f in \"$d/shared_prefs/\"*.xml")
+                            && !command.contains("find "),
+                    "fast Singular command must not recursively grep or iterate every preference XML");
+
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", command}, 3500L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), Provider.SINGULAR, false);
+            String record = report.recordsByPackage.get(pkg).get(Provider.SINGULAR);
+            check(report.rootAvailable && report.commandSucceeded && !report.timedOut,
+                    "targeted Singular fast command must finish as a valid shell command");
+            check(sdid.equals(SelectionExport.singularSdid(record)),
+                    "Box Cat Jam fixed-file quick path must return SDID immediately");
+            check(!"99999999-9999-4999-8999-999999999999".equals(
+                            SelectionExport.singularSdid(record)),
+                    "custom_user_id must never be treated as Singular SDID");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void testSingularFallbackScansStorageOnlyWhenSdidIsMissing() throws Exception {
+        File root = Files.createTempDirectory("renzo-singular-fallback").toFile();
+        try {
+            String primaryPkg = "com.example.quickbox";
+            String fallbackPkg = "com.example.holecollect";
+            String primarySdid = "9fca09b8-5c21-4f95-9ef7-becf42c1dce9";
+            String fallbackSdid = "a0b62465-023e-4499-8c87-b67e070508d8";
+            File dataRoot = new File(root, "data");
+            File primaryPrefs = new File(new File(dataRoot, primaryPkg), "shared_prefs");
+            File fallbackDatabase = new File(
+                    new File(new File(dataRoot, fallbackPkg), "databases"), "singular-1.db");
+            check(primaryPrefs.mkdirs() && fallbackDatabase.getParentFile().mkdirs(),
+                    "fallback test folders should be created");
+            write(new File(primaryPrefs, "pref-singular-id.xml"),
+                    "<map><string name=\"sdid\">" + primarySdid + "</string></map>");
+            write(fallbackDatabase, "SQLite format 3 {\"sdid\":\"" + fallbackSdid + "\"}");
+
+            String quickCommand = RootAttributionScanner.buildCommandForPaths(
+                    Arrays.asList(primaryPkg, fallbackPkg),
+                    dataRoot.getAbsolutePath(), new File(root, "user").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(),
+                    new File(root, "system/settings_secure.xml").getAbsolutePath(),
+                    false, Provider.SINGULAR, false, Collections.emptyList());
+            RootShellExecutor.Result quickShell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", quickCommand}, 3500L);
+            RootAttributionScanner.Report quick = RootAttributionScanner.parseOutput(
+                    quickShell.stdout, quickShell.stderr, quickShell.exitCode, quickShell.timedOut,
+                    Arrays.asList(primaryPkg, fallbackPkg), Provider.SINGULAR, false);
+            String quickRecord = quick.recordsByPackage.get(primaryPkg).get(Provider.SINGULAR);
+            check(primarySdid.equals(SelectionExport.singularSdid(quickRecord)),
+                    "primary fixed-file scan must retain its immediate SDID");
+            check(RootAttributionScanner.packagesMissingSingularSdid(
+                            Arrays.asList(primaryPkg, fallbackPkg), quick).equals(
+                            Collections.singletonList(fallbackPkg)),
+                    "fallback package list must contain only apps whose quick scan has no SDID");
+
+            String fallbackCommand = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                    Collections.singletonList(fallbackPkg),
+                    new File(root, "user").getAbsolutePath(), dataRoot.getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "Android/data").getAbsolutePath(),
+                    new File(root, "storage/emulated/0/Android/data").getAbsolutePath(), false);
+            check(fallbackCommand.contains("grep -rlaiE")
+                            && fallbackCommand.contains("databases")
+                            && fallbackCommand.contains("no_backup")
+                            && fallbackCommand.contains("/sdcard/Android/data"),
+                    "separate fallback must search private DB/files and no_backup roots using grep -a");
+            RootShellExecutor.Result fallbackShell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", fallbackCommand}, 4500L);
+            RootAttributionScanner.Report fallback = RootAttributionScanner.parseOutput(
+                    fallbackShell.stdout, fallbackShell.stderr, fallbackShell.exitCode,
+                    fallbackShell.timedOut, Collections.singletonList(fallbackPkg),
+                    Provider.SINGULAR, false);
+            String recovered = fallback.recordsByPackage.get(fallbackPkg).get(Provider.SINGULAR);
+            check(fallbackSdid.equals(SelectionExport.singularSdid(recovered)),
+                    "separate fallback grep must recover Hole Collect SDID from singular-1.db");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void testAppsFlyerNoXmlUaIsCompletedByRuntimeAgent() throws Exception {
+        File root = Files.createTempDirectory("renzo-appsflyer-no-xml-ua").toFile();
+        try {
+            String pkg = "com.example.coinmaster";
+            String gaid = "55062214-6f9f-47ca-8740-222d6a6e12bb";
+            String appsFlyerId = "1796960460394-4887854623641372458";
+            String aid = "b8cfba2896d8f158";
+            String systemUa = "Mozilla/5.0 (Linux; Android 17; Pixel 6) AppleWebKit/537.36 Mobile Safari/537.36";
+            File prefs = new File(new File(new File(root, "data"), pkg), "shared_prefs");
+            File system = new File(root, "system");
+            File gmsPrefs = new File(new File(root, "gms"), "shared_prefs");
+            check(prefs.mkdirs() && system.mkdirs() && gmsPrefs.mkdirs(),
+                    "AppsFlyer no-UA fixture folders should be created");
+            write(new File(prefs, "appsflyer-data.xml"),
+                    "<map><string name=\"AF_INSTALLATION\">" + appsFlyerId
+                            + "</string><string name=\"androidIdCached\">" + aid + "</string></map>");
+            write(new File(gmsPrefs, "adid_settings.xml"),
+                    "<map><string name=\"adid_key\">" + gaid + "</string></map>");
+
+            String command = RootAttributionScanner.buildCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(root, "data").getAbsolutePath(),
+                    new File(root, "user").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(system, "settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(),
+                    new File(system, "settings_secure.xml").getAbsolutePath(),
+                    false, Provider.APPSFLYER, false);
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", command}, 3500L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), Provider.APPSFLYER, false);
+            String rawRecord = report.recordsByPackage.get(pkg).get(Provider.APPSFLYER);
+            check(SelectionExport.userAgent(rawRecord) == null,
+                    "AppsFlyer raw record must remain without UA when app XML stores none");
+            String runtimeUa = SelectionExport.defaultUserAgent("", systemUa);
+            String completed = SelectionExport.withDefaultUserAgent(rawRecord, runtimeUa);
+            check((gaid + "|" + appsFlyerId + "|" + aid + "|" + systemUa)
+                            .equals(SelectionExport.build(report.deviceGaid, completed)),
+                    "Coin Master Full Export must complete from device runtime UA without XML UA");
+        } finally {
+            deleteTree(root);
+        }
     }
 
     private static void testJavaParsesAppsFlyerAndSingularFiles() throws Exception {
