@@ -1090,6 +1090,43 @@ public final class RootAttributionScannerTest {
         } finally {
             deleteTree(deRoot);
         }
+
+        // Small, hidden, extensionless app-private file encoded as UTF-16LE.
+        File privateRoot = Files.createTempDirectory("renzo-arrows-private-utf16").toFile();
+        try {
+            String expectedId = "d51c93f0-7d2a-4c18-8f61-2b7e3a9c504d";
+            File dataRoot = new File(privateRoot, "data");
+            File hiddenState = new File(new File(new File(dataRoot, pkg), "files"),
+                    ".renzo_state");
+            check(hiddenState.getParentFile().mkdirs(),
+                    "Arrows private files directory should be created");
+            String encoded = "%7B%22install_receipt_id%22%3A%22"
+                    + expectedId + "%22%7D";
+            Files.write(hiddenState.toPath(), encoded.getBytes(StandardCharsets.UTF_16LE));
+
+            String fallbackCommand = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(privateRoot, "user").getAbsolutePath(),
+                    dataRoot.getAbsolutePath(),
+                    new File(privateRoot, "user-de").getAbsolutePath(),
+                    new File(privateRoot, "Android/data").getAbsolutePath(),
+                    new File(privateRoot, "storage/emulated/0/Android/data").getAbsolutePath(),
+                    false);
+            String output = runFallbackWithFakeDataDir(
+                    fallbackCommand, pkg, new File(dataRoot, pkg).getAbsolutePath());
+            check(output.contains("RENZO_FILE_BASE64_BEGIN\\t" + hiddenState.getAbsolutePath()),
+                    "Arrows fallback must read small hidden extensionless app-private files");
+
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    output, "", 0, false, Collections.singletonList(pkg),
+                    Provider.SINGULAR, false, false, true);
+            Map<String, String> records = report.recordsByPackage.get(pkg);
+            check(records != null && expectedId.equals(
+                            SelectionExport.singularSdid(records.get(Provider.SINGULAR))),
+                    "small UTF-16LE URL-encoded install_receipt_id must promote to Arrows SDID");
+        } finally {
+            deleteTree(privateRoot);
+        }
     }
 
     private static void testAppsFlyerNoXmlUaIsCompletedByRuntimeAgent() throws Exception {

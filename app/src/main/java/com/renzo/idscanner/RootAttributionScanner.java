@@ -1300,9 +1300,8 @@ final class RootAttributionScanner {
         }
         String utf8 = new String(bytes, StandardCharsets.UTF_8);
         if (!decodeSingularUtf16Le) return utf8;
-        String normalizedPath = normalizePath(path).toLowerCase(java.util.Locale.ROOT);
-        boolean databaseFile = normalizedPath.contains("/databases/");
-        if (!databaseFile && bytes.length <= 65536) return utf8 + rawEvidence;
+        // Decode UTF-16LE text runs for small files too. Unity games can store compact,
+        // extensionless PlayerPrefs/state payloads in files/ or no_backup/.
         String utf16Le = decodeUtf16LeTextRuns(bytes);
         return (utf16Le.isEmpty() ? utf8 : utf8 + "\n" + utf16Le) + rawEvidence;
     }
