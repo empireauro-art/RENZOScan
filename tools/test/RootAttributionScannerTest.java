@@ -781,12 +781,12 @@ public final class RootAttributionScannerTest {
 
             // Hole Collect case: SDK primary UUID stored as singular_install_id; no sdid key exists.
             write(new File(holePrefs, "pref-singular-id.xml"),
-                    "<map><string name=\\"singular_install_id\\">" + sdid + "</string></map>");
+                    "<map><string name=\"singular_install_id\">" + sdid + "</string></map>");
             // Similar integration: ordinary filename and install_id key require targeted fallback.
             write(new File(fallbackPrefs, "app_runtime.xml"),
-                    "{\\"install_id\\":\\"" + sdid + "\\"}");
+                    "{\"install_id\":\"" + sdid + "\"}");
             write(new File(gmsPrefs, "adid_settings.xml"),
-                    "<map><string name=\\"adid_key\\">" + gaid + "</string></map>");
+                    "<map><string name=\"adid_key\">" + gaid + "</string></map>");
 
             String quickCommand = RootAttributionScanner.buildCommandForPaths(
                     Arrays.asList(holePkg, fallbackPkg),
@@ -835,8 +835,8 @@ public final class RootAttributionScannerTest {
 
     private static String runFallbackWithFakeDataDir(String fallbackCommand,
                                                      String pkg, String dataDir) throws Exception {
-        String fakeDumpsys = "dumpsys(){ if [ \\"$2\\" = '" + pkg + "' ]; then "
-                + "printf 'dataDir=%s\\\\n' '" + dataDir + "'; fi; }; ";
+        String fakeDumpsys = "dumpsys(){ if [ \"$2\" = '" + pkg + "' ]; then "
+                + "printf 'dataDir=%s\\n' '" + dataDir + "'; fi; }; ";
         RootShellExecutor.Result result = RootShellExecutor.executeWithCommand(
                 new String[]{"sh", "-c", fakeDumpsys + fallbackCommand}, 12000L);
         check(!result.timedOut && result.exitCode == 0,
