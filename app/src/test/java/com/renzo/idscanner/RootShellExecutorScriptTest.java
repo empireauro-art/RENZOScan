@@ -15,7 +15,7 @@ public final class RootShellExecutorScriptTest {
         File cache = Files.createTempDirectory("renzo-stdin-gradle-test").toFile();
         try {
             RootShellExecutor.Result result = RootShellExecutor.executeScriptFileForTest(
-                    "printf 'GRADLE_SCRIPT_OK\\\\n'; printf 'stderr-ok\\\\n' >&2; exit 0",
+                    "printf 'GRADLE_SCRIPT_OK\\n'; printf 'stderr-ok\\n' >&2; exit 0",
                     cache, 3000L);
 
             assertFalse("stdin execution must not use a temporary script file", result.usedScriptFile);
@@ -39,11 +39,11 @@ public final class RootShellExecutorScriptTest {
         File cache = Files.createTempDirectory("renzo-stdin-large-gradle-test").toFile();
         try {
             StringBuilder script = new StringBuilder(256 * 1024);
-            script.append("printf 'LARGE_BEGIN\\\\n';\\n");
+            script.append("printf 'LARGE_BEGIN\\n';").append('\n');
             for (int i = 0; i < 12000; i++) {
-                script.append(": # large-stdin-line-").append(i).append('\\n');
+                script.append(": # large-stdin-line-").append(i).append('\n');
             }
-            script.append("printf 'LARGE_END\\\\n';\\n");
+            script.append("printf 'LARGE_END\\n';").append('\n');
 
             RootShellExecutor.Result result = RootShellExecutor.executeScriptFileForTest(
                     script.toString(), cache, 5000L);
