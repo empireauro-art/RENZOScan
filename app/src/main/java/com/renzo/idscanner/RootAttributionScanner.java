@@ -369,16 +369,18 @@ final class RootAttributionScanner {
             // On Android, /data/data is an alias for /data/user/0. Avoid reading the
             // same Singular files twice, which can overrun the short foreground scan.
             if (!("/data/data".equals(normalizedDataRoot)
-                    && "/data/user/0".equals(normalizedUserRoot))) {
+                    && "/data/user/0".equals(normalizedUserRoot))
+                    && !normalizedDataRoot.isEmpty()) {
                 appBases.add(normalizedDataRoot);
             }
-            appBases.add(normalizedUserRoot);
+            if (!normalizedUserRoot.isEmpty()) appBases.add(normalizedUserRoot);
         } else {
             // Preserve the established path order/behavior for AppsFlyer and Adjust.
-            appBases.add(normalizedDataRoot);
-            appBases.add(normalizedUserRoot);
+            if (!normalizedDataRoot.isEmpty()) appBases.add(normalizedDataRoot);
+            if (!normalizedUserRoot.isEmpty()) appBases.add(normalizedUserRoot);
         }
-        appBases.add(trimTrailingSlash(userDeRoot));
+        String normalizedUserDeRoot = trimTrailingSlash(userDeRoot);
+        if (!normalizedUserDeRoot.isEmpty()) appBases.add(normalizedUserDeRoot);
 
         List<String> relativeFiles = new ArrayList<>();
         if (!Provider.SINGULAR.equals(provider)) {
@@ -435,7 +437,8 @@ final class RootAttributionScanner {
                     .append("grep -qaiF 'Mozilla/5.0' \"$f\" 2>/dev/null && rf \"$f\"; done; }\n");
         }
 
-        if (!packages.isEmpty() && (!relativeFiles.isEmpty() || singularTargetQuick)) {
+        if (!packages.isEmpty() && !appBases.isEmpty()
+                && (!relativeFiles.isEmpty() || singularTargetQuick)) {
             command.append("for p in ");
             for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
             command.append("; do for b in ");
@@ -443,9 +446,12 @@ final class RootAttributionScanner {
                 if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
             }
             command.append("; do d=\"$b/$p\"; [ -d \"$d\" ] || continue; ")
-                    .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; for r in ");
-            for (String relative : relativeFiles) command.append(shellQuote(relative)).append(' ');
-            command.append("; do rf \"$d/$r\"; done; ");
+                    .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; ");
+            if (!relativeFiles.isEmpty()) {
+                command.append("for r in ");
+                for (String relative : relativeFiles) command.append(shellQuote(relative)).append(' ');
+                command.append("; do rf \"$d/$r\"; done; ");
+            }
             if (appsFlyerQuick) {
                 command.append("ua \"$d/shared_prefs\"; ")
                         .append("for f in \"$d/shared_prefs/\"*appsflyer* ")
@@ -488,16 +494,23 @@ final class RootAttributionScanner {
             command.append("done; ");
             if (singularQuick && externalAppDataRoots != null
                     && !externalAppDataRoots.isEmpty()) {
-                command.append("for b in ");
+                List<String> quickExternalRoots = new ArrayList<>();
                 for (String externalRoot : externalAppDataRoots) {
                     if (externalRoot != null && !externalRoot.trim().isEmpty()) {
-                        command.append(shellQuote(trimTrailingSlash(externalRoot))).append(' ');
+                        String normalized = trimTrailingSlash(externalRoot);
+                        if (!normalized.isEmpty()) quickExternalRoots.add(normalized);
                     }
                 }
-                command.append("; do d=\"$b/$p/files\"; ");
-                command.append("for f in \"$d/\"*singular* \"$d/\"*Singular* ")
-                        .append("\"$d/\"*sdid* \"$d/\"*SDID*; do ")
-                        .append("rs \"$f\"; done; done; ");
+                if (!quickExternalRoots.isEmpty()) {
+                    command.append("for b in ");
+                    for (String externalRoot : quickExternalRoots) {
+                        command.append(shellQuote(externalRoot)).append(' ');
+                    }
+                    command.append("; do d=\"$b/$p/files\"; ");
+                    command.append("for f in \"$d/\"*singular* \"$d/\"*Singular* ")
+                            .append("\"$d/\"*sdid* \"$d/\"*SDID*; do ")
+                            .append("rs \"$f\"; done; done; ");
+                }
             }
             command.append("done; ");
         }
@@ -521,17 +534,19 @@ final class RootAttributionScanner {
                     }
                 }
             }
-            command.append("for p in ");
-            for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
-            command.append("; do for b in ");
-            for (String base : deepBases) {
-                if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
+            if (!deepBases.isEmpty()) {
+                command.append("for p in ");
+                for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
+                command.append("; do for b in ");
+                for (String base : deepBases) {
+                    if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
+                }
+                command.append("; do d=\"$b/$p\"; [ -d \"$d\" ] || continue; ")
+                        .append("find \"$d/shared_prefs\" \"$d/files\" \"$d/no_backup\" ")
+                        .append("\"$d/databases\" \"$d/cache\" -type f -size -")
+                        .append(DEEP_FILE_LIMIT_BYTES).append("c 2>/dev/null | ")
+                        .append("while IFS= read -r f; do ed \"$f\"; done; done; done; ");
             }
-            command.append("; do d=\"$b/$p\"; [ -d \"$d\" ] || continue; ")
-                    .append("find \"$d/shared_prefs\" \"$d/files\" \"$d/no_backup\" ")
-                    .append("\"$d/databases\" \"$d/cache\" -type f -size -")
-                    .append(DEEP_FILE_LIMIT_BYTES).append("c 2>/dev/null | ")
-                    .append("while IFS= read -r f; do ed \"$f\"; done; done; done; ");
         }
 
         if (!systemFiles.isEmpty()) {
