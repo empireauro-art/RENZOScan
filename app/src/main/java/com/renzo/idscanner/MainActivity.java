@@ -1525,7 +1525,7 @@ public class MainActivity extends Activity {
                 current.icon = icon;
                 tile.icon.setImageDrawable(icon);
                 tile.icon.setAlpha(selectedItem != null && item.pkg.equals(selectedItem.pkg)
-                        || !TextUtils.isEmpty(categoryAndProvider(current)) ? 1f : 0.72f);
+                        || !candidateProviders(current).isEmpty() ? 1f : 0.78f);
             });
         }
     }
@@ -2400,7 +2400,7 @@ public class MainActivity extends Activity {
         Item item = findItem(packageName);
         if (tile == null || item == null) return;
         String providerLabel = categoryAndProvider(item);
-        boolean hasProvider = !TextUtils.isEmpty(providerLabel);
+        boolean hasProvider = !candidateProviders(item).isEmpty();
         tile.root.setBackground(selected ? selectedTileDrawable()
                 : (hasProvider ? glassDrawable(false) : inactiveTileDrawable()));
         tile.root.setElevation(dp(selected ? 9 : 1));
