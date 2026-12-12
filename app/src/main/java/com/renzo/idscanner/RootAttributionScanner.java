@@ -41,7 +41,7 @@ final class RootAttributionScanner {
             "(?i)\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b");
     private static final long SCAN_TIMEOUT_MS = 3000L;
     private static final long DEEP_SCAN_TIMEOUT_MS = 45000L;
-    private static final long SINGULAR_FALLBACK_SCAN_TIMEOUT_MS = 8000L;
+    private static final long SINGULAR_FALLBACK_SCAN_TIMEOUT_MS = 12000L;
     private static final long INSTALL_ID_SCAN_TIMEOUT_MS = 60000L;
     private static final long DEEP_FILE_LIMIT_BYTES = 4L * 1024L * 1024L;
     private static final String ROOT_MARKER = "RENZO_ROOT_OK";
@@ -301,9 +301,17 @@ final class RootAttributionScanner {
 
         boolean singularQuick = (Provider.SINGULAR.equals(provider) || "all".equals(provider))
                 && !deepScan;
+        boolean singularTargetQuick = Provider.SINGULAR.equals(provider) && !deepScan;
 
         boolean appsFlyerQuick = (Provider.APPSFLYER.equals(provider) || "all".equals(provider))
                 && !deepScan;
+        if (singularTargetQuick) {
+            command.append("rs(){ f=\"$1\"; [ -f \"$f\" ] || return; ")
+                    .append("n=$(wc -c < \"$f\" 2>/dev/null); ")
+                    .append("[ -n \"$n\" ] && [ \"$n\" -le 65536 ] 2>/dev/null || return; ")
+                    .append("rf \"$f\"; }; ");
+        }
+
         if (appsFlyerQuick) {
             command.append("ua(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
                     .append("for f in \"$root/\"*.xml; do [ -f \"$f\" ] || continue; ")
@@ -330,7 +338,13 @@ final class RootAttributionScanner {
             if (Provider.SINGULAR.equals(provider) || "all".equals(provider)) {
                 command.append("rf \"$d/shared_prefs/$p.v2.playerprefs.xml\"; ");
             }
-            if (singularQuick) {
+            if (singularTargetQuick) {
+                // Targeted Singular scans read all small app-owned stores, regardless of filename.
+                command.append("for f in \"$d/shared_prefs/\"*.xml \"$d/no_backup/\"*; do ")
+                        .append("rs \"$f\"; done; ")
+                        .append("for f in \"$d/files/\"*; do rs \"$f\"; done; ");
+            } else if (singularQuick) {
+                // Keep the existing lightweight prewarm path unchanged for the all-provider scan.
                 command.append("for f in ")
                         .append("\"$d/shared_prefs/\"*singular* ")
                         .append("\"$d/shared_prefs/\"*Singular* ")
@@ -359,10 +373,14 @@ final class RootAttributionScanner {
                         command.append(shellQuote(trimTrailingSlash(externalRoot))).append(' ');
                     }
                 }
-                command.append("; do d=\"$b/$p/files\"; ")
-                        .append("for f in \"$d/\"*singular* \"$d/\"*Singular* ")
-                        .append("\"$d/\"*sdid* \"$d/\"*SDID*; do ")
-                        .append("[ -f \"$f\" ] || continue; rf \"$f\"; done; done; ");
+                command.append("; do d=\"$b/$p/files\"; ");
+                if (singularTargetQuick) {
+                    command.append("for f in \"$d/\"*; do rs \"$f\"; done; done; ");
+                } else {
+                    command.append("for f in \"$d/\"*singular* \"$d/\"*Singular* ")
+                            .append("\"$d/\"*sdid* \"$d/\"*SDID*; do ")
+                            .append("[ -f \"$f\" ] || continue; rf \"$f\"; done; done; ");
+                }
             }
             command.append("done; ");
         }
@@ -432,7 +450,7 @@ final class RootAttributionScanner {
                 "/sdcard/Android/data", "/storage/emulated/0/Android/data", true);
     }
 
-    /** Path-injectable fallback command so its recursive grep behavior is JVM-testable. */
+    /** Reads all bounded app-owned storage only after the selected package misses the fast scan. */
     static String buildSingularFallbackCommandForPaths(List<String> packageNames,
                                                         String userDataRoot,
                                                         String dataRoot,
@@ -441,7 +459,7 @@ final class RootAttributionScanner {
                                                         String alternateExternalDataRoot,
                                                         boolean enforceRoot) {
         List<String> packages = validPackages(packageNames);
-        StringBuilder command = new StringBuilder(1100);
+        StringBuilder command = new StringBuilder(1500);
         if (enforceRoot) {
             command.append("if [ \"$(id -u 2>/dev/null)\" != 0 ]; then ")
                     .append("printf 'RENZO_ROOT_DENIED\\n'; exit 77; fi; ");
@@ -450,11 +468,15 @@ final class RootAttributionScanner {
                 .append("rf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
                 .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
                 .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
-                .append("printf '\\n").append(FILE_END).append("\\n'; }\n")
+                .append("printf '\\n").append(FILE_END).append("\\n'; }; ")
                 .append("sf(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                .append("grep -rlaiE '(sdid|singular-id|singular_id|singular_device_id|singularDeviceId)' ")
-                .append("\"$root\" 2>/dev/null | head -n 64 | ")
-                .append("while IFS= read -r f; do [ -f \"$f\" ] || continue; rf \"$f\"; done; }\n");
+                .append("find \"$root\" -type f -size -65536c 2>/dev/null | ")
+                .append("while IFS= read -r f; do rf \"$f\"; done; }; ")
+                .append("df(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
+                .append("find \"$root\" -type f -size -4194304c 2>/dev/null | ")
+                .append("while IFS= read -r f; do case \"$f\" in ")
+                .append("*.db|*.db-*|*.sqlite|*.sqlite-*|*.sqlite3|*-wal|*-shm) rf \"$f\" ;; ")
+                .append("esac; done; }; ");
 
         for (String pkg : packages) {
             command.append("printf 'RENZO_APP_DIR\\t").append(pkg).append("\\n'; ");
@@ -462,9 +484,10 @@ final class RootAttributionScanner {
                 String trimmed = trimTrailingSlash(base);
                 if (trimmed.isEmpty()) continue;
                 command.append("d=").append(shellQuote(trimmed + "/" + pkg)).append("; ");
-                for (String child : new String[]{"shared_prefs", "files", "no_backup", "databases"}) {
+                for (String child : new String[]{"shared_prefs", "files", "no_backup"}) {
                     command.append("sf \"$d/").append(child).append("\"; ");
                 }
+                command.append("df \"$d/databases\"; ");
             }
             for (String base : new String[]{externalDataRoot, alternateExternalDataRoot}) {
                 String trimmed = trimTrailingSlash(base);
@@ -1157,7 +1180,8 @@ final class RootAttributionScanner {
             String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
             String name = path.substring(path.lastIndexOf('/') + 1);
             if (!name.contains("singular")) continue;
-            String content = decodeUrlEncoded(decodeXml(entry.getValue()));
+            String content = decodeUrlEncoded(decodeXml(entry.getValue()))
+                    .replace((char) 0, ' ');
             Matcher matcher = UUID_VALUE.matcher(content);
             while (matcher.find()) {
                 String candidate = matcher.group();
@@ -1179,7 +1203,7 @@ final class RootAttributionScanner {
         for (String key : keys) {
             for (Map.Entry<String, String> entry : files.entrySet()) {
                 String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
-                String content = decodeUrlEncoded(decodeXml(entry.getValue()));
+                String content = decodeUrlEncoded(decodeXml(entry.getValue())).replace('\0', ' ');
                 if (!isSingularSearchSource(path, content)) continue;
                 if ("device_id".equals(key) && !hasExplicitSingularContext(path, content)) continue;
                 if (("i".equals(key) || "install_time".equals(key))
