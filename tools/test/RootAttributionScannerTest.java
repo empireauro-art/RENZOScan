@@ -290,11 +290,9 @@ public final class RootAttributionScannerTest {
                     new File(root, "system/settings_secure.xml").getAbsolutePath(),
                     false, Provider.SINGULAR, false,
                     Collections.singletonList(externalRoot.getAbsolutePath()));
-            check(command.contains("pref-singular-id.xml")
-                            && command.contains("singular-pref-session.xml")
-                            && command.contains("singular_install_id.xml")
+            check(command.contains("for f in \"$d/shared_prefs/\"*.xml")
                             && command.contains("$p.v2.playerprefs.xml"),
-                    "fast Singular command must retain the known SDK paths and Unity PlayerPrefs");
+                    "fast Singular command must read all SharedPreferences XML including Unity PlayerPrefs");
             check(command.contains("for f in \"$d/shared_prefs/\"*.xml")
                             && command.contains("*singular*")
                             && command.contains("*sdid*")
