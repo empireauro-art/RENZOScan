@@ -39,16 +39,29 @@ final class ScanTraceLogger {
             add("Result", "No process result returned");
             return;
         }
+        add("Execution command", result.executionCommand.isEmpty()
+                ? command : result.executionCommand);
+        add("usedScriptFile", result.usedScriptFile);
+        add("Temporary script path", result.scriptPath);
+        add("Script length", result.scriptBody == null ? "0 chars" : result.scriptBody.length() + " chars");
+        add("Script start marker", result.stdout != null
+                && result.stdout.contains("RENZO_SCRIPT_FILE_STARTED"));
         add("Elapsed", result.elapsedMs + " ms");
         add("exitCode", result.exitCode);
         add("timedOut", result.timedOut);
         add("fallbackUsed", result.fallbackUsed);
-        add("rootUID0", result.stdout != null && result.stdout.contains("RENZO_ROOT_OK"));
-        add("Root shell elapsed (includes scan work)", result.elapsedMs + " ms");
+        add("rootUID0", result.stdout != null
+                && (result.stdout.contains("RENZO_ROOT_OK")
+                || result.stdout.contains("RENZO_DIAG_ROOT_UID0")));
         add("stdoutBytes", result.stdout == null ? 0
                 : result.stdout.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
         add("stdoutMarkers", markerSummary(result.stdout));
         add("stderr", truncate(result.stderr, MAX_STDERR));
+        if (result.usedScriptFile && !result.scriptBody.isEmpty()) {
+            report.append("Script source BEGIN\\n")
+                    .append(result.scriptBody)
+                    .append("\\nScript source END\\n");
+        }
     }
 
     synchronized void candidate(String value, String path, String context, String decision) {
@@ -123,9 +136,12 @@ final class ScanTraceLogger {
                 + count(output, "RENZO_FILE_BASE64_BEGIN")
                 + count(output, "RENZO_FILE_HEX_BEGIN")
                 + count(output, "RENZO_FILE_TEXT_BEGIN");
-        return "ROOT_UID0=" + output.contains("RENZO_ROOT_OK")
+        return "ROOT_UID0=" + (output.contains("RENZO_ROOT_OK")
+                || output.contains("RENZO_DIAG_ROOT_UID0"))
+                + ", scriptStarted=" + output.contains("RENZO_SCRIPT_FILE_STARTED")
                 + ", filePayloadMarkers=" + files
-                + ", appDirectories=" + count(output, "RENZO_APP_DIR");
+                + ", appDirectories=" + count(output, "RENZO_APP_DIR")
+                + ", inventoriedFiles=" + count(output, "RENZO_DIAG_FILE");
     }
 
     private static int count(String value, String token) {

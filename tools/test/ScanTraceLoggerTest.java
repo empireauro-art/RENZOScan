@@ -6,6 +6,7 @@ public final class ScanTraceLoggerTest {
         testCommandTelemetryIncludesExitTimeoutAndStderr();
         testCandidatesAndInventoryAreIncluded();
         testOutputIsLocalAndAppendable();
+        testScriptExecutionSourceIsIncluded();
         System.out.println("ScanTraceLoggerTest: OK");
     }
 
@@ -53,6 +54,25 @@ public final class ScanTraceLoggerTest {
                 "append helper must preserve the current report");
         check(report.contains("INVENTORY") && report.contains("inventory-complete"),
                 "additional sections must append without replacing the prior trace");
+    }
+
+
+    private static void testScriptExecutionSourceIsIncluded() {
+        RootShellExecutor.Result result = new RootShellExecutor.Result(
+                "RENZO_SCRIPT_FILE_STARTED\\n", "", 0, false, false, 9L,
+                "su -c sh '/data/user/0/app/cache/renzo_scan.sh'",
+                "printf 'SCRIPT_OK\\n';", "/data/user/0/app/cache/renzo_scan.sh", true);
+        ScanTraceLogger logger = new ScanTraceLogger("pkg.test", Provider.SINGULAR, false);
+        logger.command("FAST", "long input body", result);
+        String report = logger.build();
+        check(report.contains("usedScriptFile: true"),
+                "trace must show that file-backed shell execution was used");
+        check(report.contains("su -c sh"),
+                "trace must include the actual short su invocation");
+        check(report.contains("SCRIPT_OK"),
+                "trace must preserve the executed shell script source");
+        check(report.contains("Script start marker: true"),
+                "trace must distinguish script startup from an empty shell result");
     }
 
     private static void check(boolean condition, String message) {

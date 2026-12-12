@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -192,7 +193,7 @@ final class RootAttributionScanner {
 
     static Report scan(List<String> packageNames, String onlyProvider, boolean deepScan,
                        long timeoutMs) throws IOException, InterruptedException {
-        return scanInternal(packageNames, onlyProvider, deepScan, timeoutMs, false);
+        return scanInternal(packageNames, onlyProvider, deepScan, timeoutMs, false, null);
     }
 
     /** Foreground selection path: retain full command and candidate telemetry for COPY DEBUG LOG. */
@@ -206,16 +207,31 @@ final class RootAttributionScanner {
     static Report scanWithDiagnostics(List<String> packageNames, String onlyProvider,
                                       boolean deepScan, long timeoutMs)
             throws IOException, InterruptedException {
-        return scanInternal(packageNames, onlyProvider, deepScan, timeoutMs, true);
+        return scanWithDiagnostics(packageNames, onlyProvider, deepScan, timeoutMs, null);
+    }
+
+    static Report scanWithDiagnostics(List<String> packageNames, String onlyProvider,
+                                      boolean deepScan, long timeoutMs, File scriptDirectory)
+            throws IOException, InterruptedException {
+        return scanInternal(packageNames, onlyProvider, deepScan, timeoutMs, true, scriptDirectory);
+    }
+
+    static Report scanWithDiagnostics(List<String> packageNames, String onlyProvider,
+                                      boolean deepScan, File scriptDirectory)
+            throws IOException, InterruptedException {
+        long timeout = deepScan ? DEEP_SCAN_TIMEOUT_MS
+                : (Provider.SINGULAR.equals(onlyProvider) ? 8000L : SCAN_TIMEOUT_MS);
+        return scanWithDiagnostics(packageNames, onlyProvider, deepScan, timeout, scriptDirectory);
     }
 
     private static Report scanInternal(List<String> packageNames, String onlyProvider,
-                                       boolean deepScan, long timeoutMs, boolean detailed)
+                                       boolean deepScan, long timeoutMs, boolean detailed,
+                                       File scriptDirectory)
             throws IOException, InterruptedException {
         ScanTraceLogger trace = detailed ? new ScanTraceLogger(
                 ScanTraceLogger.joinValues(validPackages(packageNames)), onlyProvider, deepScan) : null;
         String command = buildCommand(packageNames, onlyProvider, deepScan);
-        RootShellExecutor.Result result = RootShellExecutor.executeDirect(command, timeoutMs);
+        RootShellExecutor.Result result = executeRootCommand(command, scriptDirectory, timeoutMs);
         if (trace != null) trace.command("FAST / PRIMARY", command, result);
         Report primary = trace == null
                 ? parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
@@ -230,8 +246,8 @@ final class RootAttributionScanner {
                     trace.add("Missing SDID packages", ScanTraceLogger.joinValues(missingSdid));
                 }
                 String fallbackCommand = buildSingularFallbackCommand(missingSdid);
-                RootShellExecutor.Result fallbackResult = RootShellExecutor.executeDirect(
-                        fallbackCommand, SINGULAR_FALLBACK_SCAN_TIMEOUT_MS);
+                RootShellExecutor.Result fallbackResult = executeRootCommand(
+                        fallbackCommand, scriptDirectory, SINGULAR_FALLBACK_SCAN_TIMEOUT_MS);
                 if (trace != null) trace.command("SINGULAR FALLBACK", fallbackCommand, fallbackResult);
                 Report fallback = trace == null
                         ? parseOutput(fallbackResult.stdout, fallbackResult.stderr,
@@ -257,11 +273,16 @@ final class RootAttributionScanner {
 
     /** Called only by the explicit INSTALL ID card; SDID scans never request this field. */
     static Report scanInstallId(List<String> packageNames) throws IOException, InterruptedException {
+        return scanInstallId(packageNames, null);
+    }
+
+    static Report scanInstallId(List<String> packageNames, File scriptDirectory)
+            throws IOException, InterruptedException {
         ScanTraceLogger trace = new ScanTraceLogger(
                 ScanTraceLogger.joinValues(validPackages(packageNames)), Provider.SINGULAR, true);
         String command = buildCommand(packageNames, Provider.SINGULAR, true);
-        RootShellExecutor.Result result = RootShellExecutor.executeDirect(
-                command, INSTALL_ID_SCAN_TIMEOUT_MS);
+        RootShellExecutor.Result result = executeRootCommand(
+                command, scriptDirectory, INSTALL_ID_SCAN_TIMEOUT_MS);
         trace.command("DEEP INSTALL ID", command, result);
         Report parsed = parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
                 packageNames, Provider.SINGULAR, true, true, false, trace);
@@ -1127,14 +1148,21 @@ final class RootAttributionScanner {
         return null;
     }
 
+    private static RootShellExecutor.Result executeRootCommand(
+            String command, File scriptDirectory, long timeoutMs) throws InterruptedException {
+        return scriptDirectory == null
+                ? RootShellExecutor.executeDirect(command, timeoutMs)
+                : RootShellExecutor.executeScriptFile(command, scriptDirectory, timeoutMs);
+    }
+
     /** Full recursive inventory is deliberately on-demand, invoked only by COPY DEBUG LOG. */
     static String buildDiagnosticInventoryCommand(String packageName) {
-
         List<String> packages = validPackages(Collections.singletonList(packageName));
         if (packages.isEmpty()) throw new IllegalArgumentException("Invalid package name");
         String pkg = shellQuote(packages.get(0));
-        StringBuilder command = new StringBuilder(1800);
-        command.append("if [ \"$(id -u 2>/dev/null)\" != 0 ]; then ")
+        StringBuilder command = new StringBuilder(2400);
+        command.append("printf 'RENZO_DIAG_BEGIN\\n'; ")
+                .append("if [ \"$(id -u 2>/dev/null)\" != 0 ]; then ")
                 .append("printf 'RENZO_DIAG_ROOT_DENIED\\n'; exit 77; fi; ")
                 .append("printf 'RENZO_DIAG_ROOT_UID0\\n'; p=").append(pkg).append("; ")
                 .append("for spec in data_user_0 data_data data_user_de_0 sdcard_android_data; do ")
@@ -1142,42 +1170,46 @@ final class RootAttributionScanner {
                 .append("data_data) root=\"/data/data/$p\" ;; ")
                 .append("data_user_de_0) root=\"/data/user_de/0/$p\" ;; ")
                 .append("sdcard_android_data) root=\"/sdcard/Android/data/$p\" ;; esac; ")
-                .append("[ -d \"$root\" ] || { printf 'RENZO_DIAG_ROOT\\t%s\\tMISSING\\n' \"$spec\"; continue; }; ")
-                .append("find \"$root\" -type f -print 2>/dev/null | while IFS= read -r f; do ")
+                .append("if [ ! -d \"$root\" ]; then printf 'RENZO_DIAG_ROOT\\t%s\\tMISSING\\n' \"$spec\"; continue; fi; ")
+                .append("printf 'RENZO_DIAG_ROOT\\t%s\\tFOUND\\n' \"$spec\"; ")
+                .append("for section in shared_prefs databases files no_backup; do dir=\"$root/$section\"; ")
+                .append("[ -d \"$dir\" ] || continue; ")
+                .append("find \"$dir\" -maxdepth 7 -type f -print 2>/dev/null | head -n 1500 | ")
+                .append("while IFS= read -r f; do ")
                 .append("n=$(stat -c %s \"$f\" 2>/dev/null); ")
                 .append("[ -n \"$n\" ] || n=$(wc -c < \"$f\" 2>/dev/null); ")
                 .append("magic=$(dd if=\"$f\" bs=1 count=16 2>/dev/null | od -An -v -tx1 2>/dev/null | tr -d ' \\r\\n'); ")
                 .append("case \"$magic\" in 41425800*) typ='Binary ABX' ;; ")
                 .append("53514c69746520666f726d6174203300*) typ='SQLite DB' ;; *) ")
-                .append("if head -c 512 \"$f\" 2>/dev/null | grep -aEq '^[[:space:]]*(<\\?xml|<(map|preferences|resources|config)([ >]))'; ")
-                .append("then typ='Plain XML'; else typ='Binary/Other'; fi ;; esac; ")
-                .append("case \"$f\" in */shared_prefs/*) section=shared_prefs ;; ")
-                .append("*/databases/*) section=databases ;; */files/*) section=files ;; ")
-                .append("*/no_backup/*) section=no_backup ;; *) section=other ;; esac; ")
-                .append("hidden=NO; case \"$f\" in */.*/*|*/.*) hidden=YES ;; esac; ")
+                .append("case \"$f\" in *.xml) if head -c 512 \"$f\" 2>/dev/null | grep -aEq '(<\\?xml|<(map|preferences|resources|config)([ >]))'; ")
+                .append("then typ='Plain XML'; else typ='Binary/Other'; fi ;; ")
+                .append("*) typ='Binary/Other' ;; esac ;; esac; ")
+                .append("hidden=NO; case \"$f\" in */.*|*/.*/*) hidden=YES ;; esac; ")
                 .append("keys=''; tables=''; ")
-                .append("case \"$f\" in */shared_prefs/*.xml|*.xml) ")
-                .append("keys=$(grep -aoE '(name|key)=\"[^\"]+\"' \"$f\" 2>/dev/null | head -n 80 | tr '\\n' ',');; esac; ")
-                .append("case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
-                .append("if command -v sqlite3 >/dev/null 2>&1; then ")
+                .append("case \"$f\" in *.xml) keys=$(grep -aoE '(name|key)=\\\"[^\\\"]+\\\"' \"$f\" 2>/dev/null | head -n 80 | tr '\\n' ',');; esac; ")
+                .append("case \"$typ\" in 'SQLite DB') if command -v sqlite3 >/dev/null 2>&1; then ")
                 .append("tables=$(sqlite3 -readonly \"$f\" \"SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;\" 2>/dev/null | head -n 80 | tr '\\n' ','); ")
                 .append("else tables='sqlite3 unavailable; table names not queryable'; fi ;; esac; ")
                 .append("case \"$typ\" in 'Binary ABX') if [ \"$n\" -le 65536 ] 2>/dev/null; then ")
                 .append("printf 'RENZO_DIAG_ABX_BEGIN\\t%s\\n' \"$f\"; ")
                 .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
                 .append("printf '\\nRENZO_DIAG_ABX_END\\n'; fi ;; esac; ")
-                .append("skip=''; if [ \"$n\" -gt 65536 ] 2>/dev/null; then ")
-                .append("skip=' >64KB: omitted from small-file Base64 quick path'; fi; ")
+                .append("skip=''; if [ \"$n\" -gt 65536 ] 2>/dev/null; then skip=' >64KB: not Base64-transferred'; fi; ")
                 .append("printf 'RENZO_DIAG_FILE\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' ")
                 .append("\"$spec\" \"$section\" \"$hidden\" \"$f\" \"$n\" \"$typ\" \"$keys\" \"$tables$skip\"; ")
-                .append("done; done; exit 0");
+                .append("done; done; done; printf 'RENZO_DIAG_DONE\\n'; exit 0");
         return command.toString();
     }
 
     static String collectDiagnosticInventory(String packageName)
             throws IOException, InterruptedException {
+        return collectDiagnosticInventory(packageName, null);
+    }
+
+    static String collectDiagnosticInventory(String packageName, File scriptDirectory)
+            throws IOException, InterruptedException {
         String command = buildDiagnosticInventoryCommand(packageName);
-        RootShellExecutor.Result result = RootShellExecutor.executeDirect(command, 45000L);
+        RootShellExecutor.Result result = executeRootCommand(command, scriptDirectory, 30000L);
         ScanTraceLogger trace = new ScanTraceLogger(packageName, "inventory", true);
         trace.command("FULL FILE INVENTORY", command, result);
         trace.section("FULL FILE INVENTORY • PATH / SIZE / TYPE / KEYS / TABLES");

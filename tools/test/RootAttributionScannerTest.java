@@ -1687,10 +1687,13 @@ public final class RootAttributionScannerTest {
                         && command.contains("/data/user_de/0/$p")
                         && command.contains("/sdcard/Android/data/$p"),
                 "diagnostic inventory must cover all requested app storage roots");
-        check(command.contains("find \"$root\" -type f")
+        check(command.contains("find \"$dir\" -maxdepth 7 -type f")
                         && command.contains("hidden=NO")
                         && command.contains("stat -c %s"),
-                "inventory must recurse through hidden files and report exact file sizes");
+                "inventory must recurse through targeted folders, include hidden files, and report exact sizes");
+        check(command.contains("RENZO_DIAG_BEGIN")
+                        && command.contains("RENZO_DIAG_DONE"),
+                "inventory must emit start/end markers to distinguish command startup from empty results");
         check(command.contains("Binary ABX") && command.contains("SQLite DB")
                         && command.contains("Plain XML") && command.contains("Binary/Other"),
                 "inventory must distinguish the required file formats");

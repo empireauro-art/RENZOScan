@@ -11,6 +11,8 @@ public final class RootShellExecutorTest {
         testStderrIsCapturedSeparately();
         testTimeoutIsReported();
         testCancellationKillsTheShellProcess();
+        testScriptFileSuCommandIsShortAndQuoted();
+        testScriptFileRunnerExecutesAndCleansUp();
         System.out.println("RootShellExecutorTest: OK");
     }
 
@@ -92,6 +94,51 @@ public final class RootShellExecutorTest {
         } finally {
             Files.deleteIfExists(pidFile.toPath());
         }
+    }
+
+
+    private static void testScriptFileSuCommandIsShortAndQuoted() throws Exception {
+        File folder = Files.createTempDirectory("renzo cache with spaces").toFile();
+        File script = new File(folder, "scan script.sh");
+        String[] command = RootShellExecutor.buildScriptFileSuCommand(script);
+        check(command.length == 3 && "su".equals(command[0]) && "-c".equals(command[1]),
+                "production script mode must invoke only su -c plus one short shell argument");
+        check(command[2].startsWith("sh '") && command[2].endsWith("'"),
+                "script path must be shell-quoted inside sh <path>");
+        check(command[2].length() < 180,
+                "script mode su command must remain short regardless of script source length");
+        deleteTree(folder);
+    }
+
+    private static void testScriptFileRunnerExecutesAndCleansUp() throws Exception {
+        File folder = Files.createTempDirectory("renzo-script-runner").toFile();
+        try {
+            String script = "printf 'SCRIPT_BODY_OK\\n'; printf 'script stderr fixture\\n' >&2; exit 0";
+            RootShellExecutor.Result result = RootShellExecutor.executeScriptFileForTest(
+                    script, folder, 3000L);
+            check(result.usedScriptFile, "script runner must report that a file was used");
+            check(result.scriptBody.contains("SCRIPT_BODY_OK"),
+                    "the executed script source must remain available in diagnostics");
+            check(result.executionCommand.startsWith("sh "),
+                    "the test runner should invoke the script through sh <path>");
+            check(result.stdout.contains("RENZO_SCRIPT_FILE_STARTED")
+                            && result.stdout.contains("SCRIPT_BODY_OK"),
+                    "the file script must emit its start marker and execute its body");
+            check(result.stderr.contains("script stderr fixture"),
+                    "stderr from the script file must be captured");
+            check(result.exitCode == 0 && !result.timedOut,
+                    "script-file execution must preserve the shell exit code");
+            check(!new File(result.scriptPath).exists(),
+                    "temporary script must be removed after process completion");
+        } finally {
+            deleteTree(folder);
+        }
+    }
+
+    private static void deleteTree(File file) {
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) deleteTree(child);
+        Files.deleteIfExists(file.toPath());
     }
 
     private static void check(boolean condition, String message) {

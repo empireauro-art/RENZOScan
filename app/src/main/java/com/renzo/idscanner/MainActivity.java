@@ -1,6 +1,7 @@
 package com.renzo.idscanner;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.animation.ValueAnimator;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -28,6 +29,7 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.ImageView;
@@ -105,6 +107,37 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final class SessionLogEntry {
+        final String id;
+        final String appName;
+        final String packageName;
+        volatile String provider;
+        final String createdAt;
+        final long startedNanos;
+        volatile String status;
+        volatile String summary;
+        volatile String report;
+        volatile long elapsedMs;
+        volatile boolean inventoryLoading;
+        volatile boolean inventoryLoaded;
+
+        SessionLogEntry(String appName, String packageName, String provider,
+                        String status, String summary, String report) {
+            this.id = packageName + "#" + System.nanoTime();
+            this.appName = appName == null ? packageName : appName;
+            this.packageName = packageName;
+            this.provider = provider == null ? "unknown" : provider;
+            this.status = status == null ? "RUNNING" : status;
+            this.summary = summary == null ? "" : summary;
+            this.report = report == null ? "" : report;
+            this.createdAt = new java.text.SimpleDateFormat(
+                    "HH:mm:ss", java.util.Locale.US).format(new java.util.Date());
+            this.startedNanos = System.nanoTime();
+            this.inventoryLoaded = this.report.contains("ON-DEMAND FULL FILE INVENTORY")
+                    || this.report.contains("FILE INVENTORY • PATH");
+        }
+    }
+
     private static final class MetricCard {
         final LinearLayout root;
         final TextView heading;
@@ -121,6 +154,8 @@ public class MainActivity extends Activity {
     private final ExecutorService appListWorker = Executors.newSingleThreadExecutor();
     // Serialize extraction; each new tap supersedes stale queued selection results.
     private final ExecutorService selectionWorker = Executors.newSingleThreadExecutor();
+    // Full package inventories are serialized to avoid overlapping long root file walks.
+    private final ExecutorService diagnosticInventoryWorker = Executors.newSingleThreadExecutor();
     // Root pre-warming runs silently and serially; a foreground selection cancels it immediately.
     private final ExecutorService bgPrewarmExecutor = Executors.newSingleThreadExecutor();
     // Two independent DEX readers classify APKs concurrently without blocking root extraction.
@@ -156,6 +191,15 @@ public class MainActivity extends Activity {
     private TextView statusBrand;
     private TextView updateAppsButton;
     private TextView checkRootButton;
+    private TextView logsButton;
+    private Dialog liveLogsDialog;
+    private LinearLayout liveLogsRows;
+    private TextView liveLogsDetails;
+    private TextView liveLogsCount;
+    private String selectedSessionLogId;
+    private final List<SessionLogEntry> sessionLogs =
+            Collections.synchronizedList(new ArrayList<>());
+    private volatile SessionLogEntry activeSessionLogEntry;
     private TextView debugLogButton;
     private TextView selectedAppText;
     private LinearLayout providerSelectorRow;
@@ -990,6 +1034,23 @@ public class MainActivity extends Activity {
         updateAppsButton.setClickable(true);
         updateAppsButton.setFocusable(true);
         updateAppsButton.setOnClickListener(v -> refreshInstalledApps());
+        logsButton = new TextView(this);
+        logsButton.setText("LOGS 0");
+        logsButton.setTextColor(0xFFE5C158);
+        logsButton.setTextSize(9.5f);
+        logsButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        logsButton.setGravity(Gravity.CENTER);
+        logsButton.setPadding(dp(8), 0, dp(8), 0);
+        logsButton.setBackground(glassDrawable(false));
+        logsButton.setElevation(dp(2));
+        logsButton.setClickable(true);
+        logsButton.setFocusable(true);
+        logsButton.setOnClickListener(v -> openLiveLogs());
+        LinearLayout.LayoutParams logsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+        logsLp.leftMargin = dp(6);
+        row.addView(logsButton, logsLp);
+        updateLogsButtonCount();
         View rowSpacer = new View(this);
         row.addView(rowSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
         appCount = new TextView(this);
@@ -1605,9 +1666,15 @@ public class MainActivity extends Activity {
         Future<?> previousTask = activeSelectionTask;
         if (previousTask != null) previousTask.cancel(true);
         activeSelectionTask = null;
+        SessionLogEntry previousLog = activeSessionLogEntry;
+        if (previousLog != null && "RUNNING".equals(previousLog.status)) {
+            finishSessionLog(previousLog, "CANCELLED",
+                    "A newer app selection superseded this scan.", previousLog.report);
+        }
 
         final String packageName = item.pkg;
         if (!item.scanComplete) cancelSdkScanForPackage(packageName);
+        final long scanStartedNanos = System.nanoTime();
         lastDebugLog = ScanTraceLogger.selectionHeader(item.label, packageName,
                 Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, item.detectedProviders,
                 selectedProvider, state.getBoolean(ROOT_VERIFIED, false));
@@ -1618,6 +1685,9 @@ public class MainActivity extends Activity {
         final String providerForRootScan = selectedProvider;
         final boolean dexAlreadyScanned = item.scanComplete;
         final List<String> cachedDetection = new ArrayList<>(item.detectedProviders);
+        final SessionLogEntry sessionEntry = beginSessionLog(item.label, packageName,
+                providerForRootScan, "DEX scan started; root extraction pending.", lastDebugLog);
+        activeSessionLogEntry = sessionEntry;
 
         activeSelectionTask = selectionWorker.submit(() -> {
             if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
@@ -1752,6 +1822,22 @@ public class MainActivity extends Activity {
                             ? ScanStatus.COMPLETED : ScanStatus.FAILED);
                 }
                 renderSecondaryProviderAction();
+                String operationProvider = selectedProvider == null
+                        ? providerForRootScan : selectedProvider;
+                boolean operationSucceeded = Provider.ADJUST.equals(operationProvider)
+                        ? SingularValueValidator.isValidGaid(gaidValue)
+                        : rootSucceededResult && selectedHasData
+                        && !lastRootDiagnostic.contains("TIME LIMIT")
+                        && !lastRootDiagnostic.contains("SHELL EXIT");
+                String operationSummary = !rootWasVerified
+                        ? "FAILED: root access has not been verified."
+                        : sessionValueSummary(
+                        operationProvider, packageName, selectedRecord, operationSucceeded);
+                sessionEntry.provider = operationProvider == null ? "unknown" : operationProvider;
+                finishSessionLog(sessionEntry,
+                        operationSucceeded ? "SUCCESS" : "FAILED",
+                        operationSummary, lastDebugLog,
+                        Math.max(0L, (System.nanoTime() - scanStartedNanos) / 1_000_000L));
                 resumeBackgroundPrewarm();
             });
         });
@@ -2004,11 +2090,12 @@ public class MainActivity extends Activity {
                                       boolean extractInstallId) {
         try {
             RootAttributionScanner.Report report = extractInstallId
-                    ? RootAttributionScanner.scanInstallId(packages)
+                    ? RootAttributionScanner.scanInstallId(packages, getCacheDir())
                     : timeoutMs > 0
                     ? RootAttributionScanner.scanWithDiagnostics(
-                    packages, onlyProvider, deepScan, timeoutMs)
-                    : RootAttributionScanner.scanWithDiagnostics(packages, onlyProvider, deepScan);
+                    packages, onlyProvider, deepScan, timeoutMs, getCacheDir())
+                    : RootAttributionScanner.scanWithDiagnostics(
+                    packages, onlyProvider, deepScan, getCacheDir());
             String diagnosticPackage = packages == null || packages.isEmpty() ? "" : packages.get(0);
             Item diagnosticItem = findInList(loaded, diagnosticPackage);
             if (diagnosticItem == null || TextUtils.isEmpty(diagnosticItem.label)) {
@@ -2110,9 +2197,19 @@ public class MainActivity extends Activity {
         final Item target = selectedItem;
         final String packageName = target.pkg;
         final long requestId = ++selectionGeneration;
+        final long installScanStarted = System.nanoTime();
         pauseBackgroundPrewarm();
         Future<?> previousTask = activeSelectionTask;
         if (previousTask != null) previousTask.cancel(true);
+        SessionLogEntry previousLog = activeSessionLogEntry;
+        if (previousLog != null && "RUNNING".equals(previousLog.status)) {
+            finishSessionLog(previousLog, "CANCELLED",
+                    "Install-ID request superseded by a new scan.", previousLog.report);
+        }
+        final SessionLogEntry installEntry = beginSessionLog(
+                target.label, packageName, Provider.SINGULAR,
+                "Extracting Singular Install ID.", lastDebugLog);
+        activeSessionLogEntry = installEntry;
 
         setScanStatus(ScanStatus.SCANNING);
         singularInstallValue.setText(ScanStatus.SCANNING);
@@ -2142,9 +2239,15 @@ public class MainActivity extends Activity {
                 } else {
                     singularInstallValue.setText(installId);
                 }
-                setScanStatus(!TextUtils.isEmpty(installId)
-                        ? ScanStatus.COMPLETED : ScanStatus.FAILED);
+                boolean installFound = !TextUtils.isEmpty(installId);
+                setScanStatus(installFound ? ScanStatus.COMPLETED : ScanStatus.FAILED);
                 updateTileVisuals();
+                finishSessionLog(installEntry, installFound ? "SUCCESS" : "FAILED",
+                        installFound ? "Singular INSTALL_ID: " + installId
+                                : (completed ? "SDK did not expose an Install ID."
+                                : "FAILED: " + lastRootDiagnostic),
+                        lastDebugLog, Math.max(0L,
+                        (System.nanoTime() - installScanStarted) / 1_000_000L));
                 resumeBackgroundPrewarm();
             });
         });
@@ -2338,6 +2441,7 @@ public class MainActivity extends Activity {
 
     private void showSelectedAppOrScan(Item item, long requestId) {
         if (item == null) return;
+        final long operationStartedNanos = System.nanoTime();
         lastDebugLog = ScanTraceLogger.selectionHeader(item.label, item.pkg,
                 Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, item.detectedProviders,
                 selectedProvider, state.getBoolean(ROOT_VERIFIED, false));
@@ -2349,8 +2453,13 @@ public class MainActivity extends Activity {
             // Adjust exposes the device GAID already fetched by Play Services/root preflight.
             renderSelection();
             updateTileVisuals();
-            setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
-                    ? ScanStatus.COMPLETED : ScanStatus.READY);
+            boolean adjustReady = SingularValueValidator.isValidGaid(gaidValue);
+            setScanStatus(adjustReady ? ScanStatus.COMPLETED : ScanStatus.READY);
+            addCompletedSessionLog(item.label, item.pkg, Provider.ADJUST,
+                    adjustReady ? "SUCCESS" : "FAILED",
+                    adjustReady ? "GAID: " + gaidValue : "GAID unavailable on this device.",
+                    lastDebugLog, Math.max(0L,
+                    (System.nanoTime() - operationStartedNanos) / 1_000_000L));
             resumeBackgroundPrewarm();
             return;
         }
@@ -2363,6 +2472,12 @@ public class MainActivity extends Activity {
             renderSelection();
             updateTileVisuals();
             setScanStatus(ScanStatus.COMPLETED);
+            String cachedProvider = selectedProvider;
+            addCompletedSessionLog(item.label, item.pkg, cachedProvider, "SUCCESS",
+                    sessionValueSummary(cachedProvider, item.pkg,
+                            store.get(item.pkg, cachedProvider), true),
+                    lastDebugLog, Math.max(0L,
+                    (System.nanoTime() - operationStartedNanos) / 1_000_000L));
             resumeBackgroundPrewarm();
             return;
         }
@@ -2649,10 +2764,495 @@ public class MainActivity extends Activity {
                 "Full export is not ready. Check that the required identifiers are available.");
     }
 
+    private SessionLogEntry beginSessionLog(String appName, String packageName,
+                                             String provider, String summary, String report) {
+        SessionLogEntry entry = new SessionLogEntry(
+                appName, packageName, provider, "RUNNING", summary, report);
+        synchronized (sessionLogs) {
+            sessionLogs.add(entry);
+            selectedSessionLogId = entry.id;
+        }
+        updateLogsButtonCount();
+        persistDebugLogSnapshot(report);
+        return entry;
+    }
+
+    private void addCompletedSessionLog(String appName, String packageName, String provider,
+                                        String status, String summary, String report,
+                                        long elapsedMs) {
+        SessionLogEntry entry = new SessionLogEntry(
+                appName, packageName, provider, status, summary, report);
+        entry.elapsedMs = Math.max(0L, elapsedMs);
+        synchronized (sessionLogs) {
+            sessionLogs.add(entry);
+            selectedSessionLogId = entry.id;
+        }
+        updateLogsButtonCount();
+        persistDebugLogSnapshot(report);
+    }
+
+    private void finishSessionLog(SessionLogEntry entry, String status,
+                                  String summary, String report) {
+        long elapsed = entry == null ? 0L
+                : Math.max(0L, (System.nanoTime() - entry.startedNanos) / 1_000_000L);
+        finishSessionLog(entry, status, summary, report, elapsed);
+    }
+
+    private boolean isSessionLogPresent(SessionLogEntry target) {
+        if (target == null) return false;
+        synchronized (sessionLogs) {
+            for (SessionLogEntry entry : sessionLogs) {
+                if (entry == target) return true;
+            }
+        }
+        return false;
+    }
+
+    private void finishSessionLog(SessionLogEntry entry, String status, String summary,
+                                  String report, long elapsedMs) {
+        if (entry == null || !isSessionLogPresent(entry)) return;
+        entry.status = status == null ? "FAILED" : status;
+        entry.summary = summary == null ? "" : summary;
+        entry.report = report == null ? "" : report;
+        entry.elapsedMs = Math.max(0L, elapsedMs);
+        if (!"RUNNING".equals(entry.status) && activeSessionLogEntry == entry) {
+            activeSessionLogEntry = null;
+        }
+        updateLogsButtonCount();
+        persistDebugLogSnapshot(entry.report);
+    }
+
+    private String sessionValueSummary(String provider, String packageName,
+                                       String record, boolean success) {
+        if (Provider.ADJUST.equals(provider)) {
+            return SingularValueValidator.isValidGaid(gaidValue)
+                    ? "GAID: " + gaidValue : "FAILED: device GAID unavailable";
+        }
+        if (Provider.APPSFLYER.equals(provider)) {
+            String exported = SelectionExport.build(gaidValue, record);
+            return !TextUtils.isEmpty(exported) ? "AppsFlyer FULL EXPORT: " + exported
+                    : (success ? "AppsFlyer data read; full export is incomplete."
+                    : "FAILED: " + lastRootDiagnostic);
+        }
+        if (Provider.SINGULAR.equals(provider)) {
+            String sdid = SelectionExport.singularSdid(record);
+            String installId = SelectionExport.singularInstallId(record);
+            String gaid = SelectionExport.singularGaid(record);
+            if (!TextUtils.isEmpty(sdid) || !TextUtils.isEmpty(installId)) {
+                return "GAID: " + safeLogValue(gaidValue != null ? gaidValue : gaid)
+                        + " | SDID: " + safeLogValue(sdid)
+                        + " | INSTALL_ID: " + safeLogValue(installId);
+            }
+            return "FAILED: " + (TextUtils.isEmpty(lastRootDiagnostic)
+                    ? "No Singular identifier extracted" : lastRootDiagnostic);
+        }
+        return success ? "Scan completed; no selected provider value." :
+                "FAILED: " + safeLogValue(lastRootDiagnostic);
+    }
+
+    private static String safeLogValue(String value) {
+        return TextUtils.isEmpty(value) ? "NOT AVAILABLE" : value;
+    }
+
+    private void updateLogsButtonCount() {
+        runOnUiThread(() -> {
+            if (logsButton == null) return;
+            int count;
+            synchronized (sessionLogs) { count = sessionLogs.size(); }
+            logsButton.setText("LOGS " + count);
+            if (liveLogsDialog != null && liveLogsDialog.isShowing()) {
+                refreshLiveLogsDialog();
+            }
+        });
+    }
+
+    private String buildAllSessionLogs() {
+        StringBuilder all = new StringBuilder(4096);
+        all.append("RENZOSCAN • LIVE SESSION LOGS\\n")
+                .append("Session entries: ");
+        synchronized (sessionLogs) { all.append(sessionLogs.size()); }
+        all.append("\\nGenerated: ").append(new java.util.Date()).append("\\n");
+        synchronized (sessionLogs) {
+            for (int i = 0; i < sessionLogs.size(); i++) {
+                SessionLogEntry entry = sessionLogs.get(i);
+                all.append("\\n")
+                        .append("==================================================\\n")
+                        .append("#").append(i + 1).append(" • ")
+                        .append(entry.appName).append(" [").append(entry.status).append("]\\n")
+                        .append("Package: ").append(entry.packageName).append("\\n")
+                        .append("Provider: ").append(entry.provider).append("\\n")
+                        .append("Time: ").append(entry.createdAt).append("\\n")
+                        .append("Duration: ").append(entry.elapsedMs).append(" ms\\n")
+                        .append("Summary: ").append(entry.summary).append("\\n")
+                        .append(entry.report == null ? "" : entry.report).append("\\n");
+            }
+        }
+        return all.toString();
+    }
+
+    private void openLiveLogs() {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(12), dp(12), dp(12), dp(12));
+        GradientDrawable surface = new GradientDrawable();
+        surface.setColor(0xFF08090B);
+        surface.setCornerRadius(dp(18));
+        surface.setStroke(dp(1), 0xFF80652D);
+        root.setBackground(surface);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+
+        LinearLayout heading = new LinearLayout(this);
+        heading.setOrientation(LinearLayout.VERTICAL);
+        heading.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView title = new TextView(this);
+        title.setText("RENZO • LIVE LOGS");
+        title.setTextColor(0xFFE5C158);
+        title.setTextSize(15f);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        heading.addView(title);
+
+        liveLogsCount = new TextView(this);
+        liveLogsCount.setTextColor(MUTED);
+        liveLogsCount.setTextSize(9f);
+        liveLogsCount.setText("SESSION OPERATIONS");
+        heading.addView(liveLogsCount);
+        header.addView(heading);
+
+        TextView close = new TextView(this);
+        close.setText("✕");
+        close.setTextColor(WHITE);
+        close.setTextSize(16f);
+        close.setGravity(Gravity.CENTER);
+        close.setBackground(glassDrawable(false));
+        close.setPadding(dp(12), dp(7), dp(12), dp(7));
+        close.setOnClickListener(v -> dialog.dismiss());
+        header.addView(close);
+        root.addView(header);
+
+        TextView listCaption = new TextView(this);
+        listCaption.setText("SESSION OPERATIONS");
+        listCaption.setTextColor(0xFFE0BD4F);
+        listCaption.setTextSize(9f);
+        listCaption.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        listCaption.setPadding(dp(2), dp(9), 0, dp(4));
+        root.addView(listCaption);
+
+        ScrollView listScroll = new ScrollView(this);
+        listScroll.setFillViewport(true);
+        liveLogsRows = new LinearLayout(this);
+        liveLogsRows.setOrientation(LinearLayout.VERTICAL);
+        listScroll.addView(liveLogsRows, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(155));
+        root.addView(listScroll, listLp);
+
+        TextView detailCaption = new TextView(this);
+        detailCaption.setText("SELECTED DIAGNOSTIC REPORT");
+        detailCaption.setTextColor(0xFFE0BD4F);
+        detailCaption.setTextSize(9f);
+        detailCaption.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        detailCaption.setPadding(dp(2), dp(9), 0, dp(4));
+        root.addView(detailCaption);
+
+        ScrollView detailScroll = new ScrollView(this);
+        detailScroll.setFillViewport(true);
+        liveLogsDetails = new TextView(this);
+        liveLogsDetails.setTextColor(0xFFE1E4E8);
+        liveLogsDetails.setTextSize(9f);
+        liveLogsDetails.setTypeface(Typeface.MONOSPACE);
+        liveLogsDetails.setTextIsSelectable(true);
+        liveLogsDetails.setPadding(dp(9), dp(9), dp(9), dp(9));
+        liveLogsDetails.setBackground(glassDrawable(false));
+        detailScroll.addView(liveLogsDetails, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(detailScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER);
+        actions.setPadding(0, dp(9), 0, 0);
+        actions.addView(createLogActionButton("COPY ALL LOGS",
+                this::copyAllSessionLogs), new LinearLayout.LayoutParams(0, dp(40), 1f));
+        actions.addView(createLogActionButton("COPY SELECTED",
+                this::copySelectedSessionLog), new LinearLayout.LayoutParams(0, dp(40), 1f));
+        actions.addView(createLogActionButton("CLEAR LOGS",
+                this::clearSessionLogs), new LinearLayout.LayoutParams(0, dp(40), 1f));
+        root.addView(actions);
+
+        dialog.setContentView(root);
+        dialog.setCanceledOnTouchOutside(true);
+        dialog.setOnDismissListener(ignored -> {
+            if (liveLogsDialog == dialog) {
+                liveLogsDialog = null;
+                liveLogsRows = null;
+                liveLogsDetails = null;
+                liveLogsCount = null;
+            }
+        });
+        liveLogsDialog = dialog;
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            dialog.getWindow().setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        }
+        synchronized (sessionLogs) {
+            if (selectedSessionLogId == null && !sessionLogs.isEmpty()) {
+                selectedSessionLogId = sessionLogs.get(sessionLogs.size() - 1).id;
+            }
+        }
+        refreshLiveLogsDialog();
+        SessionLogEntry selected = findSelectedSessionLog();
+        if (selected != null) loadSessionInventoryIfNeeded(selected);
+    }
+
+    private TextView createLogActionButton(String label, Runnable action) {
+        TextView button = new TextView(this);
+        button.setText(label);
+        button.setTextColor(0xFFE5C158);
+        button.setTextSize(8f);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(2), 0, dp(2), 0);
+        button.setBackground(glassDrawable(false));
+        button.setOnClickListener(v -> action.run());
+        return button;
+    }
+
+    private void refreshLiveLogsDialog() {
+        if (liveLogsDialog == null || !liveLogsDialog.isShowing()
+                || liveLogsRows == null || liveLogsDetails == null) return;
+        List<SessionLogEntry> snapshot;
+        synchronized (sessionLogs) { snapshot = new ArrayList<>(sessionLogs); }
+        if (liveLogsCount != null) {
+            liveLogsCount.setText(snapshot.size() + " OPERATIONS • SESSION ONLY");
+        }
+        liveLogsRows.removeAllViews();
+        if (snapshot.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("No operations recorded in this session yet.");
+            empty.setTextColor(MUTED);
+            empty.setTextSize(10f);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, dp(18), 0, dp(18));
+            liveLogsRows.addView(empty);
+            liveLogsDetails.setText("Select an app to start a diagnostic session.");
+            return;
+        }
+        for (SessionLogEntry entry : snapshot) {
+            TextView row = new TextView(this);
+            String stateText = entry.status == null ? "UNKNOWN" : entry.status;
+            row.setText(entry.appName + "  •  " + stateText + "\\n"
+                    + entry.provider.toUpperCase(java.util.Locale.US)
+                    + "  •  " + entry.elapsedMs + " ms  •  " + entry.createdAt);
+            row.setTextColor("SUCCESS".equals(entry.status) ? 0xFF70D6A4
+                    : ("RUNNING".equals(entry.status) ? 0xFFF5D061 : 0xFFE48B8B));
+            row.setTextSize(9f);
+            row.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            row.setPadding(dp(9), dp(7), dp(9), dp(7));
+            row.setBackground(entry.id.equals(selectedSessionLogId)
+                    ? glassDrawable(true) : glassDrawable(false));
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowLp.bottomMargin = dp(4);
+            liveLogsRows.addView(row, rowLp);
+            row.setOnClickListener(v -> {
+                selectedSessionLogId = entry.id;
+                refreshLiveLogsDialog();
+                loadSessionInventoryIfNeeded(entry);
+            });
+        }
+        SessionLogEntry selected = findSelectedSessionLog();
+        if (selected == null) selected = snapshot.get(snapshot.size() - 1);
+        if (selected.inventoryLoading) {
+            liveLogsDetails.setText(selected.report + "\\n[Collecting selected package file inventory…]");
+        } else {
+            String header = selected.appName + " [" + selected.status + "]\\n"
+                    + "Package: " + selected.packageName + "\\n"
+                    + "Provider: " + selected.provider + "\\n"
+                    + "Elapsed: " + selected.elapsedMs + " ms\\n"
+                    + "Result: " + selected.summary + "\\n\\n";
+            liveLogsDetails.setText(header + selected.report);
+        }
+        if (!selected.inventoryLoaded && !selected.inventoryLoading
+                && !"RUNNING".equals(selected.status)) {
+            loadSessionInventoryIfNeeded(selected);
+        }
+    }
+
+    private SessionLogEntry findSelectedSessionLog() {
+        synchronized (sessionLogs) {
+            for (int i = sessionLogs.size() - 1; i >= 0; i--) {
+                SessionLogEntry entry = sessionLogs.get(i);
+                if (entry.id.equals(selectedSessionLogId)) return entry;
+            }
+        }
+        return null;
+    }
+
+    private void loadSessionInventoryIfNeeded(SessionLogEntry entry) {
+        if (entry == null || entry.inventoryLoaded || entry.inventoryLoading
+                || "RUNNING".equals(entry.status)) return;
+        entry.inventoryLoading = true;
+        refreshLiveLogsDialog();
+        diagnosticInventoryWorker.submit(() -> {
+            String inventory;
+            try {
+                inventory = RootAttributionScanner.collectDiagnosticInventory(
+                        entry.packageName, getCacheDir());
+            } catch (Exception error) {
+                inventory = "Inventory collection failed: " + error.getClass().getSimpleName()
+                        + ": " + error.getMessage();
+            }
+            if (!isSessionLogPresent(entry)) {
+                entry.inventoryLoading = false;
+                return;
+            }
+            entry.report = ScanTraceLogger.append(entry.report,
+                    "ON-DEMAND FULL FILE INVENTORY", inventory);
+            entry.inventoryLoaded = true;
+            entry.inventoryLoading = false;
+            persistDebugLogSnapshot(entry.report);
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) refreshLiveLogsDialog();
+            });
+        });
+    }
+
+    private void copyAllSessionLogs() {
+        List<SessionLogEntry> snapshot;
+        synchronized (sessionLogs) { snapshot = new ArrayList<>(sessionLogs); }
+        if (snapshot.isEmpty()) {
+            Toast.makeText(this, "No session logs to copy", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean needsInventory = false;
+        for (SessionLogEntry entry : snapshot) {
+            if (!entry.inventoryLoaded && !"RUNNING".equals(entry.status)) {
+                needsInventory = true;
+                break;
+            }
+        }
+        if (!needsInventory) {
+            copySessionText("RENZOScan • All Logs",
+                    buildAllSessionLogs(), "All session logs copied!");
+            return;
+        }
+        Toast.makeText(this, "Collecting missing inventories for the session…",
+                Toast.LENGTH_SHORT).show();
+        diagnosticInventoryWorker.submit(() -> {
+            for (SessionLogEntry entry : snapshot) {
+                if (!isSessionLogPresent(entry) || entry.inventoryLoaded
+                        || "RUNNING".equals(entry.status)) continue;
+                if (entry.inventoryLoading) {
+                    long deadline = System.currentTimeMillis() + 30000L;
+                    while (entry.inventoryLoading && System.currentTimeMillis() < deadline) {
+                        try { Thread.sleep(100L); }
+                        catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
+                    if (entry.inventoryLoaded || !isSessionLogPresent(entry)
+                            || entry.inventoryLoading) continue;
+                }
+                entry.inventoryLoading = true;
+                String inventory;
+                try {
+                    inventory = RootAttributionScanner.collectDiagnosticInventory(
+                            entry.packageName, getCacheDir());
+                } catch (Exception error) {
+                    inventory = "Inventory collection failed: "
+                            + error.getClass().getSimpleName() + ": " + error.getMessage();
+                }
+                if (!isSessionLogPresent(entry)) continue;
+                entry.report = ScanTraceLogger.append(entry.report,
+                        "ON-DEMAND FULL FILE INVENTORY", inventory);
+                entry.inventoryLoaded = true;
+                entry.inventoryLoading = false;
+                persistDebugLogSnapshot(entry.report);
+            }
+            String all = buildAllSessionLogs();
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    copySessionText("RENZOScan • All Logs", all,
+                            "All session logs copied!");
+                    refreshLiveLogsDialog();
+                }
+            });
+        });
+    }
+
+    private void copySelectedSessionLog() {
+        SessionLogEntry selected = findSelectedSessionLog();
+        if (selected == null) {
+            Toast.makeText(this, "Select a log entry first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String report = selected.appName + " [" + selected.status + "]\\n"
+                + "Package: " + selected.packageName + "\\n"
+                + "Provider: " + selected.provider + "\\n"
+                + "Elapsed: " + selected.elapsedMs + " ms\\n"
+                + "Result: " + selected.summary + "\\n\\n"
+                + selected.report;
+        if (selected.inventoryLoading) {
+            Toast.makeText(this, "Inventory is still being collected", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        copySessionText("RENZOScan • Selected Log", report, "Selected log copied!");
+    }
+
+    private void copySessionText(String label, String value, String toast) {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard == null) {
+            Toast.makeText(this, "Clipboard unavailable", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, value));
+        Toast.makeText(this, toast, Toast.LENGTH_SHORT).show();
+    }
+
+    private void clearSessionLogs() {
+        Future<?> running = activeSelectionTask;
+        if (running != null) running.cancel(true);
+        activeSelectionTask = null;
+        ++selectionGeneration;
+        synchronized (sessionLogs) { sessionLogs.clear(); }
+        selectedSessionLogId = null;
+        activeSessionLogEntry = null;
+        lastDebugLog = "";
+        synchronized (debugLogWriteLock) {
+            ++debugLogWriteGeneration;
+            try {
+                File directory = getExternalFilesDir("diagnostics");
+                File file = directory == null ? null : new File(directory, "RENZOScan_last_log.txt");
+                if (file != null && file.exists()) file.delete();
+            } catch (SecurityException ignored) { }
+        }
+        updateLogsButtonCount();
+        refreshLiveLogsDialog();
+        Toast.makeText(this, "Session logs cleared", Toast.LENGTH_SHORT).show();
+    }
+
     private void persistDebugLogSnapshot(String report) {
         if (TextUtils.isEmpty(report)) return;
         final long generation = ++debugLogWriteGeneration;
         workers.submit(() -> {
+            String fileContents;
+            synchronized (sessionLogs) {
+                if (sessionLogs.isEmpty()) return;
+                fileContents = buildAllSessionLogs();
+            }
             synchronized (debugLogWriteLock) {
                 if (generation != debugLogWriteGeneration) return;
                 try {
@@ -2660,7 +3260,7 @@ public class MainActivity extends Activity {
                     if (directory == null || (!directory.isDirectory() && !directory.mkdirs())) return;
                     File target = new File(directory, "RENZOScan_last_log.txt");
                     try (FileOutputStream output = new FileOutputStream(target, false)) {
-                        output.write(report.getBytes(StandardCharsets.UTF_8));
+                        output.write(fileContents.getBytes(StandardCharsets.UTF_8));
                         output.flush();
                     }
                 } catch (IOException | SecurityException ignored) {
@@ -2668,6 +3268,30 @@ public class MainActivity extends Activity {
                 }
             }
         });
+    }
+
+    private void updateLatestSessionLogReport(String packageName, String report) {
+        boolean updated = false;
+        synchronized (sessionLogs) {
+            for (int i = sessionLogs.size() - 1; i >= 0; i--) {
+                SessionLogEntry entry = sessionLogs.get(i);
+                if (!entry.packageName.equals(packageName)) continue;
+                entry.report = report;
+                entry.inventoryLoaded = true;
+                selectedSessionLogId = entry.id;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            Item item = findItem(packageName);
+            addCompletedSessionLog(item == null ? packageName : item.label,
+                    packageName, selectedProvider, "INFO",
+                    "Manual diagnostic inventory exported.", report, 0L);
+        } else {
+            persistDebugLogSnapshot(report);
+            updateLogsButtonCount();
+        }
     }
 
     private void copyDebugLog() {
@@ -2684,10 +3308,10 @@ public class MainActivity extends Activity {
                 selectedProvider, state.getBoolean(ROOT_VERIFIED, false))
                 : lastDebugLog;
         Toast.makeText(this, "Collecting diagnostic inventory…", Toast.LENGTH_SHORT).show();
-        workers.submit(() -> {
+        diagnosticInventoryWorker.submit(() -> {
             String inventory;
             try {
-                inventory = RootAttributionScanner.collectDiagnosticInventory(packageName);
+                inventory = RootAttributionScanner.collectDiagnosticInventory(packageName, getCacheDir());
             } catch (Exception error) {
                 inventory = "Inventory collection failed: " + error.getClass().getSimpleName()
                         + ": " + error.getMessage();
@@ -2724,6 +3348,7 @@ public class MainActivity extends Activity {
                 }
                 clipboard.setPrimaryClip(ClipData.newPlainText("RENZOScan Debug Log", report));
                 lastDebugLog = report;
+                updateLatestSessionLogReport(packageName, report);
                 Toast.makeText(this, "Debug Log Copied!", Toast.LENGTH_SHORT).show();
             });
         });

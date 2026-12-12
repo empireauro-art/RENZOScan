@@ -4,9 +4,12 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Semaphore;
 
-/** Executes one short, non-interactive su -c command and captures both output streams. */
+/** Executes direct preflight commands and file-backed root scripts with separate stream capture. */
 final class RootShellExecutor {
     static final class Result {
         final String stdout;
@@ -15,6 +18,10 @@ final class RootShellExecutor {
         final boolean timedOut;
         final boolean fallbackUsed;
         final long elapsedMs;
+        final String executionCommand;
+        final String scriptBody;
+        final String scriptPath;
+        final boolean usedScriptFile;
 
         Result(String stdout, String stderr, int exitCode, boolean timedOut, boolean fallbackUsed) {
             this(stdout, stderr, exitCode, timedOut, fallbackUsed, 0L);
@@ -22,16 +29,28 @@ final class RootShellExecutor {
 
         Result(String stdout, String stderr, int exitCode, boolean timedOut,
                boolean fallbackUsed, long elapsedMs) {
+            this(stdout, stderr, exitCode, timedOut, fallbackUsed, elapsedMs,
+                    "", "", "", false);
+        }
+
+        Result(String stdout, String stderr, int exitCode, boolean timedOut,
+               boolean fallbackUsed, long elapsedMs, String executionCommand,
+               String scriptBody, String scriptPath, boolean usedScriptFile) {
             this.stdout = stdout;
             this.stderr = stderr;
             this.exitCode = exitCode;
             this.timedOut = timedOut;
             this.fallbackUsed = fallbackUsed;
             this.elapsedMs = Math.max(0L, elapsedMs);
+            this.executionCommand = executionCommand == null ? "" : executionCommand;
+            this.scriptBody = scriptBody == null ? "" : scriptBody;
+            this.scriptPath = scriptPath == null ? "" : scriptPath;
+            this.usedScriptFile = usedScriptFile;
         }
     }
 
     private static final int MAX_CAPTURE_CHARS = 64 * 1024 * 1024;
+    private static final Semaphore SCRIPT_EXECUTION_LOCK = new Semaphore(1, true);
 
     private RootShellExecutor() {}
 
@@ -47,12 +66,117 @@ final class RootShellExecutor {
         return executeWithCommand(buildDirectSuCommand(command), timeoutMs);
     }
 
-    /** Injectable process entry point for JVM tests. No script file or stdin payload is used. */
+    /**
+     * Production root-script path. Long shell programs are written into a uniquely named
+     * app-cache script and su receives only: su -c "sh '<absolute path>'".
+     */
+    static Result executeScriptFile(String script, File cacheDirectory, long timeoutMs)
+            throws InterruptedException {
+        return executeScriptFileInternal(script, cacheDirectory, timeoutMs, true);
+    }
+
+    /** Local-shell variant used by deterministic JVM tests; production always uses su -c. */
+    static Result executeScriptFileForTest(String script, File cacheDirectory, long timeoutMs)
+            throws InterruptedException {
+        return executeScriptFileInternal(script, cacheDirectory, timeoutMs, false);
+    }
+
+    private static Result executeScriptFileInternal(String script, File cacheDirectory,
+                                                    long timeoutMs, boolean useSu)
+            throws InterruptedException {
+        long startedNanos = System.nanoTime();
+        SCRIPT_EXECUTION_LOCK.acquire();
+        File scriptFile = null;
+        String fullScript = "printf 'RENZO_SCRIPT_FILE_STARTED\\n';\n"
+                + (script == null ? "" : script);
+        try {
+            scriptFile = writeScriptFile(cacheDirectory, fullScript);
+            String[] processCommand = useSu
+                    ? buildScriptFileSuCommand(scriptFile)
+                    : buildLocalScriptCommand(scriptFile);
+            String invocation = describeCommand(processCommand);
+            Result processResult = executeWithCommand(processCommand, timeoutMs);
+            return new Result(processResult.stdout, processResult.stderr, processResult.exitCode,
+                    processResult.timedOut, processResult.fallbackUsed,
+                    (System.nanoTime() - startedNanos) / 1_000_000L,
+                    invocation, fullScript, scriptFile.getAbsolutePath(), true);
+        } catch (IOException error) {
+            String message = error.getMessage() == null ? "no detail" : error.getMessage();
+            message = message.replace((char) 10, ' ').replace((char) 13, ' ');
+            return new Result("", error.getClass().getSimpleName() + ": " + message,
+                    -1, false, false, (System.nanoTime() - startedNanos) / 1_000_000L,
+                    useSu ? "su -c sh <script-file creation failed>"
+                            : "sh <script-file creation failed>",
+                    fullScript, scriptFile == null ? "" : scriptFile.getAbsolutePath(), true);
+        } finally {
+            try {
+                if (scriptFile != null && scriptFile.exists() && !scriptFile.delete()) {
+                    // Best effort only: the caller's cache cleaner can remove stale temp scripts.
+                }
+            } finally {
+                SCRIPT_EXECUTION_LOCK.release();
+            }
+        }
+    }
+
+    static File writeScriptFile(File cacheDirectory, String script) throws IOException {
+        if (cacheDirectory == null) throw new IOException("cache directory is unavailable");
+        if (!cacheDirectory.isDirectory() && !cacheDirectory.mkdirs()) {
+            throw new IOException("cannot create cache directory: " + cacheDirectory);
+        }
+        File file = File.createTempFile("renzo_scan_", ".sh", cacheDirectory);
+        boolean ready = false;
+        try {
+            try (FileOutputStream output = new FileOutputStream(file, false)) {
+                output.write((script == null ? "" : script).getBytes(StandardCharsets.UTF_8));
+                output.flush();
+                output.getFD().sync();
+            }
+            if (!file.setReadable(true, false)) {
+                throw new IOException("cannot make temporary script readable by root shell");
+            }
+            if (!file.setExecutable(true, false)) {
+                throw new IOException("cannot make temporary script executable");
+            }
+            ready = true;
+            return file;
+        } finally {
+            if (!ready && file.exists()) file.delete();
+        }
+    }
+
+    static String[] buildScriptFileSuCommand(File scriptFile) {
+        if (scriptFile == null) throw new IllegalArgumentException("script file is required");
+        return new String[]{"su", "-c", "sh " + shellQuote(scriptFile.getAbsolutePath())};
+    }
+
+    static String[] buildLocalScriptCommand(File scriptFile) {
+        if (scriptFile == null) throw new IllegalArgumentException("script file is required");
+        return new String[]{"sh", scriptFile.getAbsolutePath()};
+    }
+
+    private static String shellQuote(String value) {
+        return "'" + value.replace("'", "'\\''") + "'";
+    }
+
+    private static String describeCommand(String[] command) {
+        if (command == null) return "";
+        StringBuilder value = new StringBuilder();
+        for (String part : command) {
+            if (value.length() > 0) value.append(' ');
+            value.append(part == null ? "" : part);
+        }
+        return value.toString();
+    }
+
+    /** Injectable process entry point for JVM tests. No stdin payload is used. */
     static Result executeWithCommand(String[] command, long timeoutMs)
             throws InterruptedException {
         long startedNanos = System.nanoTime();
         try {
-            return runAttempt(command, timeoutMs);
+            Result result = runAttempt(command, timeoutMs);
+            return new Result(result.stdout, result.stderr, result.exitCode, result.timedOut,
+                    result.fallbackUsed, result.elapsedMs, describeCommand(command), "", "", false);
         } catch (IOException error) {
             String message = error.getMessage();
             if (message == null) message = "no detail";
