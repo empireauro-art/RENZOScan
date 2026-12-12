@@ -1286,9 +1286,15 @@ public class MainActivity extends Activity {
         query.setPadding(dp(12), dp(9), dp(12), dp(9));
         query.setBackground(rounded(0xFF0C0B08, 0xFF8A6314, dp(12)));
 
+        LinearLayout dialogBody = new LinearLayout(this);
+        dialogBody.setOrientation(LinearLayout.VERTICAL);
+        dialogBody.setPadding(dp(22), dp(8), dp(22), dp(4));
+        dialogBody.addView(query, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("FIND AN APP")
-                .setView(query, dp(22), dp(8), dp(22), dp(4))
+                .setView(dialogBody)
                 .setPositiveButton("FILTER", (d, which) -> {
                     appSearchQuery = query.getText() == null
                             ? "" : query.getText().toString().trim();
