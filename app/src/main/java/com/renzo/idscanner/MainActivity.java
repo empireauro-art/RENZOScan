@@ -3591,7 +3591,7 @@ public class MainActivity extends Activity {
 
             float shineX = w * (-0.30f + shimmerProgress * 1.60f);
             glint.setShader(new LinearGradient(shineX - dp(8), 0, shineX + dp(8), h,
-                    new int[]{0x00FFFFFF, 0xBFFFFFF8D9, 0x00FFFFFF},
+                    new int[]{0x00FFFFFF, 0xBFFFF8D9, 0x00FFFFFF},
                     null, Shader.TileMode.CLAMP));
             canvas.save();
             canvas.clipPath(crownPath);
