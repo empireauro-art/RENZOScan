@@ -14,6 +14,7 @@ public final class RootAttributionScannerTest {
     public static void main(String[] args) throws Exception {
         testCommandIsShortAndReadsCompleteFiles();
         testArrowsQuickAndDeepCommandsStayCompact();
+        testGeneratedShellCommandsPassSyntaxCheck();
         testQuickSingularReadDoesNotExtractInstallId();
         testQuickSingularReadsOnlyTargetedFiles();
         testSingularQuickReadsOrdinaryNamedAbxAndExtensionlessFiles();
@@ -109,6 +110,64 @@ public final class RootAttributionScannerTest {
                 "deep scan must cover Unity/SQLite trees and use full-file transport");
         check(deep.contains("sqlite3 -readonly") && !deep.contains("grep -aoE"),
                 "SQLite must use sqlite dump when available, not regex snippets");
+    }
+
+    private static void testGeneratedShellCommandsPassSyntaxCheck() throws Exception {
+        java.util.List<String> packages = Collections.singletonList("com.example.shellsyntax");
+        String dataRoot = "/data/data";
+        String userRoot = "/data/user/0";
+        String userDeRoot = "/data/user_de/0";
+        String ssaidFile = "/data/system/users/0/settings_ssaid.xml";
+        String gmsRoot = "/data/data/com.google.android.gms";
+        String secureFile = "/data/system/users/0/settings_secure.xml";
+
+        assertShellSyntax("AppsFlyer quick",
+                RootAttributionScanner.buildCommandForPaths(packages, dataRoot, userRoot,
+                        userDeRoot, ssaidFile, gmsRoot, secureFile, false,
+                        Provider.APPSFLYER, false, Collections.emptyList()));
+        assertShellSyntax("Singular quick",
+                RootAttributionScanner.buildCommandForPaths(packages, dataRoot, userRoot,
+                        userDeRoot, ssaidFile, gmsRoot, secureFile, false,
+                        Provider.SINGULAR, false, Collections.emptyList()));
+        assertShellSyntax("Adjust quick",
+                RootAttributionScanner.buildCommandForPaths(packages, dataRoot, userRoot,
+                        userDeRoot, ssaidFile, gmsRoot, secureFile, false,
+                        Provider.ADJUST, false, Collections.emptyList()));
+        assertShellSyntax("All providers quick",
+                RootAttributionScanner.buildCommandForPaths(packages, dataRoot, userRoot,
+                        userDeRoot, ssaidFile, gmsRoot, secureFile, false,
+                        "all", false, Collections.emptyList()));
+        assertShellSyntax("Singular fallback",
+                RootAttributionScanner.buildSingularFallbackCommandForPaths(packages,
+                        userRoot, dataRoot, userDeRoot, "/sdcard/Android/data",
+                        "/storage/emulated/0/Android/data", false));
+        assertShellSyntax("Install ID deep scan",
+                RootAttributionScanner.buildCommandForPaths(packages, dataRoot, userRoot,
+                        userDeRoot, ssaidFile, gmsRoot, secureFile, false,
+                        Provider.SINGULAR, true, Collections.emptyList()));
+        assertShellSyntax("Diagnostic inventory",
+                RootAttributionScanner.buildDiagnosticInventoryCommand("com.example.shellsyntax"));
+
+        String emptyOptionalRoots = RootAttributionScanner.buildCommandForPaths(packages,
+                "", "", "", "", "", "", false, Provider.APPSFLYER, false,
+                Arrays.asList("", "   "));
+        assertShellSyntax("Empty optional roots", emptyOptionalRoots);
+    }
+
+    private static void assertShellSyntax(String label, String command) throws Exception {
+        check(command != null && !command.trim().isEmpty(),
+                label + " command must be generated");
+        java.util.regex.Pattern emptyForLoop = java.util.regex.Pattern.compile(
+                "\\bfor\\s+[A-Za-z_][A-Za-z0-9_]*\\s+in\\s*;\\s*do\\b");
+        check(!emptyForLoop.matcher(command).find(),
+                label + " must not contain an empty for-loop word list");
+
+        Process process = new ProcessBuilder("sh", "-n", "-c", command)
+                .redirectErrorStream(true).start();
+        byte[] output = process.getInputStream().readAllBytes();
+        int exitCode = process.waitFor();
+        check(exitCode == 0, label + " shell syntax failed (exitCode=" + exitCode + "): "
+                + new String(output, StandardCharsets.UTF_8));
     }
 
     private static void testQuickSingularReadDoesNotExtractInstallId() {
