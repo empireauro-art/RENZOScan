@@ -141,11 +141,11 @@ public final class RootShellExecutorTest {
         File folder = Files.createTempDirectory("renzo-stdin-runner").toFile();
         try {
             StringBuilder largeScript = new StringBuilder(256 * 1024);
-            largeScript.append("printf 'STDIN_SCRIPT_BEGIN\\n';\\n");
+            largeScript.append("printf 'STDIN_SCRIPT_BEGIN\\n';\n");
             for (int i = 0; i < 12000; i++) {
-                largeScript.append(": # stdin-line-").append(i).append('\\n');
+                largeScript.append(": # stdin-line-").append(i).append('\n');
             }
-            largeScript.append("printf 'STDIN_SCRIPT_END\\n';\\n");
+            largeScript.append("printf 'STDIN_SCRIPT_END\\n';\n");
             long started = System.nanoTime();
             RootShellExecutor.Result result = RootShellExecutor.executeScriptFileForTest(
                     largeScript.toString(), folder, 2500L);
