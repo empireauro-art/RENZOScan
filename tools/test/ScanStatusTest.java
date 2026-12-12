@@ -5,12 +5,12 @@ public final class ScanStatusTest {
         check("READY • SELECT AN APP".equals(ScanStatus.READY),
                 "idle state must not claim an app scan has completed");
         check("SCANNING...".equals(ScanStatus.SCANNING), "scan state text must be exact");
-        check("SCAN COMPLETED BY RENZORETO".equals(ScanStatus.COMPLETED),
-                "success state text must be exact");
+        check("✓ VERIFIED | RENZORETO".equals(ScanStatus.COMPLETED),
+                "verified success state text must be exact");
         check("FAILED • TRY AGAIN".equals(ScanStatus.FAILED),
                 "failure state text must be exact");
         check(ScanStatus.COMPLETED.equals(ScanStatus.result(true)),
-                "successful scan must use the RENZORETO completion state");
+                "successful scan must use the verified RENZORETO state");
         check(ScanStatus.FAILED.equals(ScanStatus.result(false)),
                 "failed scan must use the retry state");
         System.out.println("ScanStatusTest: OK");
