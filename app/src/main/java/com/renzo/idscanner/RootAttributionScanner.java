@@ -1309,12 +1309,21 @@ final class RootAttributionScanner {
             // Filename/content evidence is restricted to Singular stores and Unity PlayerPrefs.
             if (!name.contains("singular") && !hasSingularKeyContext(content)
                     && !(broadFallback && isUnityPlayerPrefsPath(path))) continue;
-            Matcher matcher = UUID_OR_HEX32.matcher(content);
+            Matcher matcher = (broadFallback ? UUID_OR_HEX32 : UUID_VALUE).matcher(content);
             while (matcher.find()) {
-                String candidate = normalizeUuidCandidate(matcher.group());
+                String candidate = broadFallback ? normalizeUuidCandidate(matcher.group())
+                        : matcher.group();
                 if (candidate == null || candidate.equalsIgnoreCase(deviceGaid)
                         || candidate.equalsIgnoreCase(singularGaid)) continue;
-                if (hasExcludedUuidContext(content, matcher.start(), matcher.end())) continue;
+                if (broadFallback) {
+                    if (hasExcludedUuidContext(content, matcher.start(), matcher.end())) continue;
+                } else {
+                    int from = Math.max(0, matcher.start() - 64);
+                    int to = Math.min(content.length(), matcher.end() + 64);
+                    String nearby = content.substring(from, to).toLowerCase(java.util.Locale.ROOT);
+                    if (nearby.contains("custom_user_id") || nearby.contains("custom-user-id")
+                            || nearby.contains("customuserid")) continue;
+                }
                 return candidate;
             }
         }
