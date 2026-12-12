@@ -769,7 +769,7 @@ public final class RootAttributionScannerTest {
         File root = Files.createTempDirectory("renzo-hole-collect-install-id").toFile();
         try {
             String holePkg = "com.ntt.hole.collect.objects";
-            String fallbackPkg = "com.example.singularinstallfallback";
+            String fallbackPkg = "com.example.gamefallback";
             String gaid = "555abaaa-7fb6-4bdf-bbd7-fa72736b48e1";
             String sdid = "a0b62465-023e-4499-8c87-b67e070508d8";
             File dataRoot = new File(root, "data");
