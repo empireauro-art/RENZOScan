@@ -635,6 +635,12 @@ final class RootAttributionScanner {
                 .append("df(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
                 .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
                 .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
+                .append("case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
+                .append("if [ \"$n\" -le 4194304 ] 2>/dev/null && command -v sqlite3 >/dev/null 2>&1; then ")
+                .append("dump=$(sqlite3 -readonly \"$f\" .dump 2>/dev/null); ")
+                .append("if [ -n \"$dump\" ]; then printf '\\n").append(FILE_TEXT_BEGIN)
+                .append("\\t%s#sqlite_dump\\n' \"$f\"; printf '%s\\n' \"$dump\"; ")
+                .append("printf '\\n").append(FILE_END).append("\\n'; continue; fi; fi ;; esac; ")
                 .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi; done; }; ")
                 .append("lf(){ root=\"$1\"; base=\"$2\"; [ -d \"$root\" ] || return; ")
                 .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | head -n 40 | ")
@@ -1982,7 +1988,7 @@ final class RootAttributionScanner {
         // its field is named install_id. Reject excluded context wherever this candidate occurs.
         for (String content : files.values()) {
             if (hasExcludedUuidContextForValue(
-                    decodeUrlEncoded(decodeXml(content == null ? "" : content)), normalized)) {
+                    decodeUrlEncoded(decodeXml(removeNulCharacters(content))), normalized)) {
                 return null;
             }
         }
