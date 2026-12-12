@@ -135,7 +135,7 @@ public final class RootShellExecutorTest {
         }
     }
 
-    private static void deleteTree(File file) {
+    private static void deleteTree(File file) throws Exception {
         File[] children = file.listFiles();
         if (children != null) for (File child : children) deleteTree(child);
         Files.deleteIfExists(file.toPath());
