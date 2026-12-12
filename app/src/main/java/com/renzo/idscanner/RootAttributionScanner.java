@@ -33,6 +33,10 @@ final class RootAttributionScanner {
             Pattern.compile("Mozilla/5\\.0[^\\r\\n<\"]*", Pattern.CASE_INSENSITIVE);
     private static final Pattern BASE64_TOKEN =
             Pattern.compile("(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{20,}={0,2}(?![A-Za-z0-9+/=_-])");
+    private static final Pattern SINGULAR_ID_WITH_CONTEXT = Pattern.compile(
+            "(?:sdid|singular[-_. ]?(?:device[-_. ]?id|id|sdid))[^A-Za-z0-9]{0,96}"
+                    + "([A-Za-z0-9][A-Za-z0-9._:-]{7,159})",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final long SCAN_TIMEOUT_MS = 3000L;
     private static final long DEEP_SCAN_TIMEOUT_MS = 45000L;
     private static final long INSTALL_ID_SCAN_TIMEOUT_MS = 60000L;
@@ -148,7 +152,8 @@ final class RootAttributionScanner {
 
     static Report scan(List<String> packageNames, String onlyProvider, boolean deepScan)
             throws IOException, InterruptedException {
-        long timeout = deepScan ? DEEP_SCAN_TIMEOUT_MS : SCAN_TIMEOUT_MS;
+        long timeout = deepScan ? DEEP_SCAN_TIMEOUT_MS
+                : (Provider.SINGULAR.equals(onlyProvider) ? 6000L : SCAN_TIMEOUT_MS);
         return scan(packageNames, onlyProvider, deepScan, timeout);
     }
 
@@ -227,8 +232,10 @@ final class RootAttributionScanner {
                                        boolean enforceRoot, String onlyProvider, boolean deepScan) {
         return buildCommandForPaths(packageNames, dataRoot, userDataRoot, userDeRoot,
                 ssaidFile, gmsDataRoot, secureSettingsFile, enforceRoot, onlyProvider, deepScan,
-                deepScan ? java.util.Arrays.asList("/sdcard/Android/data",
-                        "/storage/emulated/0/Android/data") : Collections.emptyList());
+                (deepScan || Provider.SINGULAR.equals(onlyProvider))
+                        ? java.util.Arrays.asList("/sdcard/Android/data",
+                                "/storage/emulated/0/Android/data")
+                        : Collections.emptyList());
     }
 
     static String buildCommandForPaths(List<String> packageNames, String dataRoot,
@@ -275,6 +282,14 @@ final class RootAttributionScanner {
                 .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
                 .append("printf '\\n").append(FILE_END).append("\\n'; }\n");
 
+        boolean universalSingularQuick = Provider.SINGULAR.equals(provider) && !deepScan;
+        if (universalSingularQuick) {
+            command.append("sr(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
+                    .append("grep -rlaiE 'sdid|singular-id|singular_id|singular_device_id|singularDeviceId|singular_sdid|singular.sdid' ")
+                    .append("\"$root\" 2>/dev/null | head -n 64 | ")
+                    .append("while IFS= read -r f; do [ -f \"$f\" ] || continue; rf \"$f\"; done; }\n");
+        }
+
         if (!packages.isEmpty() && !relativeFiles.isEmpty()) {
             command.append("for p in ");
             for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
@@ -288,17 +303,30 @@ final class RootAttributionScanner {
             command.append("; do rf \"$d/$r\"; done; ");
             if (Provider.SINGULAR.equals(provider) || "all".equals(provider)) {
                 command.append("rf \"$d/shared_prefs/$p.v2.playerprefs.xml\"; ");
+            if (universalSingularQuick) {
+                command.append("for f in \"$d/shared_prefs/\"*.xml; do ")
+                        .append("[ -f \"$f\" ] || continue; rf \"$f\"; done; ")
+                        .append("sr \"$d/files\"; sr \"$d/no_backup\"; ")
+                        .append("sr \"$d/databases\"; ");
             }
-            command.append("done; done; ");
+            }
+            command.append("done; ");
+            if (universalSingularQuick && externalAppDataRoots != null) {
+                command.append("for b in ");
+                for (String externalRoot : externalAppDataRoots) {
+                    if (externalRoot != null && !externalRoot.trim().isEmpty()) {
+                        command.append(shellQuote(trimTrailingSlash(externalRoot))).append(' ');
+                    }
+                }
+                command.append("; do sr \"$b/$p/files\"; done; ");
+            }
+            command.append("done; ");
         }
 
         LinkedHashSet<String> systemFiles = new LinkedHashSet<>();
-        if (!Provider.APPSFLYER.equals(provider) || Provider.ADJUST.equals(provider)
-                || "all".equals(provider)) {
-            String gmsRoot = trimTrailingSlash(gmsDataRoot);
-            if (!gmsRoot.isEmpty()) systemFiles.add(gmsRoot + "/shared_prefs/adid_settings.xml");
-            systemFiles.add("/data/user/0/com.google.android.gms/shared_prefs/adid_settings.xml");
-        }
+        String gmsRoot = trimTrailingSlash(gmsDataRoot);
+        if (!gmsRoot.isEmpty()) systemFiles.add(gmsRoot + "/shared_prefs/adid_settings.xml");
+        systemFiles.add("/data/user/0/com.google.android.gms/shared_prefs/adid_settings.xml");
 
         if (deepScan && !packages.isEmpty()) {
             command.append("ed(){ f=\"$1\"; case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
@@ -333,6 +361,20 @@ final class RootAttributionScanner {
             command.append("; do [ -r \"$f\" ] || continue; ")
                     .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
                     .append("cat \"$f\" 2>/dev/null; printf '\\n").append(FILE_END).append("\\n'; done; ");
+        }
+        // Restore AID fallback using only the matching app's settings_ssaid.xml record.
+        if (!Provider.SINGULAR.equals(provider) && !packages.isEmpty()) {
+            String ssaidPath = trimTrailingSlash(ssaidFile);
+            if (!ssaidPath.isEmpty()) {
+                command.append("for p in ");
+                for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
+                command.append("; do [ -r ").append(shellQuote(ssaidPath)).append(" ] || continue; ")
+                        .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' ")
+                        .append(shellQuote(ssaidPath)).append("; ")
+                        .append("grep -F \"package=\\\"$p\\\"\" ")
+                        .append(shellQuote(ssaidPath)).append(" 2>/dev/null; ")
+                        .append("printf '\\n").append(FILE_END).append("\\n'; done; ");
+            }
         }
         command.append("exit 0");
         return command.toString();
@@ -961,6 +1003,9 @@ final class RootAttributionScanner {
                         && !isSingularInstallEvent(path, content)) continue;
 
                 String candidate = extractSingularCandidate(content, key);
+                if (!SingularValueValidator.isValidIdentifier(candidate)) {
+                    candidate = extractContextualSingularIdentifier(content);
+                }
                 if (SingularValueValidator.isValidIdentifier(candidate)) return candidate.trim();
 
                 Matcher encoded = BASE64_TOKEN.matcher(content);
@@ -982,6 +1027,16 @@ final class RootAttributionScanner {
         String decoded = decodeBase64Text(raw);
         if (SingularValueValidator.isValidIdentifier(decoded)) return decoded.trim();
         return SingularValueValidator.isValidIdentifier(raw) ? raw.trim() : null;
+    }
+
+    private static String extractContextualSingularIdentifier(String content) {
+        String decoded = decodeUrlEncoded(decodeXml(content == null ? "" : content));
+        Matcher matcher = SINGULAR_ID_WITH_CONTEXT.matcher(decoded);
+        while (matcher.find()) {
+            String candidate = cleanCandidate(matcher.group(1));
+            if (SingularValueValidator.isValidIdentifier(candidate)) return candidate;
+        }
+        return null;
     }
 
     private static String decodeBase64Text(String value) {

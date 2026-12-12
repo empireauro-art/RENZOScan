@@ -835,7 +835,7 @@ public class MainActivity extends Activity {
 
         TextView heading = new TextView(this);
         heading.setText(headingText);
-        heading.setTextColor(WHITE);
+        heading.setTextColor(0xFFE5C158);
         heading.setTextSize(10.5f);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         heading.setSingleLine(true);
@@ -845,7 +845,7 @@ public class MainActivity extends Activity {
 
         TextView value = new TextView(this);
         value.setText(valueText);
-        value.setTextColor(PANEL_TEXT);
+        value.setTextColor(0xFFF8FAFC);
         value.setTextSize(11.5f);
         value.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         value.setMaxLines(2);
@@ -979,10 +979,11 @@ public class MainActivity extends Activity {
         appCount.setGravity(Gravity.CENTER);
         appCount.setPadding(dp(10), 0, dp(10), 0);
         appCount.setMinWidth(dp(58));
-        GradientDrawable countBadge = new GradientDrawable();
-        countBadge.setColor(0xFF17140E);
-        countBadge.setCornerRadius(dp(12));
-        countBadge.setStroke(dp(1), 0xFF6F5B2D);
+        GradientDrawable countBadge = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF292111, 0xFF151318, 0xFF19160F});
+        countBadge.setCornerRadius(dp(14));
+        countBadge.setStroke(dp(1), 0x806F5B2D);
         appCount.setBackground(countBadge);
         LinearLayout.LayoutParams countLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(25));
@@ -1162,7 +1163,7 @@ public class MainActivity extends Activity {
         });
         TextView label = new TextView(this);
         label.setText(title);
-        label.setTextColor(WHITE);
+        label.setTextColor(0xFFE5C158);
         label.setTextSize(10.5f);
         label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         box.addView(label);
@@ -1626,6 +1627,8 @@ public class MainActivity extends Activity {
                         ? null : store.get(packageName, providerForRead);
                 boolean cachedReady = Provider.ADJUST.equals(providerForRead)
                         ? SingularValueValidator.isValidGaid(gaidValue)
+                        : Provider.APPSFLYER.equals(providerForRead)
+                        ? !TextUtils.isEmpty(SelectionExport.build(gaidValue, savedRecord))
                         : hasExtractedIdentifier(providerForRead, savedRecord);
 
                 if (Provider.ADJUST.equals(providerForRead)) {
@@ -1638,7 +1641,8 @@ public class MainActivity extends Activity {
                     List<String> packagesToRead = Collections.singletonList(packageName);
                     // A missing cache is filled by the fixed-path fast read, not recursive traversal.
                     rootScanSucceeded = runRootExtraction(
-                            Collections.singletonList(scanTarget), packagesToRead, "all", false);
+                            Collections.singletonList(scanTarget), packagesToRead,
+                            Provider.isSupported(providerForRead) ? providerForRead : "all", false);
                 } else {
                     rootScanSucceeded = true;
                 }
@@ -1903,8 +1907,7 @@ public class MainActivity extends Activity {
             return SelectionExport.appsFlyerId(record) != null;
         }
         if (Provider.SINGULAR.equals(provider)) {
-            return SelectionExport.singularSdid(record) != null
-                    || SelectionExport.singularInstallId(record) != null;
+            return SelectionExport.singularSdid(record) != null;
         }
         if (Provider.ADJUST.equals(provider)) {
             return SelectionExport.adjustId(record) != null;
@@ -1982,10 +1985,10 @@ public class MainActivity extends Activity {
             // Clear old evidence only after a successful complete command; never on timeout.
             if (report.commandSucceeded) {
                 for (String pkg : packages) {
-                    store.clearRootProviders(pkg);
-                    Item item = findInList(loaded, pkg);
-                    if (item != null) item.rootProviders = new ArrayList<>();
                     if ("all".equals(onlyProvider)) {
+                        store.clearRootProviders(pkg);
+                        Item item = findInList(loaded, pkg);
+                        if (item != null) item.rootProviders = new ArrayList<>();
                         for (String provider : Provider.ORDERED) store.clearRecord(pkg, provider);
                     } else if (Provider.isSupported(onlyProvider)) {
                         store.clearRecord(pkg, onlyProvider);
@@ -2249,6 +2252,10 @@ public class MainActivity extends Activity {
         if (item == null || selectedProvider == null) return false;
         if (Provider.ADJUST.equals(selectedProvider)) {
             return SingularValueValidator.isValidGaid(gaidValue);
+        }
+        if (Provider.APPSFLYER.equals(selectedProvider)) {
+            return !TextUtils.isEmpty(SelectionExport.build(
+                    gaidValue, store.get(item.pkg, Provider.APPSFLYER)));
         }
         return hasExtractedIdentifier(selectedProvider, store.get(item.pkg, selectedProvider));
     }
@@ -2553,21 +2560,30 @@ public class MainActivity extends Activity {
     }
 
     private Drawable glassDrawable(boolean strong) {
-        int[] colors = strong
-                ? new int[]{0xFF242019, 0xFF111216, 0xFF191A1F}
-                : new int[]{0xFF1D2026, 0xFF0B0D11, 0xFF15181E};
-        GradientDrawable surface = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, colors);
-        surface.setCornerRadius(dp(15));
-        surface.setStroke(dp(1), strong ? 0xFF8F7130 : 0xFF343943);
-        return new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), surface, null);
+        int[] frameColors = strong
+                ? new int[]{0x66D4AF37, 0xA0D4AF37, 0x66D4AF37}
+                : new int[]{0x26FFFFFF, 0x26FFFFFF, 0x26FFFFFF};
+        int[] fillColors = strong
+                ? new int[]{0xFF211B10, 0xFF121318, 0xFF19150D}
+                : new int[]{0xFF14161C, 0xFF1A1812, 0xFF111318};
+        GradientDrawable frame = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT, frameColors);
+        frame.setCornerRadius(dp(14));
+        GradientDrawable fill = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, fillColors);
+        fill.setCornerRadius(dp(13));
+        android.graphics.drawable.LayerDrawable layered =
+                new android.graphics.drawable.LayerDrawable(new Drawable[]{frame, fill});
+        layered.setLayerInset(1, dp(1), dp(1), dp(1), dp(1));
+        return new RippleDrawable(
+                ColorStateList.valueOf(strong ? 0x44D4AF37 : 0x26FFFFFF), layered, null);
     }
 
     private Drawable selectedTileDrawable() {
         GradientDrawable surface = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFF11100B, 0xFF070809, 0xFF12100A});
-        surface.setCornerRadius(dp(13));
+        surface.setCornerRadius(dp(14));
         surface.setStroke(dp(2), 0xFFE0BD4F);
         return new RippleDrawable(ColorStateList.valueOf(0x66E0BD4F), surface, null);
     }
@@ -2576,8 +2592,8 @@ public class MainActivity extends Activity {
         GradientDrawable surface = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFF101216, 0xFF08090C});
-        surface.setCornerRadius(dp(13));
-        surface.setStroke(dp(1), 0xFF20242B);
+        surface.setCornerRadius(dp(14));
+        surface.setStroke(dp(1), 0x1FFFFFFF);
         return new RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), surface, null);
     }
 
@@ -2662,7 +2678,7 @@ public class MainActivity extends Activity {
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
             baseShader = new LinearGradient(0, 0, w, h,
-                    new int[]{0xFF090A0D, 0xFF101116, 0xFF050608},
+                    new int[]{0xFF090A0D, 0xFF111318, 0xFF0B0C10},
                     null, Shader.TileMode.CLAMP);
             goldGlow = new RadialGradient(w * 0.88f, h * 0.12f,
                     Math.max(w, h) * 0.58f,
