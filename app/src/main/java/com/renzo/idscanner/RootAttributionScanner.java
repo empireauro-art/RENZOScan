@@ -44,6 +44,7 @@ final class RootAttributionScanner {
     private static final long SINGULAR_FALLBACK_SCAN_TIMEOUT_MS = 25000L;
     private static final long INSTALL_ID_SCAN_TIMEOUT_MS = 60000L;
     private static final long DEEP_FILE_LIMIT_BYTES = 4L * 1024L * 1024L;
+    private static final long SINGULAR_FALLBACK_FILE_LIMIT_BYTES = 2L * 1024L * 1024L;
     private static final String ROOT_MARKER = "RENZO_ROOT_OK";
     private static final String FILE_BEGIN = "RENZO_FILE_BEGIN";
     private static final String FILE_BASE64_BEGIN = "RENZO_FILE_BASE64_BEGIN";
@@ -486,13 +487,13 @@ final class RootAttributionScanner {
                 .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
                 .append("printf '\\n").append(FILE_END).append("\\n'; }; ")
                 .append("sf(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                .append("find \"$root\" -type f -size -65536c 2>/dev/null | ")
+                .append("find \"$root\" -type f -size -")
+                .append(SINGULAR_FALLBACK_FILE_LIMIT_BYTES + 1L).append("c 2>/dev/null | ")
                 .append("while IFS= read -r f; do rf \"$f\"; done; }; ")
                 .append("df(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                .append("find \"$root\" -type f -size -4194304c 2>/dev/null | ")
-                .append("while IFS= read -r f; do case \"$f\" in ")
-                .append("*.db|*.db-*|*.sqlite|*.sqlite-*|*.sqlite3|*-wal|*-shm) rf \"$f\" ;; ")
-                .append("esac; done; }; ");
+                .append("find \"$root\" -type f -size -")
+                .append(SINGULAR_FALLBACK_FILE_LIMIT_BYTES + 1L).append("c 2>/dev/null | ")
+                .append("while IFS= read -r f; do rf \"$f\"; done; }; ");
 
         for (String pkg : packages) {
             command.append("printf 'RENZO_APP_DIR\\t").append(pkg).append("\\n'; ");
@@ -500,7 +501,7 @@ final class RootAttributionScanner {
                 String trimmed = trimTrailingSlash(base);
                 if (trimmed.isEmpty()) continue;
                 command.append("d=").append(shellQuote(trimmed + "/" + pkg)).append("; ");
-                for (String child : new String[]{"shared_prefs", "files", "no_backup"}) {
+                for (String child : new String[]{"shared_prefs", "files", "no_backup", "cache"}) {
                     command.append("sf \"$d/").append(child).append("\"; ");
                 }
                 command.append("df \"$d/databases\"; ");
@@ -683,8 +684,10 @@ final class RootAttributionScanner {
                     String value = body.toString();
                     String pkg = packageForPath(path, packages);
                     if (pkg != null) {
-                        if (base64File) value = decodeAppFilePayload(path, decodeBase64Payload(value));
-                        else if (hexFile) value = decodeAppFilePayload(path, decodeHexPayload(value));
+                        if (base64File) value = decodeAppFilePayload(path, decodeBase64Payload(value),
+                                Provider.SINGULAR.equals(requestedProvider));
+                        else if (hexFile) value = decodeAppFilePayload(path, decodeHexPayload(value),
+                                Provider.SINGULAR.equals(requestedProvider));
                         appFiles.computeIfAbsent(pkg, ignored -> new LinkedHashMap<>())
                                 .put(path, value == null ? "" : value);
                         scannedPackages.add(pkg);
@@ -831,14 +834,53 @@ final class RootAttributionScanner {
                 device, timedOut, commandSucceeded);
     }
 
-    private static String decodeAppFilePayload(String path, byte[] bytes) {
+    private static String decodeAppFilePayload(String path, byte[] bytes,
+                                               boolean decodeSingularUtf16Le) {
         if (bytes == null) return "";
         if (bytes.length >= 4 && bytes[0] == 0x41 && bytes[1] == 0x42
                 && bytes[2] == 0x58 && bytes[3] == 0x00) {
             String decoded = decodeAbxKeyValues(bytes);
             return decoded == null ? "" : decoded;
         }
-        return new String(bytes, StandardCharsets.UTF_8);
+        String utf8 = new String(bytes, StandardCharsets.UTF_8);
+        if (!decodeSingularUtf16Le) return utf8;
+        String normalizedPath = normalizePath(path).toLowerCase(java.util.Locale.ROOT);
+        boolean databaseFile = normalizedPath.contains("/databases/");
+        if (!databaseFile && bytes.length <= 65536) return utf8;
+        String utf16Le = decodeUtf16LeTextRuns(bytes);
+        return utf16Le.isEmpty() ? utf8 : utf8 + "\n" + utf16Le;
+    }
+
+    /** Extract printable UTF-16LE runs at both byte alignments; SQLite cell text may not
+     * start at the same file offset as the database header. This also handles UTF-16LE
+     * Unity preference payloads embedded in otherwise binary files. */
+    private static String decodeUtf16LeTextRuns(byte[] bytes) {
+        if (bytes == null || bytes.length < 8) return "";
+        StringBuilder output = new StringBuilder();
+        appendUtf16LeTextRuns(output, bytes, 0);
+        appendUtf16LeTextRuns(output, bytes, 1);
+        return output.toString();
+    }
+
+    private static void appendUtf16LeTextRuns(StringBuilder output, byte[] bytes, int offset) {
+        int length = (bytes.length - offset) & ~1;
+        if (length < 8) return;
+        String decoded = new String(bytes, offset, length, StandardCharsets.UTF_16LE);
+        StringBuilder run = new StringBuilder();
+        for (int i = 0; i < decoded.length(); i++) {
+            char value = decoded.charAt(i);
+            if (value >= 0x20 && value != 0x7F && !Character.isISOControl(value)) {
+                run.append(value);
+            } else {
+                appendUtf16LeRun(output, run);
+            }
+        }
+        appendUtf16LeRun(output, run);
+    }
+
+    private static void appendUtf16LeRun(StringBuilder output, StringBuilder run) {
+        if (run.length() >= 4) output.append(run).append('\n');
+        run.setLength(0);
     }
 
     private static final class AbxElement {

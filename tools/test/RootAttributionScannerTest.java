@@ -18,6 +18,7 @@ public final class RootAttributionScannerTest {
         testSingularQuickReadsOrdinaryNamedAbxAndExtensionlessFiles();
         testSingularNamedFileUuidFallback();
         testSingularFallbackScansStorageOnlyWhenSdidIsMissing();
+        testSingularFallbackReadsLargeUtf16LeUnityAndSqlite();
         testJavaParsesAppsFlyerAndSingularFiles();
         testRawInstallationFallbackAndCachedAid();
         testFastScanSkipsSystemSsaidAndPreservesCachedAidAndGaid();
@@ -499,13 +500,15 @@ public final class RootAttributionScannerTest {
                     new File(root, "Android/data").getAbsolutePath(),
                     new File(root, "storage/emulated/0/Android/data").getAbsolutePath(), false);
             check(fallbackCommand.contains("find ")
-                            && fallbackCommand.contains("65536c")
-                            && fallbackCommand.contains("4194304c")
+                            && fallbackCommand.contains("2097153c")
+                            && !fallbackCommand.contains("65536c")
+                            && !fallbackCommand.contains("4194304c")
                             && fallbackCommand.contains("databases")
                             && fallbackCommand.contains("no_backup")
+                            && fallbackCommand.contains("cache")
                             && fallbackCommand.contains(new File(root, "Android/data").getAbsolutePath())
                             && !fallbackCommand.contains("grep -rlaiE"),
-                    "separate fallback must read generic-named app files and databases for Java parsing");
+                    "selected-app fallback must read all bounded stores up to 2MB for Java parsing");
             RootShellExecutor.Result fallbackShell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", fallbackCommand}, 4500L);
             RootAttributionScanner.Report fallback = RootAttributionScanner.parseOutput(
@@ -515,6 +518,104 @@ public final class RootAttributionScannerTest {
             String recovered = fallback.recordsByPackage.get(fallbackPkg).get(Provider.SINGULAR);
             check(fallbackSdid.equals(SelectionExport.singularSdid(recovered)),
                     "separate fallback must recover Hole Collect SDID from an ordinary-named SQLite file");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+
+    private static void testSingularFallbackReadsLargeUtf16LeUnityAndSqlite() throws Exception {
+        File root = Files.createTempDirectory("renzo-singular-utf16-large").toFile();
+        try {
+            String unityPkg = "com.example.unityutf16";
+            String databasePkg = "com.example.sqliteutf16";
+            String unitySdid = "a0b62465-023e-4499-8c87-b67e070508d8";
+            String databaseSdid = "f0556262-6a39-43f0-8216-f8cef9a32d10";
+            File dataRoot = new File(root, "data");
+
+            File unityPrefs = new File(new File(new File(dataRoot, unityPkg), "shared_prefs"),
+                    "ordinary_game_preferences.xml");
+            check(unityPrefs.getParentFile().mkdirs(),
+                    "large Unity SharedPreferences directory should be created");
+            StringBuilder unityPayload = new StringBuilder(100000)
+                    .append("{\"game_state\":\"")
+                    .append("x".repeat(90000))
+                    .append("\",\"singular_id\":\"")
+                    .append(unitySdid).append("\"}");
+            byte[] unityBytes = unityPayload.toString().getBytes(StandardCharsets.UTF_16LE);
+            check(unityBytes.length > 65536 && unityBytes.length <= 2097152,
+                    "Unity UTF-16LE fixture must exceed 64KB and remain within the 2MB fallback limit");
+            Files.write(unityPrefs.toPath(), unityBytes);
+
+            File database = new File(new File(new File(dataRoot, databasePkg), "databases"),
+                    "player_cache.db");
+            check(database.getParentFile().mkdirs(),
+                    "ordinary-named SQLite database directory should be created");
+            String sqliteScript = "import sqlite3,sys; "
+                    + "db=sqlite3.connect(sys.argv[1]); "
+                    + "db.execute(\"PRAGMA encoding='UTF-16le'\"); "
+                    + "assert db.execute('PRAGMA encoding').fetchone()[0].lower()=='utf-16le'; "
+                    + "db.execute('CREATE TABLE player_state (payload TEXT)'); "
+                    + "payload='{\"event\":\"session_start\",\"sdid\":\"'+sys.argv[2]"
+                    + "+'\",\"padding\":\"'+'y'*90000+'\"}'; "
+                    + "db.execute('INSERT INTO player_state VALUES (?)',(payload,)); "
+                    + "db.commit(); db.close()";
+            Process sqlite = new ProcessBuilder("python3", "-c", sqliteScript,
+                    database.getAbsolutePath(), databaseSdid)
+                    .redirectErrorStream(true).start();
+            byte[] sqliteOutput = sqlite.getInputStream().readAllBytes();
+            int sqliteExit = sqlite.waitFor();
+            check(sqliteExit == 0, "UTF-16LE SQLite fixture creation must succeed: "
+                    + new String(sqliteOutput, StandardCharsets.UTF_8));
+            check(database.length() > 65536L && database.length() <= 2097152L,
+                    "SQLite UTF-16LE fixture must exceed 64KB and remain within the 2MB fallback limit");
+
+            String quickCommand = RootAttributionScanner.buildCommandForPaths(
+                    Arrays.asList(unityPkg, databasePkg),
+                    dataRoot.getAbsolutePath(), new File(root, "user").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(),
+                    new File(root, "system/settings_secure.xml").getAbsolutePath(),
+                    false, Provider.SINGULAR, false, Collections.emptyList());
+            check(!quickCommand.contains("find ")
+                            && quickCommand.contains("[ \"$n\" -le 65536 ]"),
+                    "normal Singular quick scan must retain its 64KB per-file guard and avoid recursive traversal");
+            RootShellExecutor.Result quickShell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", quickCommand}, 6000L);
+            RootAttributionScanner.Report quick = RootAttributionScanner.parseOutput(
+                    quickShell.stdout, quickShell.stderr, quickShell.exitCode, quickShell.timedOut,
+                    Arrays.asList(unityPkg, databasePkg), Provider.SINGULAR, false);
+            check(RootAttributionScanner.packagesMissingSingularSdid(
+                            Arrays.asList(unityPkg, databasePkg), quick)
+                            .equals(Arrays.asList(unityPkg, databasePkg)),
+                    "large Unity preferences and SQLite stores must be deferred when quick scan has no SDID");
+
+            String fallbackCommand = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                    Arrays.asList(unityPkg, databasePkg),
+                    new File(root, "user").getAbsolutePath(), dataRoot.getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "Android/data").getAbsolutePath(),
+                    new File(root, "storage/emulated/0/Android/data").getAbsolutePath(), false);
+            check(fallbackCommand.contains("2097153c")
+                            && !fallbackCommand.contains("65536c")
+                            && fallbackCommand.contains("cache")
+                            && fallbackCommand.contains("databases"),
+                    "fallback must cover large preferences, app files, cache and all database files up to 2MB");
+            RootShellExecutor.Result fallbackShell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", fallbackCommand}, 15000L);
+            RootAttributionScanner.Report fallback = RootAttributionScanner.parseOutput(
+                    fallbackShell.stdout, fallbackShell.stderr, fallbackShell.exitCode,
+                    fallbackShell.timedOut, Arrays.asList(unityPkg, databasePkg),
+                    Provider.SINGULAR, false);
+            check(!fallbackShell.timedOut && fallback.commandSucceeded,
+                    "UTF-16LE Singular fallback should complete without timing out");
+            check(unitySdid.equals(SelectionExport.singularSdid(
+                            fallback.recordsByPackage.get(unityPkg).get(Provider.SINGULAR))),
+                    "fallback must decode a large ordinary-named Unity preferences XML as UTF-16LE");
+            check(databaseSdid.equals(SelectionExport.singularSdid(
+                            fallback.recordsByPackage.get(databasePkg).get(Provider.SINGULAR))),
+                    "fallback must decode an ordinary-named UTF-16LE SQLite database and recover its SDID");
         } finally {
             deleteTree(root);
         }
