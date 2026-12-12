@@ -2308,7 +2308,7 @@ public class MainActivity extends Activity {
             LinearLayout content = new LinearLayout(this);
             content.setOrientation(LinearLayout.VERTICAL);
             content.setGravity(Gravity.CENTER);
-            content.setPadding(dp(4), dp(13), dp(4), dp(5));
+            content.setPadding(dp(4), dp(24), dp(4), dp(5));
             tile.addView(content, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -2349,20 +2349,19 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(14)));
 
             TextView selectionMark = new TextView(this);
-            selectionMark.setText(selected ? "SELECTED" : "");
+            selectionMark.setText(selected ? "✓  SELECTED" : "");
             selectionMark.setTextColor(0xFFFFE7A3);
-            selectionMark.setTextSize(7.4f);
-            selectionMark.setLetterSpacing(0.10f);
+            selectionMark.setTextSize(7.8f);
+            selectionMark.setLetterSpacing(0.08f);
             selectionMark.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             selectionMark.setGravity(Gravity.CENTER);
             selectionMark.setPadding(dp(7), dp(2), dp(7), dp(2));
             selectionMark.setBackground(selected ? selectedBadgeDrawable() : null);
-            selectionMark.setRotation(4f);
+            selectionMark.setRotation(0f);
             selectionMark.setElevation(dp(3));
             FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(19), Gravity.TOP | Gravity.END);
-            badgeLp.topMargin = dp(7);
-            badgeLp.rightMargin = dp(7);
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(19), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            badgeLp.topMargin = dp(4);
             tile.addView(selectionMark, badgeLp);
 
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
@@ -2406,7 +2405,7 @@ public class MainActivity extends Activity {
                 : (hasProvider ? glassDrawable(false) : inactiveTileDrawable()));
         tile.root.setElevation(dp(selected ? 9 : 1));
         tile.root.setTranslationZ(dp(selected ? 5 : 0));
-        tile.selectedMark.setText(selected ? "SELECTED" : "");
+        tile.selectedMark.setText(selected ? "✓  SELECTED" : "");
         tile.selectedMark.setBackground(selected ? selectedBadgeDrawable() : null);
         tile.selectedMark.setTextColor(0xFFFFE7A3);
         tile.name.setTextColor(selected ? 0xFFFFD86B
@@ -2421,7 +2420,7 @@ public class MainActivity extends Activity {
     private String categoryAndProvider(Item item) {
         String primary = preferredProvider(item);
         if (primary != null) return Provider.displayName(primary);
-        return candidateProviders(item).isEmpty() ? "STANDARD APP" : "SDK DETECTED";
+        return candidateProviders(item).isEmpty() ? "" : "SDK DETECTED";
     }
 
 
@@ -3366,34 +3365,35 @@ public class MainActivity extends Activity {
 
     private Drawable glassDrawable(boolean strong) {
         int[] frameColors = strong
-                ? new int[]{0x88D4AF37, 0xE0D4AF37, 0x88D4AF37}
-                : new int[]{0x2ED4AF37, 0x55D4AF37, 0x2ED4AF37};
+                ? new int[]{0xFF8A6314, 0xFFF5D061, 0xFFD4AF37}
+                : new int[]{0x558A6314, 0x88D4AF37, 0x558A6314};
         int[] fillColors = strong
-                ? new int[]{0xFF211B10, 0xFF121318, 0xFF19150D}
-                : new int[]{0xFF0C0B08, 0xFF171309, 0xFF0C0B08};
+                ? new int[]{0xFF211806, 0xFF090806, 0xFF171108}
+                : new int[]{0xFF171309, 0xFF080706, 0xFF100D08};
         GradientDrawable frame = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT, frameColors);
         frame.setCornerRadius(dp(14));
         GradientDrawable fill = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM, fillColors);
         fill.setCornerRadius(dp(13));
+        fill.setStroke(dp(1), strong ? 0xBFF5D061 : 0x558A6314);
         android.graphics.drawable.LayerDrawable layered =
                 new android.graphics.drawable.LayerDrawable(new Drawable[]{frame, fill});
         layered.setLayerInset(1, dp(1), dp(1), dp(1), dp(1));
         return new RippleDrawable(
-                ColorStateList.valueOf(strong ? 0x44D4AF37 : 0x26FFFFFF), layered, null);
+                ColorStateList.valueOf(strong ? 0x44D4AF37 : 0x22D4AF37), layered, null);
     }
 
     private Drawable readyMetricDrawable() {
         GradientDrawable frame = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xFFD4AF37, 0xFFFFE59A, 0xFFD4AF37});
+                new int[]{0xFFD4AF37, 0xFFFFF3C4, 0xFFD4AF37});
         frame.setCornerRadius(dp(14));
         GradientDrawable fill = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF211B10, 0xFF0C0B08, 0xFF18140C});
+                new int[]{0xFF211806, 0xFF090806, 0xFF171108});
         fill.setCornerRadius(dp(13));
-        fill.setStroke(dp(1), 0xA6D4AF37);
+        fill.setStroke(dp(1), 0xA6F5D061);
         android.graphics.drawable.LayerDrawable layered =
                 new android.graphics.drawable.LayerDrawable(new Drawable[]{frame, fill});
         layered.setLayerInset(1, dp(1), dp(1), dp(1), dp(1));
@@ -3403,22 +3403,22 @@ public class MainActivity extends Activity {
     private Drawable selectedBadgeDrawable() {
         GradientDrawable badge = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xFF9E792A, 0xFF3A2A12, 0xFF20190D});
-        badge.setCornerRadius(dp(7));
-        badge.setStroke(dp(1), 0xFFFFE19A);
+                new int[]{0xFF3D2C0A, 0xFF8A6314, 0xFF3D2C0A});
+        badge.setCornerRadius(dp(9));
+        badge.setStroke(dp(1), 0xFFF5D061);
         return badge;
     }
 
     private Drawable selectedTileDrawable() {
         GradientDrawable outer = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xFF8D6B27, 0xFFFFE49A, 0xFFD4AF37});
-        outer.setCornerRadius(dp(18));
+                new int[]{0xFF8A6314, 0xFFFFE19A, 0xFFD4AF37});
+        outer.setCornerRadius(dp(17));
         GradientDrawable inner = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF211A0D, 0xFF050507, 0xFF171309});
-        inner.setCornerRadius(dp(16));
-        inner.setStroke(dp(1), 0xBFE8C45C);
+                new int[]{0xFF211806, 0xFF080706, 0xFF171108});
+        inner.setCornerRadius(dp(15));
+        inner.setStroke(dp(1), 0xC8F5D061);
         android.graphics.drawable.LayerDrawable layered =
                 new android.graphics.drawable.LayerDrawable(new Drawable[]{outer, inner});
         layered.setLayerInset(1, dp(2), dp(2), dp(2), dp(2));
@@ -3426,12 +3426,19 @@ public class MainActivity extends Activity {
     }
 
     private Drawable inactiveTileDrawable() {
-        GradientDrawable surface = new GradientDrawable(
+        GradientDrawable outer = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF0C0B08, 0xFF050507});
-        surface.setCornerRadius(dp(18));
-        surface.setStroke(dp(1), 0x22D4AF37);
-        return new RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), surface, null);
+                new int[]{0xFF3D2C0A, 0xFF0C0B08, 0xFF3D2C0A});
+        outer.setCornerRadius(dp(16));
+        GradientDrawable inner = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF171309, 0xFF080706});
+        inner.setCornerRadius(dp(15));
+        inner.setStroke(dp(1), 0x338A6314);
+        android.graphics.drawable.LayerDrawable layered =
+                new android.graphics.drawable.LayerDrawable(new Drawable[]{outer, inner});
+        layered.setLayerInset(1, dp(1), dp(1), dp(1), dp(1));
+        return new RippleDrawable(ColorStateList.valueOf(0x22D4AF37), layered, null);
     }
 
     private Drawable rounded(int color, int strokeColor, float radiusPx) {
