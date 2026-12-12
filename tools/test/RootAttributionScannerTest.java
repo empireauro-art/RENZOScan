@@ -120,6 +120,9 @@ public final class RootAttributionScannerTest {
                         && !fallback.contains("head -n 128")
                         && !fallback.contains("head -n 64"),
                 "targeted fallback must include hidden files and inspect every files/database entry");
+        check(fallback.contains("install_receipt_id")
+                        && fallback.contains("attribution_install_id"),
+                "text and binary fallback readers must search the full Singular Install ID key family");
     }
 
     private static void testGeneratedShellCommandsPassSyntaxCheck() throws Exception {

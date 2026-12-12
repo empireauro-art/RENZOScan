@@ -606,11 +606,11 @@ final class RootAttributionScanner {
                 .append("tf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
                 .append("printf '\\n").append(FILE_TEXT_BEGIN).append("\\t%s\\n' \"$f\"; ")
                 .append("(tr -d '\\000' < \"$f\" 2>/dev/null | ")
-                .append("grep -aoEi '.{0,80}(sdid|singular|install_id|siid|device_id|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}).{0,100}' 2>/dev/null | ")
+                .append("grep -aoEi '.{0,80}(sdid|singular|install_id|install_receipt_id|attribution_install_id|siid|device_id|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}).{0,100}' 2>/dev/null | ")
                 .append("head -c 16384); ")
                 .append("printf '\\n").append(FILE_END).append("\\n'; }; ")
                 .append("bf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
-                .append("grep -aobEi 'singular|sdid|install_id|siid|device_id' \"$f\" 2>/dev/null | head -n 8 | ")
+                .append("grep -aobEi 'singular|sdid|install_id|install_receipt_id|attribution_install_id|siid|device_id' \"$f\" 2>/dev/null | head -n 8 | ")
                 .append("while IFS=: read -r off match; do [ -n \"$off\" ] || continue; ")
                 .append("start=$((off > 32 ? off - 32 : 0)); ")
                 .append("printf '\\n").append(FILE_HEX_BEGIN).append("\\t%s#raw_%s\\n' \"$f\" \"$off\"; ")
@@ -1311,7 +1311,8 @@ final class RootAttributionScanner {
         if (bytes == null || bytes.length < 20) return null;
         String[] markers = new String[]{
                 "singular_install_id", "singular_sdid", "singular-id",
-                "singular_id", "singular", "install_id", "sdid"
+                "singular_id", "singular", "install_id", "install_receipt_id",
+                "attribution_install_id", "sdid"
         };
         for (String marker : markers) {
             String found = findRawUuidNearMarker(bytes, marker.getBytes(StandardCharsets.US_ASCII));
