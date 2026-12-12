@@ -51,6 +51,7 @@ final class RootAttributionScanner {
     private static final String FILE_BEGIN = "RENZO_FILE_BEGIN";
     private static final String FILE_BASE64_BEGIN = "RENZO_FILE_BASE64_BEGIN";
     private static final String FILE_HEX_BEGIN = "RENZO_FILE_HEX_BEGIN";
+    private static final String FILE_TEXT_BEGIN = "RENZO_FILE_TEXT_BEGIN";
     private static final String FILE_END = "RENZO_FILE_END";
     private static final String BASE64_PAYLOAD_PREFIX = "RENZO_BASE64_PAYLOAD:";
     private static final String HEX_PAYLOAD_PREFIX = "RENZO_HEX_PAYLOAD:";
@@ -485,17 +486,39 @@ final class RootAttributionScanner {
         }
         command.append("printf '").append(ROOT_MARKER).append("\\n'; ")
                 .append("rf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
+                .append("n=$(wc -c < \"$f\" 2>/dev/null); ")
+                .append("[ -n \"$n\" ] && [ \"$n\" -le 65536 ] 2>/dev/null || return; ")
                 .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
                 .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
                 .append("printf '\\n").append(FILE_END).append("\\n'; }; ")
+                .append("tf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
+                .append("printf '\\n").append(FILE_TEXT_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                .append("(tr -d '\\000' < \"$f\" 2>/dev/null | ")
+                .append("grep -aoEi '.{0,80}(sdid|singular|install_id|siid|device_id|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}).{0,100}' 2>/dev/null | ")
+                .append("head -c 16384); ")
+                .append("printf '\\n").append(FILE_END).append("\\n'; }; ")
+                .append("bf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
+                .append("grep -aobEi 'singular|sdid|install_id|siid|device_id' \"$f\" 2>/dev/null | head -n 8 | ")
+                .append("while IFS=: read -r off match; do [ -n \"$off\" ] || continue; ")
+                .append("start=$((off > 32 ? off - 32 : 0)); ")
+                .append("printf '\\n").append(FILE_HEX_BEGIN).append("\\t%s#raw_%s\\n' \"$f\" \"$off\"; ")
+                .append("dd if=\"$f\" bs=1 skip=\"$start\" count=256 2>/dev/null | ")
+                .append("od -An -v -tx1 2>/dev/null | tr -d ' \\r\\n'; ")
+                .append("printf '\\n").append(FILE_END).append("\\n'; done; }; ")
                 .append("sf(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                .append("find \"$root\" -maxdepth 4 -type f -size -")
-                .append(SINGULAR_FALLBACK_FILE_LIMIT_BYTES + 1L).append("c 2>/dev/null | ")
-                .append("while IFS= read -r f; do rf \"$f\"; done; }; ")
+                .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
+                .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
+                .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; fi; done; }; ")
+                .append("ff(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
+                .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
+                .append("case \"$f\" in */.*/*|*singular*|*sdid*|*install*|*playerprefs*|*UnityPlayer*|*.xml|*.json|*.txt|*.conf|*.properties|*.db*|*.sqlite*) ")
+                .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
+                .append("if [ \"$n\" -le 65536 ] 2>/dev/null && ")
+                .append("case \"$f\" in */.*/*|*singular*|*sdid*|*install*|*playerprefs*|*UnityPlayer*) true ;; *) false ;; esac; ")
+                .append("then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi ;; esac; done; }; ")
                 .append("df(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                .append("find \"$root\" -maxdepth 4 -type f -size -")
-                .append(SINGULAR_FALLBACK_FILE_LIMIT_BYTES + 1L).append("c 2>/dev/null | ")
-                .append("while IFS= read -r f; do rf \"$f\"; done; }; ")
+                .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
+                .append("tf \"$f\"; bf \"$f\"; done; }; ")
                 .append("lf(){ root=\"$1\"; base=\"$2\"; [ -d \"$root\" ] || return; ")
                 .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | head -n 40 | ")
                 .append("while IFS= read -r f; do rel=$(printf '%s' \"$f\" | sed \"s#^$base/##\"); ")
@@ -503,8 +526,9 @@ final class RootAttributionScanner {
                 .append("done; }; ")
                 .append("scanapp(){ d=\"$1\"; [ -d \"$d\" ] || return; ")
                 .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; ")
-                .append("for c in shared_prefs files no_backup cache; do ")
-                .append("sf \"$d/$c\"; lf \"$d/$c\" \"$d\"; done; ")
+                .append("sf \"$d/shared_prefs\"; lf \"$d/shared_prefs\" \"$d\"; ")
+                .append("sf \"$d/no_backup\"; lf \"$d/no_backup\" \"$d\"; ")
+                .append("ff \"$d/files\"; lf \"$d/files\" \"$d\"; ")
                 .append("df \"$d/databases\"; lf \"$d/databases\" \"$d\"; }; ");
 
         for (String pkg : packages) {
@@ -524,7 +548,7 @@ final class RootAttributionScanner {
                 if (trimmed.isEmpty()) continue;
                 command.append("ext=")
                         .append(shellQuote(trimmed + "/" + pkg))
-                        .append("; sf \"$ext\"; lf \"$ext\" \"$ext\"; ");
+                        .append("; ff \"$ext\"; lf \"$ext\" \"$ext\"; ");
             }
         }
         command.append("exit 0");
@@ -700,8 +724,9 @@ final class RootAttributionScanner {
             }
             boolean base64File = line.startsWith(FILE_BASE64_BEGIN + "\t");
             boolean hexFile = line.startsWith(FILE_HEX_BEGIN + "\t");
+            boolean textFile = line.startsWith(FILE_TEXT_BEGIN + "\t");
             boolean plainFile = line.startsWith(FILE_BEGIN + "\t");
-            if (base64File || hexFile || plainFile) {
+            if (base64File || hexFile || textFile || plainFile) {
                 int markerTab = line.indexOf('\t');
                 String path = line.substring(markerTab + 1);
                 StringBuilder body = new StringBuilder();
@@ -722,6 +747,7 @@ final class RootAttributionScanner {
                                 Provider.SINGULAR.equals(requestedProvider));
                         else if (hexFile) value = decodeAppFilePayload(path, decodeHexPayload(value),
                                 Provider.SINGULAR.equals(requestedProvider));
+                        else if (textFile) value = value.replace((char) 0, ' ');
                         appFiles.computeIfAbsent(pkg, ignored -> new LinkedHashMap<>())
                                 .put(path, value == null ? "" : value);
                         scannedPackages.add(pkg);
