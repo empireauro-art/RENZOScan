@@ -14,6 +14,13 @@ android {
         targetSdk 34
         versionCode 1
         versionName '1.0'
+        // Keep only the app's supported UI locales from AndroidX / Play Services resources.
+        resConfigs 'en', 'ar'
+    }
+
+    // Keep source artwork byte-for-byte; disable the legacy PNG cruncher.
+    aaptOptions {
+        cruncherEnabled = false
     }
 
     if (ksFile.exists()) {

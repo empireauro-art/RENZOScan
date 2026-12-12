@@ -14,6 +14,7 @@ public final class RootAttributionScannerTest {
     public static void main(String[] args) throws Exception {
         testCommandIsShortAndReadsCompleteFiles();
         testArrowsQuickAndDeepCommandsStayCompact();
+        testSingularFallbackIsScopedToOneSelectedApp();
         testGeneratedShellCommandsPassSyntaxCheck();
         testQuickSingularReadDoesNotExtractInstallId();
         testQuickSingularReadsOnlyTargetedFiles();
@@ -129,6 +130,27 @@ public final class RootAttributionScannerTest {
                         && fallback.contains("grep -aoEi")
                         && !fallback.contains(".dump"),
                 "targeted fallback must query at most 50 Singular events and retain the 16KB grep fallback");
+    }
+
+    private static void testSingularFallbackIsScopedToOneSelectedApp() {
+        String selected = "com.example.selected";
+        String other = "com.example.other";
+        RootAttributionScanner.Report emptyPrimary = new RootAttributionScanner.Report(
+                true, Collections.emptyMap(), Collections.emptyMap(), 2,
+                "ROOT OK • 0 ID RECORDS READ", null, false, true);
+        check(RootAttributionScanner.singularFallbackTargets(
+                        Collections.singletonList(selected), emptyPrimary)
+                        .equals(Collections.singletonList(selected)),
+                "a selected app with no quick-path SDID must be eligible for fallback");
+        check(RootAttributionScanner.singularFallbackTargets(
+                        Arrays.asList(selected, other), emptyPrimary).isEmpty(),
+                "multi-app prewarm must never start recursive Singular fallback");
+        RootAttributionScanner.Report noRoot = new RootAttributionScanner.Report(
+                false, Collections.emptyMap(), Collections.emptyMap(), 0,
+                "ROOT DENIED", null, false, false);
+        check(RootAttributionScanner.singularFallbackTargets(
+                        Collections.singletonList(selected), noRoot).isEmpty(),
+                "fallback must not start when the quick path did not verify root");
     }
 
     private static void testGeneratedShellCommandsPassSyntaxCheck() throws Exception {
