@@ -11,8 +11,7 @@ public final class RootShellExecutorTest {
         testStderrIsCapturedSeparately();
         testTimeoutIsReported();
         testCancellationKillsTheShellProcess();
-        testScriptFileSuCommandIsShortAndQuoted();
-        testScriptFileRunnerExecutesAndCleansUp();
+        testStdinScriptRunnerExecutesAndCapturesOutput();
         testClosedStdinScriptFinishesWithoutHanging();
         System.out.println("RootShellExecutorTest: OK");
     }
@@ -97,19 +96,6 @@ public final class RootShellExecutorTest {
         }
     }
 
-
-    private static void testScriptFileSuCommandIsShortAndQuoted() throws Exception {
-        File folder = Files.createTempDirectory("renzo cache with spaces").toFile();
-        File script = new File(folder, "scan script.sh");
-        String[] command = RootShellExecutor.buildScriptFileSuCommand(script);
-        check(command.length == 3 && "su".equals(command[0]) && "-c".equals(command[1]),
-                "production script mode must invoke only su -c plus one short shell argument");
-        check(command[2].startsWith("sh '") && command[2].endsWith("'"),
-                "script path must be shell-quoted inside sh <path>");
-        check(command[2].length() < 180,
-                "script mode su command must remain short regardless of script source length");
-        deleteTree(folder);
-    }
 
     private static void testScriptFileRunnerExecutesAndCleansUp() throws Exception {
         File folder = Files.createTempDirectory("renzo-script-runner").toFile();
