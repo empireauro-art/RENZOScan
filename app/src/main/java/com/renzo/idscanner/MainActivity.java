@@ -1,6 +1,7 @@
 package com.renzo.idscanner;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.animation.ValueAnimator;
 import android.content.ClipData;
@@ -27,11 +28,13 @@ import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.os.Build;
 import android.text.TextUtils;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.ImageView;
@@ -204,6 +207,7 @@ public class MainActivity extends Activity {
             Collections.synchronizedList(new ArrayList<>());
     private volatile SessionLogEntry activeSessionLogEntry;
     private TextView selectedAppText;
+    private String appSearchQuery = "";
     private LinearLayout providerSelectorRow;
     private LinearLayout secondaryProviderRow;
     private LinearLayout singularPanel;
@@ -1219,6 +1223,10 @@ public class MainActivity extends Activity {
     }
 
     private void buildSelectedInfo() {
+        LinearLayout selectedRow = new LinearLayout(this);
+        selectedRow.setOrientation(LinearLayout.HORIZONTAL);
+        selectedRow.setGravity(Gravity.CENTER_VERTICAL);
+
         selectedAppText = new TextView(this);
         selectedAppText.setText("TAP AN APP TO VIEW ITS ATTRIBUTION ID");
         selectedAppText.setTextColor(MUTED);
@@ -1229,8 +1237,24 @@ public class MainActivity extends Activity {
         selectedAppText.setEllipsize(TextUtils.TruncateAt.END);
         selectedAppText.setPadding(dp(9), dp(2), dp(9), dp(2));
         selectedAppText.setBackground(glassDrawable(false));
-        page.addView(selectedAppText, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+        selectedRow.addView(selectedAppText, new LinearLayout.LayoutParams(
+                0, dp(36), 1f));
+
+        TextView searchButton = new TextView(this);
+        searchButton.setText("⌕");
+        searchButton.setTextColor(0xFFF5D061);
+        searchButton.setTextSize(23f);
+        searchButton.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        searchButton.setGravity(Gravity.CENTER);
+        searchButton.setContentDescription("Search installed apps");
+        searchButton.setBackground(glassDrawable(true));
+        searchButton.setClickable(true);
+        searchButton.setFocusable(true);
+        searchButton.setOnClickListener(v -> showAppSearchDialog());
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(dp(42), dp(36));
+        searchLp.leftMargin = dp(6);
+        selectedRow.addView(searchButton, searchLp);
+        page.addView(selectedRow);
 
         providerSelectorRow = new LinearLayout(this);
         providerSelectorRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1247,17 +1271,65 @@ public class MainActivity extends Activity {
         secondaryProviderRow.setVisibility(View.GONE);
         page.addView(secondaryProviderRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
     }
 
-    private void buildSingularPanel() {
+    private void showAppSearchDialog() {
+        EditText query = new EditText(this);
+        query.setSingleLine(true);
+        query.setText(appSearchQuery);
+        query.setHint("App name or package");
+        query.setTextColor(0xFFFFF3C4);
+        query.setHintTextColor(0xFF8A6314);
+        query.setTextSize(14f);
+        query.setInputType(InputType.TYPE_CLASS_TEXT);
+        query.setSelectAllOnFocus(true);
+        query.setPadding(dp(12), dp(9), dp(12), dp(9));
+        query.setBackground(rounded(0xFF0C0B08, 0xFF8A6314, dp(12)));
+
+        LinearLayout dialogBody = new LinearLayout(this);
+        dialogBody.setOrientation(LinearLayout.VERTICAL);
+        dialogBody.setPadding(dp(22), dp(8), dp(22), dp(4));
+        dialogBody.addView(query, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("FIND AN APP")
+                .setView(dialogBody)
+                .setPositiveButton("FILTER", (d, which) -> {
+                    appSearchQuery = query.getText() == null
+                            ? "" : query.getText().toString().trim();
+                    rebuildGrid();
+                    if (!appSearchQuery.isEmpty() && appGrid.getChildCount() == 0) {
+                        Toast.makeText(this, "NO MATCHING APPS", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNeutralButton("SHOW ALL", (d, which) -> {
+                    appSearchQuery = "";
+                    rebuildGrid();
+                })
+                .setNegativeButton("CANCEL", null)
+                .create();
+
+        dialog.setOnShowListener(ignored -> {
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setBackgroundDrawable(
+                        rounded(0xFF0C0B08, 0xFF8A6314, dp(18)));
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(0xFFF5D061);
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setTextColor(0xFFD4AF37);
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(0xFFB5A06E);
+        });
+        dialog.show();
+    }
+
+        private void buildSingularPanel() {
         singularPanel = new LinearLayout(this);
         singularPanel.setOrientation(LinearLayout.HORIZONTAL);
         singularPanel.setVisibility(View.GONE);
         singularPanel.setPadding(0, dp(4), 0, dp(3));
         singularInstallValue = addSingularCopyCard(
-                singularPanel, "INSTALL ID", "TAP TO EXTRACT INSTALL ID", true);
-        singularSdidValue = addSingularCopyCard(singularPanel, "SDID", "NOT FOUND", false);
+                singularPanel, "▣  INSTALL ID", "TAP TO EXTRACT INSTALL ID", true);
+        singularSdidValue = addSingularCopyCard(singularPanel, "◉  SDID", "NOT FOUND", false);
         page.addView(singularPanel);
     }
 
@@ -2290,8 +2362,20 @@ public class MainActivity extends Activity {
         if (appGrid == null) return;
         appGrid.removeAllViews();
         appTiles.clear();
-        for (int index = 0; index < items.size(); index++) {
-            Item item = items.get(index);
+
+        List<Item> visibleItems = new ArrayList<>();
+        String query = appSearchQuery == null ? "" : appSearchQuery.trim()
+                .toLowerCase(java.util.Locale.ROOT);
+        for (Item candidate : items) {
+            if (query.isEmpty()
+                    || candidate.label.toLowerCase(java.util.Locale.ROOT).contains(query)
+                    || candidate.pkg.toLowerCase(java.util.Locale.ROOT).contains(query)) {
+                visibleItems.add(candidate);
+            }
+        }
+
+        for (int index = 0; index < visibleItems.size(); index++) {
+            Item item = visibleItems.get(index);
             FrameLayout tile = new FrameLayout(this);
             tile.setClipChildren(false);
             tile.setClipToPadding(false);
@@ -2360,12 +2444,14 @@ public class MainActivity extends Activity {
             selectionMark.setRotation(0f);
             selectionMark.setElevation(dp(3));
             FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(19), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(19),
+                    Gravity.TOP | Gravity.CENTER_HORIZONTAL);
             badgeLp.topMargin = dp(4);
             tile.addView(selectionMark, badgeLp);
 
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
-                    GridLayout.spec(index / 4), GridLayout.spec(index % 4, GridLayout.FILL, 1f));
+                    GridLayout.spec(index / 4),
+                    GridLayout.spec(index % 4, GridLayout.FILL, 1f));
             lp.width = 0;
             lp.height = dp(126);
             lp.setMargins(dp(3), dp(4), dp(3), dp(4));
@@ -2375,7 +2461,7 @@ public class MainActivity extends Activity {
         lastVisualSelectionPackage = selectedItem == null ? null : selectedItem.pkg;
     }
 
-    private void animateSelectedTile() {
+        private void animateSelectedTile() {
         if (selectedItem == null) return;
         AppTile selected = appTiles.get(selectedItem.pkg);
         if (selected == null) return;
