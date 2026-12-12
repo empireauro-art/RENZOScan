@@ -13,6 +13,7 @@ public final class RootShellExecutorTest {
         testCancellationKillsTheShellProcess();
         testScriptFileSuCommandIsShortAndQuoted();
         testScriptFileRunnerExecutesAndCleansUp();
+        testClosedStdinScriptFinishesWithoutHanging();
         System.out.println("RootShellExecutorTest: OK");
     }
 
@@ -116,11 +117,12 @@ public final class RootShellExecutorTest {
             String script = "printf 'SCRIPT_BODY_OK\\n'; printf 'script stderr fixture\\n' >&2; exit 0";
             RootShellExecutor.Result result = RootShellExecutor.executeScriptFileForTest(
                     script, folder, 3000L);
-            check(result.usedScriptFile, "script runner must report that a file was used");
+            check(!result.usedScriptFile, "stdin script runner must not create a temporary script file");
+            check(result.scriptPath.isEmpty(), "stdin script runner must not report a temporary path");
             check(result.scriptBody.contains("SCRIPT_BODY_OK"),
                     "the executed script source must remain available in diagnostics");
-            check(result.executionCommand.startsWith("sh "),
-                    "the test runner should invoke the script through sh <path>");
+            check(result.executionCommand.equals("sh (stdin; closed)"),
+                    "the test runner must report stdin execution with a closed input stream");
             check(result.stdout.contains("RENZO_SCRIPT_FILE_STARTED")
                             && result.stdout.contains("SCRIPT_BODY_OK"),
                     "the file script must emit its start marker and execute its body");
@@ -128,8 +130,38 @@ public final class RootShellExecutorTest {
                     "stderr from the script file must be captured");
             check(result.exitCode == 0 && !result.timedOut,
                     "script-file execution must preserve the shell exit code");
-            check(!new File(result.scriptPath).exists(),
-                    "temporary script must be removed after process completion");
+            check(result.scriptPath.isEmpty(),
+                    "stdin execution must not leave a temporary script path");
+        } finally {
+            deleteTree(folder);
+        }
+    }
+
+    private static void testClosedStdinScriptFinishesWithoutHanging() throws Exception {
+        File folder = Files.createTempDirectory("renzo-stdin-runner").toFile();
+        try {
+            StringBuilder largeScript = new StringBuilder(256 * 1024);
+            largeScript.append("printf 'STDIN_SCRIPT_BEGIN\\n';\\n");
+            for (int i = 0; i < 12000; i++) {
+                largeScript.append(": # stdin-line-").append(i).append('\\n');
+            }
+            largeScript.append("printf 'STDIN_SCRIPT_END\\n';\\n");
+            long started = System.nanoTime();
+            RootShellExecutor.Result result = RootShellExecutor.executeScriptFileForTest(
+                    largeScript.toString(), folder, 2500L);
+            long elapsed = (System.nanoTime() - started) / 1_000_000L;
+            check(!result.timedOut && result.exitCode == 0,
+                    "closed-stdin shell must finish the complete script before timeout");
+            check(result.stdout.contains("RENZO_SCRIPT_FILE_STARTED")
+                            && result.stdout.contains("STDIN_SCRIPT_BEGIN")
+                            && result.stdout.contains("STDIN_SCRIPT_END"),
+                    "stdin script must execute from its first command through its final command");
+            check(!result.usedScriptFile && result.scriptPath.isEmpty(),
+                    "stdin mode must not create or report a script file");
+            check(result.executionCommand.contains("stdin; closed"),
+                    "diagnostics must identify closed-stdin execution mode");
+            check(elapsed < 2500L,
+                    "closing stdin must let the shell terminate instead of hanging");
         } finally {
             deleteTree(folder);
         }
