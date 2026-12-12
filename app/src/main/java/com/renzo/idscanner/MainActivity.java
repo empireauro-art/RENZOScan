@@ -3456,8 +3456,43 @@ public class MainActivity extends Activity {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
+    private void startLuxuryShimmer() {
+        luxuryShimmerPaused = false;
+        if (brandTitleView != null) {
+            brandTitleView.removeCallbacks(luxuryShimmerTask);
+            brandTitleView.postDelayed(luxuryShimmerTask, 6200L);
+        }
+    }
+
+    private void stopLuxuryShimmer() {
+        luxuryShimmerPaused = true;
+        if (brandTitleView != null) brandTitleView.removeCallbacks(luxuryShimmerTask);
+        if (activeLuxuryShimmer != null) {
+            activeLuxuryShimmer.cancel();
+            activeLuxuryShimmer = null;
+        }
+        if (brandTitleView != null) {
+            brandTitleView.setShadowLayer(dp(6), 0, dp(2), 0x665A3D10);
+        }
+        if (crownMarkView != null) crownMarkView.setShimmerProgress(0.5f);
+        if (statusPanel != null) statusPanel.setAlpha(1f);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        startLuxuryShimmer();
+    }
+
+    @Override
+    protected void onPause() {
+        stopLuxuryShimmer();
+        super.onPause();
+    }
+
     @Override
     protected void onDestroy() {
+        stopLuxuryShimmer();
         super.onDestroy();
         cancelActiveSdkScans();
         sdkScanWorkers.shutdownNow();
@@ -3468,38 +3503,100 @@ public class MainActivity extends Activity {
     }
 
     /** Lightweight premium black/gold background painted in Canvas, with no bitmap asset. */
+    /** Custom metallic royal crest: layered facets, engraved rim and moving specular glint. */
     private final class CrownMarkView extends View {
+        private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint metal = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint band = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint jewel = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path crownPath = new Path();
+        private final Path facetPath = new Path();
+        private float shimmerProgress = 0.5f;
 
         CrownMarkView(Context context) {
             super(context);
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+            glow.setStyle(Paint.Style.FILL);
             metal.setStyle(Paint.Style.FILL);
-            metal.setShader(new LinearGradient(0, 0, 0, dp(24),
-                    new int[]{0xFFFFF0B2, 0xFFE0BD4F, 0xFF9A7424},
-                    null, Shader.TileMode.CLAMP));
-            metal.setShadowLayer(dp(5), 0, dp(1), 0x887A5A19);
-            jewel.setColor(0xFFFFF8DE);
+            metal.setShadowLayer(dp(6), 0, dp(2), 0xAA7A5718);
+            edge.setStyle(Paint.Style.STROKE);
+            edge.setStrokeWidth(dp(0.8f));
+            edge.setStrokeJoin(Paint.Join.ROUND);
+            edge.setColor(0xFFFFF2B8);
+            band.setStyle(Paint.Style.FILL);
             jewel.setStyle(Paint.Style.FILL);
+            jewel.setColor(0xFFFFF7D6);
+            glint.setStyle(Paint.Style.FILL);
+        }
+
+        void setShimmerProgress(float progress) {
+            shimmerProgress = Math.max(0f, Math.min(1f, progress));
+            invalidate();
         }
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             float w = getWidth(), h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+
+            glow.setShader(new RadialGradient(w * 0.5f, h * 0.50f, h * 0.85f,
+                    new int[]{0x665D4518, 0x224A3510, 0x004A3510},
+                    null, Shader.TileMode.CLAMP));
+            canvas.drawCircle(w * 0.5f, h * 0.50f, h * 0.85f, glow);
+
+            metal.setShader(new LinearGradient(0, h * 0.04f, 0, h * 0.88f,
+                    new int[]{0xFFFFF3BD, 0xFFE5C158, 0xFFB8860B},
+                    new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
+
             crownPath.reset();
-            crownPath.moveTo(w * .12f, h * .28f);
-            crownPath.lineTo(w * .32f, h * .48f);
-            crownPath.lineTo(w * .43f, h * .10f);
-            crownPath.lineTo(w * .57f, h * .48f);
-            crownPath.lineTo(w * .78f, h * .25f);
-            crownPath.lineTo(w * .72f, h * .78f);
-            crownPath.lineTo(w * .20f, h * .78f);
+            crownPath.moveTo(w * 0.08f, h * 0.24f);
+            crownPath.lineTo(w * 0.25f, h * 0.46f);
+            crownPath.quadTo(w * 0.29f, h * 0.50f, w * 0.33f, h * 0.40f);
+            crownPath.lineTo(w * 0.43f, h * 0.10f);
+            crownPath.quadTo(w * 0.46f, h * 0.02f, w * 0.50f, h * 0.13f);
+            crownPath.lineTo(w * 0.61f, h * 0.43f);
+            crownPath.quadTo(w * 0.65f, h * 0.50f, w * 0.69f, h * 0.39f);
+            crownPath.lineTo(w * 0.88f, h * 0.22f);
+            crownPath.lineTo(w * 0.81f, h * 0.76f);
+            crownPath.quadTo(w * 0.50f, h * 0.88f, w * 0.17f, h * 0.76f);
             crownPath.close();
             canvas.drawPath(crownPath, metal);
-            canvas.drawRect(w * .20f, h * .82f, w * .73f, h * .94f, metal);
-            canvas.drawCircle(w * .43f, h * .34f, dp(1.3f), jewel);
-            canvas.drawCircle(w * .57f, h * .34f, dp(1.3f), jewel);
+            canvas.drawPath(crownPath, edge);
+
+            facetPath.reset();
+            facetPath.moveTo(w * 0.11f, h * 0.28f);
+            facetPath.lineTo(w * 0.30f, h * 0.54f);
+            facetPath.lineTo(w * 0.43f, h * 0.16f);
+            facetPath.lineTo(w * 0.50f, h * 0.52f);
+            facetPath.lineTo(w * 0.61f, h * 0.52f);
+            facetPath.lineTo(w * 0.69f, h * 0.48f);
+            facetPath.lineTo(w * 0.86f, h * 0.26f);
+            edge.setColor(0xAAFFF2C0);
+            canvas.drawPath(facetPath, edge);
+
+            band.setShader(new LinearGradient(0, h * 0.70f, 0, h * 0.96f,
+                    new int[]{0xFFFFE7A0, 0xFFD4AF37, 0xFF8F671D},
+                    null, Shader.TileMode.CLAMP));
+            canvas.drawRoundRect(w * 0.16f, h * 0.70f, w * 0.84f, h * 0.94f,
+                    dp(2.5f), dp(2.5f), band);
+            edge.setColor(0xFFFFE7A0);
+            canvas.drawLine(w * 0.20f, h * 0.76f, w * 0.80f, h * 0.76f, edge);
+
+            canvas.drawCircle(w * 0.43f, h * 0.12f, dp(1.8f), jewel);
+            canvas.drawCircle(w * 0.50f, h * 0.08f, dp(1.2f), jewel);
+            canvas.drawCircle(w * 0.88f, h * 0.22f, dp(1.4f), jewel);
+            canvas.drawCircle(w * 0.08f, h * 0.24f, dp(1.4f), jewel);
+
+            float shineX = w * (-0.30f + shimmerProgress * 1.60f);
+            glint.setShader(new LinearGradient(shineX - dp(8), 0, shineX + dp(8), h,
+                    new int[]{0x00FFFFFF, 0xBFFFFFF8D9, 0x00FFFFFF},
+                    null, Shader.TileMode.CLAMP));
+            canvas.save();
+            canvas.clipPath(crownPath);
+            canvas.drawRect(0, 0, w, h, glint);
+            canvas.restore();
         }
     }
 
