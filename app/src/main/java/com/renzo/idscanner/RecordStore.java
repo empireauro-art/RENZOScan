@@ -13,6 +13,7 @@ final class RecordStore {
     static final String LEGACY_PROVIDER = "legacy";
     private static final String SEP = "::provider::";
     private static final String ROOT_FOUND = "root-found::";
+    private static final String APPSFLYER_UA_VERIFIED = "::ua_verified";
     private final SharedPreferences prefs;
 
     RecordStore(Context c) {
@@ -24,15 +25,37 @@ final class RecordStore {
                 || !RecordFormat.isValidExportRecord(record)) return false;
         String key = pkg + SEP + provider;
         String old = prefs.getString(key, null);
-        if (record.equals(old)) return true;
-        return prefs.edit().putString(key, record).commit();
+        String merged = ProviderRecordMerger.merge(provider, old, record);
+        if (merged == null) return false;
+
+        SharedPreferences.Editor editor = prefs.edit();
+        boolean changed = false;
+        if (!merged.equals(old)) {
+            editor.putString(key, merged);
+            changed = true;
+        }
+        // Accept either a real UA read from the selected app or Android's live WebView default
+        // supplied by MainActivity when the app has no stored UA. Legacy synthetic records remain
+        // hidden until a current extraction supplies an exportable Mozilla User-Agent.
+        if (Provider.APPSFLYER.equals(provider)
+                && ProviderRecordMerger.hasExportableAppsFlyerUserAgent(record)
+                && !prefs.getBoolean(key + APPSFLYER_UA_VERIFIED, false)) {
+            editor.putBoolean(key + APPSFLYER_UA_VERIFIED, true);
+            changed = true;
+        }
+        return !changed || editor.commit();
     }
 
     String get(String pkg, String provider) {
         if (pkg == null || provider == null) return null;
-        String record = prefs.getString(pkg + SEP + provider, null);
+        String key = pkg + SEP + provider;
+        String record = prefs.getString(key, null);
         if (record == null && LEGACY_PROVIDER.equals(provider)) {
             record = prefs.getString(pkg, null);
+        }
+        if (record != null && Provider.APPSFLYER.equals(provider)
+                && !prefs.getBoolean(key + APPSFLYER_UA_VERIFIED, false)) {
+            return ProviderRecordMerger.withoutUnverifiedAppsFlyerUserAgent(record);
         }
         return record;
     }
@@ -50,6 +73,12 @@ final class RecordStore {
         return out;
     }
 
+    void clearRecord(String pkg, String provider) {
+        if (pkg == null || pkg.isEmpty() || !Provider.isSupported(provider)) return;
+        String key = pkg + SEP + provider;
+        prefs.edit().remove(key).remove(key + APPSFLYER_UA_VERIFIED).commit();
+    }
+
     boolean markRootProvider(String pkg, String provider) {
         if (pkg == null || pkg.isEmpty() || !Provider.isSupported(provider)) return false;
         return prefs.edit().putBoolean(pkg + SEP + ROOT_FOUND + provider, true).commit();
@@ -62,18 +91,6 @@ final class RecordStore {
         for (String key : prefs.getAll().keySet()) {
             if (key.startsWith(prefix)) editor.remove(key);
         }
-        editor.commit();
-    }
-
-    /** Remove stale provider IDs before a successful fresh root scan is saved. */
-    void clearProviderRecords(String pkg) {
-        if (pkg == null || pkg.isEmpty()) return;
-        SharedPreferences.Editor editor = prefs.edit();
-        for (String provider : Provider.ORDERED) {
-            editor.remove(pkg + SEP + provider);
-        }
-        // Also remove any pre-provider-format record for this package.
-        editor.remove(pkg);
         editor.commit();
     }
 

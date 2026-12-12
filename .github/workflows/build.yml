@@ -43,20 +43,35 @@ jobs:
             app/src/main/java/com/renzo/idscanner/ProviderSignatureDetector.java \
             app/src/main/java/com/renzo/idscanner/SdkScanner.java \
             app/src/main/java/com/renzo/idscanner/RootAttributionScanner.java \
+            app/src/main/java/com/renzo/idscanner/RootShellExecutor.java \
             app/src/main/java/com/renzo/idscanner/SelectionExport.java \
+            app/src/main/java/com/renzo/idscanner/ScanStatus.java \
+            app/src/main/java/com/renzo/idscanner/ScanTraceLogger.java \
             app/src/main/java/com/renzo/idscanner/ProviderResolver.java \
+            app/src/main/java/com/renzo/idscanner/SingularValueValidator.java \
+            app/src/main/java/com/renzo/idscanner/ProviderRecordMerger.java \
+            tools/test/ProviderRecordMergerTest.java \
+            tools/test/SingularValueValidatorTest.java \
             tools/test/ProviderResolverTest.java \
             tools/test/RecordFormatTest.java \
             tools/test/ProviderSignatureDetectorTest.java \
             tools/test/SdkScannerTest.java \
             tools/test/RootAttributionScannerTest.java \
-            tools/test/SelectionExportTest.java
+            tools/test/RootShellExecutorTest.java \
+            tools/test/SelectionExportTest.java \
+            tools/test/ScanStatusTest.java \
+            tools/test/ScanTraceLoggerTest.java
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.RecordFormatTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.ProviderSignatureDetectorTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.SdkScannerTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.RootAttributionScannerTest
+          java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.RootShellExecutorTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.SelectionExportTest
+          java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.ScanStatusTest
+          java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.ScanTraceLoggerTest
           java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.ProviderResolverTest
+          java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.SingularValueValidatorTest
+          java -cp "$RUNNER_TEMP/renzo-tests" com.renzo.idscanner.ProviderRecordMergerTest
 
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
@@ -64,7 +79,7 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build scanner (debug + release) and sample exporter (debug)
-        run: gradle --no-daemon :app:assembleDebug :app:assembleRelease :sample:assembleDebug
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :sample:assembleDebug
 
       - name: Verify APKs exist and print sizes
         run: |

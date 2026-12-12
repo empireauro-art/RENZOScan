@@ -7,7 +7,7 @@ final class RecordFormat {
     private static final Pattern UUID = Pattern.compile(
             "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
     private static final Pattern HEX = Pattern.compile("[0-9a-fA-F]+");
-    private static final int MAX_LEN = 4096;
+    private static final int MAX_LEN = 16384;
 
     private RecordFormat() {}
 

@@ -3,6 +3,7 @@ package com.renzo.idscanner;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 public final class ProviderResolverTest {
@@ -11,34 +12,34 @@ public final class ProviderResolverTest {
         records.put(Provider.SINGULAR, "sdid-123|install-456|gaid-789");
         check(Provider.SINGULAR.equals(ProviderResolver.preferred(
                 Arrays.asList(Provider.APPSFLYER, Provider.SINGULAR),
-                Arrays.asList(Provider.SINGULAR), records)),
-                "a readable Singular record must win over AppsFlyer-first DEX ordering");
-
-        records.clear();
-        records.put(Provider.APPSFLYER, "af-123|cached-aid|app-aid|Mozilla/5.0");
-        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
-                Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER),
                 Collections.singletonList(Provider.SINGULAR), records)),
-                "a readable AppsFlyer record must win over stale root provider presence");
+                "Singular disk evidence must win over AppsFlyer DEX order");
 
         records.clear();
         records.put(Provider.APPSFLYER, "af-123|cached-aid|app-aid|Mozilla/5.0");
-        records.put(Provider.SINGULAR, "sdid-123|install-456|gaid-789");
-        check(Provider.SINGULAR.equals(ProviderResolver.preferred(
+        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
                 Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER),
-                Collections.emptyList(), records)),
-                "when multiple records exist, APK provider order breaks ties");
+                Collections.singletonList(Provider.APPSFLYER), records)),
+                "AppsFlyer disk evidence must select AppsFlyer");
 
         records.clear();
-        check(ProviderResolver.preferred(
-                Arrays.asList(Provider.APPSFLYER, Provider.SINGULAR),
-                Collections.emptyList(), records) == null,
-                "multiple SDK signatures without extracted IDs are ambiguous");
-
-        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
-                Collections.singletonList(Provider.APPSFLYER),
-                Collections.emptyList(), records)),
-                "a single SDK signature is enough to choose its initial layout");
+        // Ranked order emitted by SdkScanner for this fixture (strong Singular first).
+        List<String> detected = Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER, Provider.ADJUST);
+        check(ProviderResolver.displayProviders(detected, Collections.singletonList(Provider.SINGULAR),
+                        records, "55062214-6f9f-47ca-8740-222d6a6e12bb")
+                        .equals(Collections.singletonList(Provider.SINGULAR)),
+                "actual Singular files must show Singular only, not DEX adapters");
+        check(ProviderResolver.displayProviders(detected, Collections.singletonList(Provider.ADJUST),
+                        records, "55062214-6f9f-47ca-8740-222d6a6e12bb")
+                        .equals(Collections.singletonList(Provider.ADJUST)),
+                "actual Adjust files must override incidental AppsFlyer/Singular DEX adapters");
+        List<String> fallback = ProviderResolver.displayProviders(detected,
+                Collections.emptyList(), records, null);
+        check(fallback.size() == 1 && Provider.SINGULAR.equals(fallback.get(0)),
+                "without disk evidence, show one primary DEX candidate only");
+        check(ProviderResolver.secondaryCandidates(detected, Collections.emptyList(), Provider.SINGULAR)
+                        .equals(Arrays.asList(Provider.APPSFLYER, Provider.ADJUST)),
+                "secondary SDK signatures remain available for optional discovery");
 
         System.out.println("ProviderResolverTest: OK");
     }
