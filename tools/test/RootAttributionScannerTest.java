@@ -19,6 +19,8 @@ public final class RootAttributionScannerTest {
         testSingularNamedFileUuidFallback();
         testSingularFallbackScansStorageOnlyWhenSdidIsMissing();
         testSingularFallbackReadsLargeUtf16LeUnityAndSqlite();
+        testSingularFallbackUsesPackageDataDirAndGenericUuidKeys();
+        testSingularFallbackReportsFilesAndRejectsNonSdidUuids();
         testJavaParsesAppsFlyerAndSingularFiles();
         testRawInstallationFallbackAndCachedAid();
         testFastScanSkipsSystemSsaidAndPreservesCachedAidAndGaid();
@@ -500,12 +502,15 @@ public final class RootAttributionScannerTest {
                     new File(root, "Android/data").getAbsolutePath(),
                     new File(root, "storage/emulated/0/Android/data").getAbsolutePath(), false);
             check(fallbackCommand.contains("find ")
-                            && fallbackCommand.contains("2097153c")
+                            && fallbackCommand.contains("4194305c")
                             && !fallbackCommand.contains("65536c")
-                            && !fallbackCommand.contains("4194304c")
+                            && !fallbackCommand.contains("2097153c")
                             && fallbackCommand.contains("databases")
                             && fallbackCommand.contains("no_backup")
                             && fallbackCommand.contains("cache")
+                            && fallbackCommand.contains("dumpsys package")
+                            && fallbackCommand.contains("dataDir=")
+                            && fallbackCommand.contains("RENZO_SINGULAR_FILE")
                             && fallbackCommand.contains(new File(root, "Android/data").getAbsolutePath())
                             && !fallbackCommand.contains("grep -rlaiE"),
                     "selected-app fallback must read all bounded stores up to 2MB for Java parsing");
@@ -616,6 +621,142 @@ public final class RootAttributionScannerTest {
             check(databaseSdid.equals(SelectionExport.singularSdid(
                             fallback.recordsByPackage.get(databasePkg).get(Provider.SINGULAR))),
                     "fallback must decode an ordinary-named UTF-16LE SQLite database and recover its SDID");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+
+    private static void testSingularFallbackUsesPackageDataDirAndGenericUuidKeys() throws Exception {
+        File root = Files.createTempDirectory("renzo-singular-real-datadir").toFile();
+        try {
+            String keyPkg = "com.example.shortkey";
+            String hexPkg = "com.example.compacthex";
+            String opaquePkg = "com.example.opaqueuuid";
+            String keySdid = "a0b62465-023e-4499-8c87-b67e070508d8";
+            String hexSdid = "b8cfba2896d8f1589c1f7e2a4b6d8f10";
+            String opaqueSdid = "f0556262-6a39-43f0-8216-f8cef9a32d10";
+
+            File realRoot = new File(root, "package-manager-data");
+            File keyDir = new File(realRoot, keyPkg);
+            File hexDir = new File(realRoot, hexPkg);
+            File opaqueDir = new File(realRoot, opaquePkg);
+            File keyDb = new File(new File(keyDir, "databases"), "player_cache.db");
+            File hexPrefs = new File(new File(hexDir, "shared_prefs"), "ordinary_preferences.xml");
+            File opaqueFile = new File(new File(opaqueDir, "files"), "singular-state.bin");
+            check(keyDb.getParentFile().mkdirs() && hexPrefs.getParentFile().mkdirs()
+                            && opaqueFile.getParentFile().mkdirs(),
+                    "PackageManager dataDir fixture directories should be created");
+
+            String sqliteScript = "import sqlite3,sys,json; "
+                    + "db=sqlite3.connect(sys.argv[1]); "
+                    + "db.execute('CREATE TABLE player_state (payload TEXT)'); "
+                    + "payload=json.dumps({'provider':'singular','d':sys.argv[2]}); "
+                    + "db.execute('INSERT INTO player_state VALUES (?)',(payload,)); "
+                    + "db.commit(); db.close()";
+            Process sqlite = new ProcessBuilder("python3", "-c", sqliteScript,
+                    keyDb.getAbsolutePath(), keySdid).redirectErrorStream(true).start();
+            byte[] sqliteOutput = sqlite.getInputStream().readAllBytes();
+            int sqliteExit = sqlite.waitFor();
+            check(sqliteExit == 0, "SQLite short-key fixture must be created: "
+                    + new String(sqliteOutput, StandardCharsets.UTF_8));
+
+            write(hexPrefs, "{\"provider\":\"singular\",\"id\":\"" + hexSdid + "\"}");
+            write(opaqueFile, "{\"provider\":\"singular\",\"opaque_registration\":\""
+                    + opaqueSdid + "\"}");
+
+            String command = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                    Arrays.asList(keyPkg, hexPkg, opaquePkg),
+                    new File(root, "unused-user").getAbsolutePath(),
+                    new File(root, "unused-data").getAbsolutePath(),
+                    new File(root, "unused-user-de").getAbsolutePath(),
+                    new File(root, "unused-external").getAbsolutePath(),
+                    new File(root, "unused-external-alt").getAbsolutePath(), false);
+            check(command.contains("dumpsys package \"$p\"")
+                            && command.contains("grep -m1 'dataDir='")
+                            && command.contains("scanapp \"$real_d\""),
+                    "fallback must resolve and scan PackageManager's actual dataDir");
+
+            String fakeDumpsys = "dumpsys(){ case \"$2\" in "
+                    + "'" + keyPkg + "') printf 'dataDir=%s\\n' '" + keyDir.getAbsolutePath() + "' ;; "
+                    + "'" + hexPkg + "') printf 'dataDir=%s\\n' '" + hexDir.getAbsolutePath() + "' ;; "
+                    + "'" + opaquePkg + "') printf 'dataDir=%s\\n' '" + opaqueDir.getAbsolutePath() + "' ;; "
+                    + "esac; }; ";
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", fakeDumpsys + command}, 12000L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Arrays.asList(keyPkg, hexPkg, opaquePkg),
+                    Provider.SINGULAR, false, false, true);
+            check(!shell.timedOut && report.commandSucceeded,
+                    "PackageManager dataDir fallback command should complete");
+            check(keySdid.equals(SelectionExport.singularSdid(
+                            report.recordsByPackage.get(keyPkg).get(Provider.SINGULAR))),
+                    "SQLite JSON short key d must yield the Singular SDID");
+            String normalizedHex = "b8cfba28-96d8-f158-9c1f-7e2a4b6d8f10";
+            check(normalizedHex.equals(SelectionExport.singularSdid(
+                            report.recordsByPackage.get(hexPkg).get(Provider.SINGULAR))),
+                    "32-character hex Singular id must normalize to canonical UUID");
+            check(opaqueSdid.equals(SelectionExport.singularSdid(
+                            report.recordsByPackage.get(opaquePkg).get(Provider.SINGULAR))),
+                    "UUID without a direct key must be recovered from an explicitly Singular-named file");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void testSingularFallbackReportsFilesAndRejectsNonSdidUuids() throws Exception {
+        File root = Files.createTempDirectory("renzo-singular-failure-diagnostic").toFile();
+        try {
+            String pkg = "com.example.noattribution";
+            File appDir = new File(new File(root, "package-manager-data"), pkg);
+            File prefs = new File(appDir, "shared_prefs");
+            File databases = new File(appDir, "databases");
+            File files = new File(appDir, "files");
+            check(prefs.mkdirs() && databases.mkdirs() && files.mkdirs(),
+                    "diagnostic fixture directories should be created");
+
+            String sessionUuid = "11111111-2222-4333-8444-555555555555";
+            String eventUuid = "22222222-3333-4444-8555-666666666666";
+            String adUnitUuid = "33333333-4444-4555-8666-777777777777";
+            String applovinUuid = "44444444-5555-4666-8777-888888888888";
+            String unityUuid = "55555555-6666-4777-8888-999999999999";
+            String customUuid = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+            write(new File(prefs, "app_prefs.xml"), "<map><string name=\"state\">active</string></map>");
+            write(new File(databases, "game_cache.db"),
+                    "{\"provider\":\"singular\","
+                            + "\"session_id\":\"" + sessionUuid + "\","
+                            + "\"event_id\":\"" + eventUuid + "\","
+                            + "\"ad_unit\":\"" + adUnitUuid + "\","
+                            + "\"applovin\":\"" + applovinUuid + "\","
+                            + "\"unity\":\"" + unityUuid + "\","
+                            + "\"custom_user_id\":\"" + customUuid + "\"}");
+            write(new File(files, "player_cache.bin"), "no attribution ids in this file");
+
+            String command = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(root, "unused-user").getAbsolutePath(),
+                    new File(root, "unused-data").getAbsolutePath(),
+                    new File(root, "unused-user-de").getAbsolutePath(),
+                    new File(root, "unused-external").getAbsolutePath(),
+                    new File(root, "unused-external-alt").getAbsolutePath(), false);
+            String fakeDumpsys = "dumpsys(){ if [ \"$2\" = '" + pkg + "' ]; then "
+                    + "printf 'dataDir=%s\\n' '" + appDir.getAbsolutePath() + "'; fi; }; ";
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", fakeDumpsys + command}, 9000L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), Provider.SINGULAR, false, false, true);
+
+            Map<String, String> records = report.recordsByPackage.get(pkg);
+            check(records == null || SelectionExport.singularSdid(
+                            records.get(Provider.SINGULAR)) == null,
+                    "session/event/ad_unit/applovin/unity/custom UUID values must not be accepted as SDID");
+            check(report.diagnostic.contains("NO SDID")
+                            && report.diagnostic.contains("app_prefs.xml")
+                            && report.diagnostic.contains("game_cache.db")
+                            && report.diagnostic.contains("player_cache.bin"),
+                    "failed Singular extraction must expose selected app preference/database/files names");
         } finally {
             deleteTree(root);
         }

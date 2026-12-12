@@ -39,12 +39,14 @@ final class RootAttributionScanner {
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern UUID_VALUE = Pattern.compile(
             "(?i)\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b");
+    private static final Pattern UUID_OR_HEX32 = Pattern.compile(
+            "(?i)(?<![0-9a-f])(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})(?![0-9a-f])");
     private static final long SCAN_TIMEOUT_MS = 3000L;
     private static final long DEEP_SCAN_TIMEOUT_MS = 45000L;
     private static final long SINGULAR_FALLBACK_SCAN_TIMEOUT_MS = 25000L;
     private static final long INSTALL_ID_SCAN_TIMEOUT_MS = 60000L;
     private static final long DEEP_FILE_LIMIT_BYTES = 4L * 1024L * 1024L;
-    private static final long SINGULAR_FALLBACK_FILE_LIMIT_BYTES = 2L * 1024L * 1024L;
+    private static final long SINGULAR_FALLBACK_FILE_LIMIT_BYTES = 4L * 1024L * 1024L;
     private static final String ROOT_MARKER = "RENZO_ROOT_OK";
     private static final String FILE_BEGIN = "RENZO_FILE_BEGIN";
     private static final String FILE_BASE64_BEGIN = "RENZO_FILE_BASE64_BEGIN";
@@ -175,7 +177,7 @@ final class RootAttributionScanner {
                         fallbackCommand, SINGULAR_FALLBACK_SCAN_TIMEOUT_MS);
                 Report fallback = parseOutput(fallbackResult.stdout, fallbackResult.stderr,
                         fallbackResult.exitCode, fallbackResult.timedOut,
-                        missingSdid, Provider.SINGULAR, false, false);
+                        missingSdid, Provider.SINGULAR, false, false, true);
                 primary = mergeSingularFallback(primary, fallback);
             }
         }
@@ -493,25 +495,36 @@ final class RootAttributionScanner {
                 .append("df(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
                 .append("find \"$root\" -type f -size -")
                 .append(SINGULAR_FALLBACK_FILE_LIMIT_BYTES + 1L).append("c 2>/dev/null | ")
-                .append("while IFS= read -r f; do rf \"$f\"; done; }; ");
+                .append("while IFS= read -r f; do rf \"$f\"; done; }; ")
+                .append("lf(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
+                .append("find \"$root\" -type f 2>/dev/null | head -n 40 | ")
+                .append("while IFS= read -r f; do ")
+                .append("printf 'RENZO_SINGULAR_FILE\\t%s\\t%s\\n' \"$p\" \"$(basename \"$f\")\"; ")
+                .append("done; }; ")
+                .append("scanapp(){ d=\"$1\"; [ -d \"$d\" ] || return; ")
+                .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; ")
+                .append("for c in shared_prefs files no_backup cache; do ")
+                .append("sf \"$d/$c\"; lf \"$d/$c\"; done; ")
+                .append("df \"$d/databases\"; lf \"$d/databases\"; }; ");
 
         for (String pkg : packages) {
-            command.append("printf 'RENZO_APP_DIR\\t").append(pkg).append("\\n'; ");
+            command.append("p=").append(shellQuote(pkg)).append("; ");
             for (String base : distinctAppDataRoots(userDataRoot, dataRoot, userDeRoot)) {
                 String trimmed = trimTrailingSlash(base);
                 if (trimmed.isEmpty()) continue;
-                command.append("d=").append(shellQuote(trimmed + "/" + pkg)).append("; ");
-                for (String child : new String[]{"shared_prefs", "files", "no_backup", "cache"}) {
-                    command.append("sf \"$d/").append(child).append("\"; ");
-                }
-                command.append("df \"$d/databases\"; ");
+                command.append("scanapp ")
+                        .append(shellQuote(trimmed + "/" + pkg)).append("; ");
             }
+            // Resolve Android's authoritative package data directory only in fallback.
+            command.append("real_d=$(dumpsys package \"$p\" 2>/dev/null | ")
+                    .append("grep -m1 'dataDir=' | cut -d= -f2 | tr -d '\\r'); ")
+                    .append("case \"$real_d\" in /*/\"$p\") scanapp \"$real_d\" ;; esac; ");
             for (String base : new String[]{externalDataRoot, alternateExternalDataRoot}) {
                 String trimmed = trimTrailingSlash(base);
                 if (trimmed.isEmpty()) continue;
-                command.append("sf ")
+                command.append("ext=")
                         .append(shellQuote(trimmed + "/" + pkg + "/files"))
-                        .append("; ");
+                        .append("; sf \"$ext\"; lf \"$ext\"; ");
             }
         }
         command.append("exit 0");
@@ -637,10 +650,20 @@ final class RootAttributionScanner {
                               boolean timedOut, List<String> packageNames,
                               String requestedProvider, boolean deepScan,
                               boolean extractInstallId) {
+        return parseOutput(output, stderr, exitCode, timedOut, packageNames,
+                requestedProvider, deepScan, extractInstallId, false);
+    }
+
+    /** Broad UUID heuristics are restricted to the targeted fallback after the quick scan misses. */
+    static Report parseOutput(String output, String stderr, int exitCode,
+                              boolean timedOut, List<String> packageNames,
+                              String requestedProvider, boolean deepScan,
+                              boolean extractInstallId, boolean singularFallback) {
         Map<String, Set<String>> providers = new LinkedHashMap<>();
         Map<String, Map<String, String>> records = new LinkedHashMap<>();
         Map<String, Map<String, String>> appFiles = new LinkedHashMap<>();
         Map<String, String> systemFiles = new LinkedHashMap<>();
+        Map<String, Set<String>> singularFileNames = new LinkedHashMap<>();
         Set<String> scannedPackages = new LinkedHashSet<>();
         List<String> packages = validPackages(packageNames);
         boolean root = false;
@@ -655,6 +678,15 @@ final class RootAttributionScanner {
             }
             if (line.startsWith("RENZO_ROOT_DENIED")) {
                 diagnostic = "Root permission denied";
+                continue;
+            }
+            if (line.startsWith("RENZO_SINGULAR_FILE\t")) {
+                String[] fields = line.split("\\t", 3);
+                if (fields.length == 3 && PACKAGE_NAME.matcher(fields[1]).matches()) {
+                    String name = fields[2].replaceAll("[\\r\\n\\t]", "").trim();
+                    if (!name.isEmpty()) singularFileNames
+                            .computeIfAbsent(fields[1], ignored -> new LinkedHashSet<>()).add(name);
+                }
                 continue;
             }
             if (line.startsWith("RENZO_APP_DIR\t")) {
@@ -761,17 +793,19 @@ final class RootAttributionScanner {
                 }
             }
 
-            if (hasSingularStorage || deepScan) {
+            if (hasSingularStorage || deepScan || singularFallback) {
                 String sdid = firstSingularValue(files,
                         new String[]{"sdid", "singular-id", "singular_id",
-                                "singular_device_id", "singularDeviceId", "singular_sdid",
-                                "singular.sdid", "device_id"});
+                                "singular_device_id", "singularDeviceId", "singularId",
+                                "singular_sdid", "singular.sdid", "device_id", "deviceId",
+                                "d", "id", "uid"}, deviceGaid, null);
                 String installId = extractInstallId ? firstSingularValue(files,
                         new String[]{"install_id", "singular_install_id", "singular-install-id",
                                 "singularInstallId", "installId", "siid", "first_install_id",
                                 "first_install", "first_install_time", "singular_first_install",
                                 "singular_first_install_id", "singular.install_id",
-                                "install_receipt_id", "attribution_install_id", "install_time", "i"})
+                                "install_receipt_id", "attribution_install_id", "install_time", "i"},
+                        deviceGaid, null)
                         : null;
                 String singularGaid = firstValidValue(files,
                         new String[]{"aifa", "gaid", "advertising_id", "google_aid"},
@@ -812,6 +846,20 @@ final class RootAttributionScanner {
                             || SelectionExport.singularInstallId(record) != null;
                 });
                 if (!hasValues) diagnostic = "SINGULAR FILES FOUND • NO VALID IDS / POSSIBLY ENCRYPTED";
+            }
+        }
+
+        if (singularFallback && Provider.SINGULAR.equals(requestedProvider)) {
+            for (String pkg : packages) {
+                Map<String, String> appRecords = records.get(pkg);
+                String singularRecord = appRecords == null ? null : appRecords.get(Provider.SINGULAR);
+                if (SelectionExport.singularSdid(singularRecord) != null) continue;
+                Set<String> names = singularFileNames.get(pkg);
+                String fileList = names == null || names.isEmpty()
+                        ? "" : String.join(", ", names);
+                if (fileList.length() > 220) fileList = fileList.substring(0, 217) + "...";
+                diagnostic = "NO SDID • FILES: [" + fileList + "]";
+                break;
             }
         }
 
@@ -1254,33 +1302,33 @@ final class RootAttributionScanner {
             String name = path.substring(path.lastIndexOf('/') + 1);
             String content = decodeUrlEncoded(decodeXml(entry.getValue()))
                     .replace((char) 0, ' ');
-            // An ordinary-named ABX/JSON preference is valid evidence when its contents
-            // carry a Singular/SDID key; the filename itself is not a reliable signal.
-            if (!name.contains("singular") && !hasSingularKeyContext(content)) continue;
-            Matcher matcher = UUID_VALUE.matcher(content);
+            // Filename/content evidence is restricted to Singular stores and Unity PlayerPrefs.
+            if (!name.contains("singular") && !hasSingularKeyContext(content)
+                    && !isUnityPlayerPrefsPath(path)) continue;
+            Matcher matcher = UUID_OR_HEX32.matcher(content);
             while (matcher.find()) {
-                String candidate = matcher.group();
-                int start = Math.max(0, matcher.start() - 64);
-                int end = Math.min(content.length(), matcher.end() + 64);
-                String nearby = content.substring(start, end)
-                        .toLowerCase(java.util.Locale.ROOT);
-                if (nearby.contains("custom_user_id") || nearby.contains("custom-user-id")
-                        || nearby.contains("customuserid")) continue;
-                if (candidate.equalsIgnoreCase(deviceGaid)
+                String candidate = normalizeUuidCandidate(matcher.group());
+                if (candidate == null || candidate.equalsIgnoreCase(deviceGaid)
                         || candidate.equalsIgnoreCase(singularGaid)) continue;
-                if (SingularValueValidator.isValidIdentifier(candidate)) return candidate;
+                if (hasExcludedUuidContext(content, matcher.start(), matcher.end())) continue;
+                return candidate;
             }
         }
         return null;
     }
 
-    private static String firstSingularValue(Map<String, String> files, String[] keys) {
+    private static String firstSingularValue(Map<String, String> files, String[] keys,
+                                              String deviceGaid, String singularGaid) {
         for (String key : keys) {
             for (Map.Entry<String, String> entry : files.entrySet()) {
                 String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
                 String content = decodeUrlEncoded(decodeXml(entry.getValue())).replace('\0', ' ');
                 if (!isSingularSearchSource(path, content)) continue;
-                if ("device_id".equals(key) && !hasExplicitSingularContext(path, content)) continue;
+                if (("device_id".equalsIgnoreCase(key) || "deviceId".equalsIgnoreCase(key))
+                        && !hasExplicitSingularContext(path, content)) continue;
+                if (isGenericSingularKey(key)
+                        && !hasExplicitSingularContext(path, content)
+                        && !isUnityPlayerPrefsPath(path)) continue;
                 if (("i".equals(key) || "install_time".equals(key))
                         && !isSingularInstallEvent(path, content)) continue;
 
@@ -1288,7 +1336,15 @@ final class RootAttributionScanner {
                 if (!SingularValueValidator.isValidIdentifier(candidate) && isSingularSdidKey(key)) {
                     candidate = extractContextualSingularIdentifier(content);
                 }
-                if (SingularValueValidator.isValidIdentifier(candidate)) return candidate.trim();
+                String normalizedUuid = normalizeUuidCandidate(candidate);
+                if (normalizedUuid != null) candidate = normalizedUuid;
+                if (isGenericSingularKey(key) && normalizedUuid == null) continue;
+                if (SingularValueValidator.isValidIdentifier(candidate)
+                        && !candidate.equalsIgnoreCase(deviceGaid)
+                        && !candidate.equalsIgnoreCase(singularGaid)
+                        && !hasExcludedUuidContextForValue(content, candidate)) {
+                    return candidate.trim();
+                }
 
                 Matcher encoded = BASE64_TOKEN.matcher(content);
                 while (encoded.find()) {
@@ -1296,11 +1352,70 @@ final class RootAttributionScanner {
                     if (decoded == null) continue;
                     decoded = decodeUrlEncoded(decodeXml(decoded));
                     candidate = extractSingularCandidate(decoded, key);
-                    if (SingularValueValidator.isValidIdentifier(candidate)) return candidate.trim();
+                    normalizedUuid = normalizeUuidCandidate(candidate);
+                    if (normalizedUuid != null) candidate = normalizedUuid;
+                    if (isGenericSingularKey(key) && normalizedUuid == null) continue;
+                    if (SingularValueValidator.isValidIdentifier(candidate)
+                            && !candidate.equalsIgnoreCase(deviceGaid)
+                            && !candidate.equalsIgnoreCase(singularGaid)
+                            && !hasExcludedUuidContextForValue(decoded, candidate)) {
+                        return candidate.trim();
+                    }
                 }
             }
         }
         return null;
+    }
+
+    private static boolean isGenericSingularKey(String key) {
+        if (key == null) return false;
+        String normalized = key.toLowerCase(java.util.Locale.ROOT);
+        return "d".equals(normalized) || "id".equals(normalized) || "uid".equals(normalized);
+    }
+
+    private static String normalizeUuidCandidate(String candidate) {
+        if (candidate == null) return null;
+        String value = candidate.trim();
+        if (value.matches("(?i)[0-9a-f]{32}")) {
+            String hex = value.toLowerCase(java.util.Locale.ROOT);
+            value = hex.substring(0, 8) + "-" + hex.substring(8, 12) + "-"
+                    + hex.substring(12, 16) + "-" + hex.substring(16, 20) + "-"
+                    + hex.substring(20);
+        }
+        if (!UUID_VALUE.matcher(value).matches()
+                || "00000000-0000-0000-0000-000000000000".equalsIgnoreCase(value)) return null;
+        return value.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static boolean isUnityPlayerPrefsPath(String path) {
+        String lower = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
+        return lower.endsWith(".v2.playerprefs.xml") || lower.endsWith("/unityplayer.xml");
+    }
+
+    private static boolean hasExcludedUuidContext(String content, int start, int end) {
+        if (content == null) return false;
+        int from = Math.max(0, start - 100);
+        int to = Math.min(content.length(), end + 100);
+        String nearby = content.substring(from, to).toLowerCase(java.util.Locale.ROOT);
+        String[] excluded = new String[]{
+                "custom_user_id", "custom-user-id", "customuserid",
+                "session_id", "session-id", "sessionid",
+                "event_id", "event-id", "eventid",
+                "ad_unit", "ad-unit", "adunit", "applovin", "unity"
+        };
+        for (String token : excluded) if (nearby.contains(token)) return true;
+        return false;
+    }
+
+    private static boolean hasExcludedUuidContextForValue(String content, String candidate) {
+        if (content == null || candidate == null) return false;
+        Matcher matcher = UUID_OR_HEX32.matcher(content);
+        while (matcher.find()) {
+            String normalized = normalizeUuidCandidate(matcher.group());
+            if (candidate.equalsIgnoreCase(normalized)
+                    && hasExcludedUuidContext(content, matcher.start(), matcher.end())) return true;
+        }
+        return false;
     }
 
     private static boolean isSingularSdidKey(String key) {
@@ -1313,7 +1428,12 @@ final class RootAttributionScanner {
             case "singulardeviceid":
             case "singular_sdid":
             case "singular.sdid":
+            case "singularid":
             case "device_id":
+            case "deviceid":
+            case "d":
+            case "id":
+            case "uid":
                 return true;
             default:
                 return false;
@@ -1365,8 +1485,7 @@ final class RootAttributionScanner {
 
     private static boolean isSingularSearchSource(String path, String content) {
         String lowerPath = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
-        if (lowerPath.contains("singular")) return true;
-        // Unity PlayerPrefs is only evidence when its contents contain a Singular key.
+        if (lowerPath.contains("singular") || isUnityPlayerPrefsPath(lowerPath)) return true;
         return hasSingularKeyContext(content);
     }
 
