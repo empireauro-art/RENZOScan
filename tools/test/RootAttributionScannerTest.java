@@ -158,7 +158,7 @@ public final class RootAttributionScannerTest {
 
             File backupFiles = new File(new File(dataRoot, backupPkg), "no_backup");
             check(backupFiles.mkdirs(), "no_backup folder should be created");
-            write(new File(backupFiles, "singular-state.dat"),
+            write(new File(backupFiles, "opaque-state.dat"),
                     "{\"singular-id\":\"" + backupSdid + "\"}");
 
             File databaseFiles = new File(new File(dataRoot, databasePkg), "databases");
@@ -171,7 +171,7 @@ public final class RootAttributionScannerTest {
             File externalRoot = new File(root, "Android/data");
             File externalFiles = new File(new File(externalRoot, externalPkg), "files");
             check(externalFiles.mkdirs(), "external Android/data files folder should be created");
-            write(new File(externalFiles, "singular_state"),
+            write(new File(externalFiles, "app_cache"),
                     "provider=singular;sdid=" + externalSdid);
 
             java.util.List<String> packages = Arrays.asList(
@@ -186,35 +186,59 @@ public final class RootAttributionScannerTest {
                     new File(root, "system/settings_secure.xml").getAbsolutePath(),
                     false, Provider.SINGULAR, false,
                     Collections.singletonList(externalRoot.getAbsolutePath()));
-            check(command.contains("grep -rlaiE") && command.contains("databases")
-                            && command.contains("no_backup") && command.contains("shared_prefs/")
-                            && command.contains(externalRoot.getAbsolutePath()),
-                    "Singular quick command must cover XML prefs, private storage, DBs and external files");
-            check(!command.contains("find "),
-                    "the quick Singular path must not fall back to the recursive deep scanner");
-
+            check(command.contains("*.xml") && command.contains("$d/shared_prefs/")
+                            && command.contains(externalRoot.getAbsolutePath())
+                            && !command.contains("grep -rlaiE")
+                            && !command.contains("find ")
+                            && !command.contains("for f in \"$d/files/\"*; do rs"),
+                    "quick Singular command must stay limited to preferences and known named stores");
+            
             RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", command}, 7000L);
-            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+            RootAttributionScanner.Report quick = RootAttributionScanner.parseOutput(
                     shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
                     packages, Provider.SINGULAR, false);
-            check(report.rootAvailable && report.commandSucceeded && !report.timedOut,
-                    "universal Singular quick scan fixture must complete in one shell session");
-
-            assertSdid(report, holePkg, holeSdid,
+            check(quick.rootAvailable && quick.commandSucceeded && !quick.timedOut,
+                    "targeted Singular quick scan must finish before broad fallback");
+            assertSdid(quick, holePkg, holeSdid,
                     "Hole Collect UnityPlayer.xml should be read across all shared_prefs XML files");
-            assertSdid(report, arrowsPkg, arrowsSdid,
-                    "Arrows files/ JSON Singular key should be discovered");
-            assertSdid(report, backupPkg, backupSdid,
-                    "no_backup Singular state should be discovered");
-            assertSdid(report, databasePkg, databaseSdid,
-                    "SQLite text SDID should be discovered");
-            assertSdid(report, externalPkg, externalSdid,
-                    "external Android/data Singular state should be discovered");
+            check(RootAttributionScanner.packagesMissingSingularSdid(packages, quick).equals(
+                            Arrays.asList(arrowsPkg, backupPkg, databasePkg, externalPkg)),
+                    "only packages missing SDID in shared_prefs should enter broad fallback");
 
-            String databaseRecord = report.recordsByPackage.get(databasePkg).get(Provider.SINGULAR);
+            String fallbackCommand = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                    Arrays.asList(arrowsPkg, backupPkg, databasePkg, externalPkg),
+                    new File(root, "user").getAbsolutePath(), dataRoot.getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    externalRoot.getAbsolutePath(),
+                    new File(root, "storage/emulated/0/Android/data").getAbsolutePath(), false);
+            check(fallbackCommand.contains("find ")
+                            && fallbackCommand.contains("databases")
+                            && fallbackCommand.contains("no_backup")
+                            && fallbackCommand.contains(externalRoot.getAbsolutePath()),
+                    "only missing apps should use comprehensive files/no_backup/database fallback");
+            RootShellExecutor.Result fallbackShell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", fallbackCommand}, 8000L);
+            RootAttributionScanner.Report fallback = RootAttributionScanner.parseOutput(
+                    fallbackShell.stdout, fallbackShell.stderr, fallbackShell.exitCode,
+                    fallbackShell.timedOut,
+                    Arrays.asList(arrowsPkg, backupPkg, databasePkg, externalPkg),
+                    Provider.SINGULAR, false);
+            check(fallback.rootAvailable && fallback.commandSucceeded && !fallback.timedOut,
+                    "broad Singular fallback must finish successfully for packages missing a quick SDID");
+
+            assertSdid(fallback, arrowsPkg, arrowsSdid,
+                    "Arrows files/ JSON Singular key should be discovered by fallback");
+            assertSdid(fallback, backupPkg, backupSdid,
+                    "no_backup Singular state should be discovered by fallback");
+            assertSdid(fallback, databasePkg, databaseSdid,
+                    "SQLite text SDID should be discovered by fallback");
+            assertSdid(fallback, externalPkg, externalSdid,
+                    "external Android/data Singular state should be discovered by fallback");
+
+            String databaseRecord = fallback.recordsByPackage.get(databasePkg).get(Provider.SINGULAR);
             check(SelectionExport.singularInstallId(databaseRecord) == null,
-                    "quick Singular scan must keep INSTALL ID click-only");
+                    "ordinary Singular SDID scan must keep INSTALL ID click-only");
         } finally {
             deleteTree(root);
         }
@@ -272,12 +296,14 @@ public final class RootAttributionScannerTest {
                             && command.contains("$p.v2.playerprefs.xml"),
                     "fast Singular command must retain the known SDK paths and Unity PlayerPrefs");
             check(command.contains("for f in \"$d/shared_prefs/\"*.xml")
-                            && command.contains("$d/no_backup/")
-                            && command.contains("$d/files/")
+                            && command.contains("*singular*")
+                            && command.contains("*sdid*")
                             && command.contains("wc -c")
+                            && !command.contains("for f in \"$d/files/\"*; do rs")
+                            && !command.contains("for f in \"$d/no_backup/\"*; do rs")
                             && !command.contains("grep -rlaiE")
                             && !command.contains("find "),
-                    "fast Singular command must read every small prefs/no_backup/files payload without recursive discovery");
+                    "fast Singular command must read every preference XML but keep files/no_backup name-filtered");
 
             RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", command}, 3500L);
@@ -305,26 +331,31 @@ public final class RootAttributionScannerTest {
         try {
             String prefsPkg = "com.example.holecollect";
             String filesPkg = "com.example.unitygame";
+            String backupPkg = "com.example.backupgame";
             String prefsSdid = "a0b62465-023e-4499-8c87-b67e070508d8";
             String filesSdid = "b1c73576-134f-4a50-9d98-c78f0a419e19";
-            File prefs = new File(new File(new File(root, "data"), prefsPkg), "shared_prefs");
-            File files = new File(new File(new File(root, "data"), filesPkg), "files");
-            File noBackup = new File(new File(new File(root, "data"), prefsPkg), "no_backup");
-            check(prefs.mkdirs() && files.mkdirs() && noBackup.mkdirs(),
+            String backupSdid = "c2d84687-245f-4b61-ae09-d89f1b52a02a";
+            File data = new File(root, "data");
+            File prefs = new File(new File(new File(data, prefsPkg), "shared_prefs"), "app_prefs.xml");
+            File files = new File(new File(new File(data, filesPkg), "files"), "player_prefs");
+            File noBackup = new File(new File(new File(data, backupPkg), "no_backup"),
+                    "opaque_preferences.xml");
+            check(prefs.getParentFile().mkdirs() && files.getParentFile().mkdirs()
+                            && noBackup.getParentFile().mkdirs(),
                     "generic ABX fixture directories should be created");
-            Files.write(new File(prefs, "app_prefs.xml").toPath(),
+            Files.write(prefs.toPath(),
                     createAbxPreferences(prefsSdid, "c871ca42-32fe-45e3-9f68-9cb311fd4d2e"));
-            Files.write(new File(files, "player_prefs").toPath(),
+            Files.write(files.toPath(),
                     createAbxPreferences(filesSdid, "ad34d8e1-8f11-4d37-bf43-79c873c1d650"));
-            Files.write(new File(noBackup, "opaque_preferences.xml").toPath(),
-                    createAbxPreferences(prefsSdid, "ad34d8e1-8f11-4d37-bf43-79c873c1d650"));
+            Files.write(noBackup.toPath(),
+                    createAbxPreferences(backupSdid, "e5a9f2b3-6c7d-4e80-9f12-a345bc678d90"));
             byte[] oversized = new byte[70000];
             Arrays.fill(oversized, (byte) 'x');
-            Files.write(new File(prefs, "oversized_cache.xml").toPath(), oversized);
+            Files.write(new File(prefs.getParentFile(), "oversized_cache.xml").toPath(), oversized);
 
             String command = RootAttributionScanner.buildCommandForPaths(
-                    Arrays.asList(prefsPkg, filesPkg),
-                    new File(root, "data").getAbsolutePath(),
+                    Arrays.asList(prefsPkg, filesPkg, backupPkg),
+                    data.getAbsolutePath(),
                     new File(root, "user").getAbsolutePath(),
                     new File(root, "user_de").getAbsolutePath(),
                     new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
@@ -332,23 +363,45 @@ public final class RootAttributionScannerTest {
                     new File(root, "system/settings_secure.xml").getAbsolutePath(),
                     false, Provider.SINGULAR, false);
             check(command.contains("*.xml")
-                            && command.contains("$d/no_backup/")
-                            && command.contains("$d/files/")
-                            && command.contains("wc -c"),
-                    "fast scan must enumerate small files by directory rather than assumed names");
+                            && command.contains("wc -c")
+                            && command.contains("*singular*")
+                            && !command.contains("for f in \"$d/files/\"*; do rs"),
+                    "fast scan must read all SharedPreferences XML but avoid broad files/ traversal");
             RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", command}, 5000L);
-            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+            RootAttributionScanner.Report quick = RootAttributionScanner.parseOutput(
                     shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
-                    Arrays.asList(prefsPkg, filesPkg), Provider.SINGULAR, false);
-            String prefsRecord = report.recordsByPackage.get(prefsPkg).get(Provider.SINGULAR);
-            String filesRecord = report.recordsByPackage.get(filesPkg).get(Provider.SINGULAR);
-            check(prefsSdid.equals(SelectionExport.singularSdid(prefsRecord)),
-                    "ABX app_prefs.xml with an ordinary filename must yield Hole Collect SDID");
-            check(filesSdid.equals(SelectionExport.singularSdid(filesRecord)),
-                    "ABX extensionless file in files/ must yield a Singular SDID");
-            check(!shell.stdout.contains("oversized_cache.xml"),
-                    "fast scan must skip individual files larger than 64 KB");
+                    Arrays.asList(prefsPkg, filesPkg, backupPkg), Provider.SINGULAR, false);
+            check(prefsSdid.equals(SelectionExport.singularSdid(
+                            quick.recordsByPackage.get(prefsPkg).get(Provider.SINGULAR))),
+                    "ordinary-named ABX app_prefs.xml must yield Hole Collect SDID in the quick pass");
+            check(RootAttributionScanner.packagesMissingSingularSdid(
+                            Arrays.asList(prefsPkg, filesPkg, backupPkg), quick).equals(
+                            Arrays.asList(filesPkg, backupPkg)),
+                    "only packages without a quick SDID should enter the broad fallback");
+            check(!shell.stdout.contains("player_prefs")
+                            && !shell.stdout.contains("opaque_preferences.xml")
+                            && !shell.stdout.contains("oversized_cache.xml"),
+                    "quick pass must defer generic files/no_backup and skip oversized preferences");
+
+            String fallbackCommand = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                    Arrays.asList(filesPkg, backupPkg),
+                    new File(root, "user").getAbsolutePath(), data.getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "Android/data").getAbsolutePath(),
+                    new File(root, "storage/emulated/0/Android/data").getAbsolutePath(), false);
+            RootShellExecutor.Result fallbackShell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", fallbackCommand}, 7000L);
+            RootAttributionScanner.Report fallback = RootAttributionScanner.parseOutput(
+                    fallbackShell.stdout, fallbackShell.stderr, fallbackShell.exitCode,
+                    fallbackShell.timedOut, Arrays.asList(filesPkg, backupPkg),
+                    Provider.SINGULAR, false);
+            check(filesSdid.equals(SelectionExport.singularSdid(
+                            fallback.recordsByPackage.get(filesPkg).get(Provider.SINGULAR))),
+                    "fallback must read ABX extensionless files/player_prefs");
+            check(backupSdid.equals(SelectionExport.singularSdid(
+                            fallback.recordsByPackage.get(backupPkg).get(Provider.SINGULAR))),
+                    "fallback must read ordinary-named ABX files under no_backup");
         } finally {
             deleteTree(root);
         }

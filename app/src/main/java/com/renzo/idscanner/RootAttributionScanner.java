@@ -41,7 +41,7 @@ final class RootAttributionScanner {
             "(?i)\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b");
     private static final long SCAN_TIMEOUT_MS = 3000L;
     private static final long DEEP_SCAN_TIMEOUT_MS = 45000L;
-    private static final long SINGULAR_FALLBACK_SCAN_TIMEOUT_MS = 12000L;
+    private static final long SINGULAR_FALLBACK_SCAN_TIMEOUT_MS = 25000L;
     private static final long INSTALL_ID_SCAN_TIMEOUT_MS = 60000L;
     private static final long DEEP_FILE_LIMIT_BYTES = 4L * 1024L * 1024L;
     private static final String ROOT_MARKER = "RENZO_ROOT_OK";
@@ -156,7 +156,7 @@ final class RootAttributionScanner {
     static Report scan(List<String> packageNames, String onlyProvider, boolean deepScan)
             throws IOException, InterruptedException {
         long timeout = deepScan ? DEEP_SCAN_TIMEOUT_MS
-                : (Provider.SINGULAR.equals(onlyProvider) ? 6000L : SCAN_TIMEOUT_MS);
+                : (Provider.SINGULAR.equals(onlyProvider) ? 8000L : SCAN_TIMEOUT_MS);
         return scan(packageNames, onlyProvider, deepScan, timeout);
     }
 
@@ -262,8 +262,21 @@ final class RootAttributionScanner {
         String provider = Provider.isSupported(onlyProvider) ? onlyProvider : "all";
         List<String> packages = validPackages(packageNames);
         LinkedHashSet<String> appBases = new LinkedHashSet<>();
-        appBases.add(trimTrailingSlash(dataRoot));
-        appBases.add(trimTrailingSlash(userDataRoot));
+        String normalizedDataRoot = trimTrailingSlash(dataRoot);
+        String normalizedUserRoot = trimTrailingSlash(userDataRoot);
+        if (Provider.SINGULAR.equals(provider)) {
+            // On Android, /data/data is an alias for /data/user/0. Avoid reading the
+            // same Singular files twice, which can overrun the short foreground scan.
+            if (!("/data/data".equals(normalizedDataRoot)
+                    && "/data/user/0".equals(normalizedUserRoot))) {
+                appBases.add(normalizedDataRoot);
+            }
+            appBases.add(normalizedUserRoot);
+        } else {
+            // Preserve the established path order/behavior for AppsFlyer and Adjust.
+            appBases.add(normalizedDataRoot);
+            appBases.add(normalizedUserRoot);
+        }
         appBases.add(trimTrailingSlash(userDeRoot));
 
         List<String> relativeFiles = new ArrayList<>();
@@ -273,7 +286,10 @@ final class RootAttributionScanner {
             relativeFiles.add("files/AF_INSTALLATION");
             relativeFiles.add("no_backup/AF_INSTALLATION");
         }
-        if (!Provider.APPSFLYER.equals(provider) && !Provider.ADJUST.equals(provider)) {
+        if (!Provider.APPSFLYER.equals(provider) && !Provider.ADJUST.equals(provider)
+                && !Provider.SINGULAR.equals(provider)) {
+            // The targeted Singular scan already reads every shared_prefs XML file below.
+            // Keep the explicit known-file list only for the lightweight "all" prewarm mode.
             relativeFiles.add("shared_prefs/pref-singular-id.xml");
             relativeFiles.add("shared_prefs/singular-pref-session.xml");
             relativeFiles.add("shared_prefs/singular_install_id.xml");
@@ -318,7 +334,7 @@ final class RootAttributionScanner {
                     .append("grep -qaiF 'Mozilla/5.0' \"$f\" 2>/dev/null && rf \"$f\"; done; }\n");
         }
 
-        if (!packages.isEmpty() && !relativeFiles.isEmpty()) {
+        if (!packages.isEmpty() && (!relativeFiles.isEmpty() || singularTargetQuick)) {
             command.append("for p in ");
             for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
             command.append("; do for b in ");
@@ -339,10 +355,14 @@ final class RootAttributionScanner {
                 command.append("rf \"$d/shared_prefs/$p.v2.playerprefs.xml\"; ");
             }
             if (singularTargetQuick) {
-                // Targeted Singular scans read all small app-owned stores, regardless of filename.
-                command.append("for f in \"$d/shared_prefs/\"*.xml \"$d/no_backup/\"*; do ")
-                        .append("rs \"$f\"; done; ")
-                        .append("for f in \"$d/files/\"*; do rs \"$f\"; done; ");
+                // SharedPreferences are the fast/common Singular source. Read all XML files
+                // regardless of name; defer broad files/no_backup/database traversal to fallback.
+                command.append("for f in \"$d/shared_prefs/\"*.xml; do rs \"$f\"; done; ")
+                        .append("for f in \"$d/files/\"*singular* \"$d/files/\"*Singular* ")
+                        .append("\"$d/files/\"*sdid* \"$d/files/\"*SDID* ")
+                        .append("\"$d/no_backup/\"*singular* \"$d/no_backup/\"*Singular* ")
+                        .append("\"$d/no_backup/\"*sdid* \"$d/no_backup/\"*SDID*; do ")
+                        .append("rs \"$f\"; done; ");
             } else if (singularQuick) {
                 // Keep the existing lightweight prewarm path unchanged for the all-provider scan.
                 command.append("for f in ")
@@ -374,13 +394,9 @@ final class RootAttributionScanner {
                     }
                 }
                 command.append("; do d=\"$b/$p/files\"; ");
-                if (singularTargetQuick) {
-                    command.append("for f in \"$d/\"*; do rs \"$f\"; done; done; ");
-                } else {
-                    command.append("for f in \"$d/\"*singular* \"$d/\"*Singular* ")
-                            .append("\"$d/\"*sdid* \"$d/\"*SDID*; do ")
-                            .append("[ -f \"$f\" ] || continue; rf \"$f\"; done; done; ");
-                }
+                command.append("for f in \"$d/\"*singular* \"$d/\"*Singular* ")
+                        .append("\"$d/\"*sdid* \"$d/\"*SDID*; do ")
+                        .append("rs \"$f\"; done; done; ");
             }
             command.append("done; ");
         }
@@ -480,7 +496,7 @@ final class RootAttributionScanner {
 
         for (String pkg : packages) {
             command.append("printf 'RENZO_APP_DIR\\t").append(pkg).append("\\n'; ");
-            for (String base : new String[]{userDataRoot, dataRoot, userDeRoot}) {
+            for (String base : distinctAppDataRoots(userDataRoot, dataRoot, userDeRoot)) {
                 String trimmed = trimTrailingSlash(base);
                 if (trimmed.isEmpty()) continue;
                 command.append("d=").append(shellQuote(trimmed + "/" + pkg)).append("; ");
@@ -499,6 +515,21 @@ final class RootAttributionScanner {
         }
         command.append("exit 0");
         return command.toString();
+    }
+
+    private static List<String> distinctAppDataRoots(String userDataRoot,
+                                                        String dataRoot,
+                                                        String userDeRoot) {
+        LinkedHashSet<String> roots = new LinkedHashSet<>();
+        String user = trimTrailingSlash(userDataRoot);
+        String legacy = trimTrailingSlash(dataRoot);
+        if (!("/data/data".equals(legacy) && "/data/user/0".equals(user))) {
+            if (!legacy.isEmpty()) roots.add(legacy);
+        }
+        if (!user.isEmpty()) roots.add(user);
+        String deviceEncrypted = trimTrailingSlash(userDeRoot);
+        if (!deviceEncrypted.isEmpty()) roots.add(deviceEncrypted);
+        return new ArrayList<>(roots);
     }
 
     static List<String> packagesMissingSingularSdid(List<String> packageNames, Report report) {
@@ -1179,9 +1210,11 @@ final class RootAttributionScanner {
         for (Map.Entry<String, String> entry : files.entrySet()) {
             String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
             String name = path.substring(path.lastIndexOf('/') + 1);
-            if (!name.contains("singular")) continue;
             String content = decodeUrlEncoded(decodeXml(entry.getValue()))
                     .replace((char) 0, ' ');
+            // An ordinary-named ABX/JSON preference is valid evidence when its contents
+            // carry a Singular/SDID key; the filename itself is not a reliable signal.
+            if (!name.contains("singular") && !hasSingularKeyContext(content)) continue;
             Matcher matcher = UUID_VALUE.matcher(content);
             while (matcher.find()) {
                 String candidate = matcher.group();
