@@ -1845,7 +1845,8 @@ final class RootAttributionScanner {
         for (String key : keys) {
             for (Map.Entry<String, String> entry : files.entrySet()) {
                 String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
-                String content = decodeUrlEncoded(decodeXml(entry.getValue())).replace('\0', ' ');
+                // Remove UTF-16LE interleaved NULs before URL decoding; otherwise %xx sequences are broken.
+                String content = decodeUrlEncoded(decodeXml(entry.getValue()).replace('\0', ' '));
                 if (!isSingularSearchSource(path, content)
                         && !(isUnityPlayerPrefsPath(path))
                         && !(isSingularInstallIdKey(key))) continue;
