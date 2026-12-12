@@ -329,7 +329,7 @@ public final class RootAttributionScannerTest {
             check(fallbackCommand.contains("grep -rlaiE")
                             && fallbackCommand.contains("databases")
                             && fallbackCommand.contains("no_backup")
-                            && fallbackCommand.contains("/sdcard/Android/data"),
+                            && fallbackCommand.contains(new File(root, "Android/data").getAbsolutePath()),
                     "separate fallback must search private DB/files and no_backup roots using grep -a");
             RootShellExecutor.Result fallbackShell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", fallbackCommand}, 4500L);
