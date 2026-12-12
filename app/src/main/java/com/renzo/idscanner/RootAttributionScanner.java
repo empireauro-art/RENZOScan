@@ -290,6 +290,13 @@ final class RootAttributionScanner {
                     .append("while IFS= read -r f; do [ -f \"$f\" ] || continue; rf \"$f\"; done; }\n");
         }
 
+        boolean appsFlyerQuick = Provider.APPSFLYER.equals(provider) && !deepScan;
+        if (appsFlyerQuick) {
+            command.append("ua(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
+                    .append("for f in \"$root/\"*.xml; do [ -f \"$f\" ] || continue; ")
+                    .append("grep -qaiF 'Mozilla/5.0' \"$f\" 2>/dev/null && rf \"$f\"; done; }\n");
+        }
+
         if (!packages.isEmpty() && !relativeFiles.isEmpty()) {
             command.append("for p in ");
             for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
@@ -301,6 +308,7 @@ final class RootAttributionScanner {
                     .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; for r in ");
             for (String relative : relativeFiles) command.append(shellQuote(relative)).append(' ');
             command.append("; do rf \"$d/$r\"; done; ");
+            if (appsFlyerQuick) command.append("ua \"$d/shared_prefs\"; ");
             if (Provider.SINGULAR.equals(provider) || "all".equals(provider)) {
                 command.append("rf \"$d/shared_prefs/$p.v2.playerprefs.xml\"; ");
             if (universalSingularQuick) {

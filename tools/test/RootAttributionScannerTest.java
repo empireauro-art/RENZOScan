@@ -417,7 +417,9 @@ public final class RootAttributionScannerTest {
             String userAgent = "Mozilla/5.0 (Linux; Android 17; Pixel 6) AppleWebKit/537.36 Mobile Safari/537.36";
             write(new File(prefs, "appsflyer-data.xml"),
                     "<map><string name=\"AF_INSTALLATION\">" + appsFlyerId
-                            + "</string><string name=\"ua\">" + userAgent + "</string></map>");
+                            + "</string></map>");
+            write(new File(prefs, "secondary-session.xml"),
+                    "<map><string name=\"user_agent\">" + userAgent + "</string></map>");
             write(new File(system, "settings_ssaid.xml"),
                     "<settings>\n"
                             + "<setting name=\"android_id\" package=\"" + pkg
@@ -436,8 +438,9 @@ public final class RootAttributionScannerTest {
                     new File(root, "gms").getAbsolutePath(),
                     new File(system, "settings_secure.xml").getAbsolutePath(),
                     false, Provider.APPSFLYER, false);
-            check(command.contains("grep -F") && command.contains("settings_ssaid.xml"),
-                    "AppsFlyer fast path must grep the target package's one SSAID record");
+            check(command.contains("grep -F") && command.contains("settings_ssaid.xml")
+                            && command.contains("grep -qaiF"),
+                    "AppsFlyer fast path must fetch the matching SSAID line and search all shared_prefs XML for UA");
             RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", command}, 4000L);
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
