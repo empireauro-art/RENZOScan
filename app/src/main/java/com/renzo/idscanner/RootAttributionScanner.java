@@ -37,6 +37,8 @@ final class RootAttributionScanner {
             "(?:sdid|singular[-_. ]?(?:device[-_. ]?id|id|sdid))[^A-Za-z0-9]{0,96}"
                     + "([A-Za-z0-9][A-Za-z0-9._:-]{7,159})",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern UUID_VALUE = Pattern.compile(
+            "(?i)\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b");
     private static final long SCAN_TIMEOUT_MS = 3000L;
     private static final long DEEP_SCAN_TIMEOUT_MS = 45000L;
     private static final long SINGULAR_FALLBACK_SCAN_TIMEOUT_MS = 8000L;
@@ -246,7 +248,7 @@ final class RootAttributionScanner {
                                        boolean enforceRoot, String onlyProvider, boolean deepScan) {
         return buildCommandForPaths(packageNames, dataRoot, userDataRoot, userDeRoot,
                 ssaidFile, gmsDataRoot, secureSettingsFile, enforceRoot, onlyProvider, deepScan,
-                deepScan
+                (deepScan || Provider.SINGULAR.equals(onlyProvider) || "all".equals(onlyProvider))
                         ? java.util.Arrays.asList("/sdcard/Android/data",
                                 "/storage/emulated/0/Android/data")
                         : Collections.emptyList());
@@ -269,6 +271,7 @@ final class RootAttributionScanner {
             relativeFiles.add("shared_prefs/appsflyer-data.xml");
             relativeFiles.add("no_backup/appsflyer-data.xml");
             relativeFiles.add("files/AF_INSTALLATION");
+            relativeFiles.add("no_backup/AF_INSTALLATION");
         }
         if (!Provider.APPSFLYER.equals(provider) && !Provider.ADJUST.equals(provider)) {
             relativeFiles.add("shared_prefs/pref-singular-id.xml");
@@ -296,9 +299,11 @@ final class RootAttributionScanner {
                 .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
                 .append("printf '\\n").append(FILE_END).append("\\n'; }\n");
 
-        boolean singularQuick = Provider.SINGULAR.equals(provider) && !deepScan;
+        boolean singularQuick = (Provider.SINGULAR.equals(provider) || "all".equals(provider))
+                && !deepScan;
 
-        boolean appsFlyerQuick = Provider.APPSFLYER.equals(provider) && !deepScan;
+        boolean appsFlyerQuick = (Provider.APPSFLYER.equals(provider) || "all".equals(provider))
+                && !deepScan;
         if (appsFlyerQuick) {
             command.append("ua(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
                     .append("for f in \"$root/\"*.xml; do [ -f \"$f\" ] || continue; ")
@@ -316,7 +321,12 @@ final class RootAttributionScanner {
                     .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; for r in ");
             for (String relative : relativeFiles) command.append(shellQuote(relative)).append(' ');
             command.append("; do rf \"$d/$r\"; done; ");
-            if (appsFlyerQuick) command.append("ua \"$d/shared_prefs\"; ");
+            if (appsFlyerQuick) {
+                command.append("ua \"$d/shared_prefs\"; ")
+                        .append("for f in \"$d/shared_prefs/\"*appsflyer* ")
+                        .append("\"$d/shared_prefs/\"*AppsFlyer*; do ")
+                        .append("[ -f \"$f\" ] || continue; rf \"$f\"; done; ");
+            }
             if (Provider.SINGULAR.equals(provider) || "all".equals(provider)) {
                 command.append("rf \"$d/shared_prefs/$p.v2.playerprefs.xml\"; ");
             }
@@ -324,13 +334,37 @@ final class RootAttributionScanner {
                 command.append("for f in ")
                         .append("\"$d/shared_prefs/\"*singular* ")
                         .append("\"$d/shared_prefs/\"*Singular* ")
+                        .append("\"$d/shared_prefs/\"*UnityPlayer* ")
+                        .append("\"$d/shared_prefs/\"*unityplayer* ")
+                        .append("\"$d/shared_prefs/\"*sdid* ")
+                        .append("\"$d/shared_prefs/\"*SDID* ")
                         .append("\"$d/files/\"*singular* ")
                         .append("\"$d/files/\"*Singular* ")
+                        .append("\"$d/files/\"*sdid* ")
+                        .append("\"$d/files/\"*SDID* ")
                         .append("\"$d/no_backup/\"*singular* ")
-                        .append("\"$d/no_backup/\"*Singular*; do ")
+                        .append("\"$d/no_backup/\"*Singular* ")
+                        .append("\"$d/no_backup/\"*UnityPlayer* ")
+                        .append("\"$d/no_backup/\"*unityplayer* ")
+                        .append("\"$d/no_backup/\"*sdid* ")
+                        .append("\"$d/no_backup/\"*SDID*; do ")
                         .append("[ -f \"$f\" ] || continue; rf \"$f\"; done; ");
             }
-            command.append("done; done; ");
+            command.append("done; ");
+            if (singularQuick && externalAppDataRoots != null
+                    && !externalAppDataRoots.isEmpty()) {
+                command.append("for b in ");
+                for (String externalRoot : externalAppDataRoots) {
+                    if (externalRoot != null && !externalRoot.trim().isEmpty()) {
+                        command.append(shellQuote(trimTrailingSlash(externalRoot))).append(' ');
+                    }
+                }
+                command.append("; do d=\"$b/$p/files\"; ")
+                        .append("for f in \"$d/\"*singular* \"$d/\"*Singular* ")
+                        .append("\"$d/\"*sdid* \"$d/\"*SDID*; do ")
+                        .append("[ -f \"$f\" ] || continue; rf \"$f\"; done; done; ");
+            }
+            command.append("done; ");
         }
 
         LinkedHashSet<String> systemFiles = new LinkedHashSet<>();
@@ -372,18 +406,19 @@ final class RootAttributionScanner {
                     .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
                     .append("cat \"$f\" 2>/dev/null; printf '\\n").append(FILE_END).append("\\n'; done; ");
         }
-        // Restore AID fallback using only the matching app's settings_ssaid.xml record.
+        // Send complete settings_ssaid.xml files to Java; Android 12+ stores them as ABX.
+        // A text grep cannot match package attributes inside the ABX wire format.
         if (!Provider.SINGULAR.equals(provider) && !packages.isEmpty()) {
             String ssaidPath = trimTrailingSlash(ssaidFile);
             if (!ssaidPath.isEmpty()) {
-                command.append("for p in ");
-                for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
-                command.append("; do [ -r ").append(shellQuote(ssaidPath)).append(" ] || continue; ")
-                        .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' ")
-                        .append(shellQuote(ssaidPath)).append("; ")
-                        .append("grep -F \"package=\\\"$p\\\"\" ")
-                        .append(shellQuote(ssaidPath)).append(" 2>/dev/null; ")
-                        .append("printf '\\n").append(FILE_END).append("\\n'; done; ");
+                String usersRoot = ssaidUsersRoot(ssaidPath);
+                command.append("for f in ");
+                if (!usersRoot.isEmpty()) {
+                    command.append(shellQuote(usersRoot)).append("/*/settings_ssaid.xml ");
+                } else {
+                    command.append(shellQuote(ssaidPath)).append(' ');
+                }
+                command.append("; do [ -r \"$f\" ] || continue; rf \"$f\"; done; ");
             }
         }
         command.append("exit 0");
@@ -498,6 +533,12 @@ final class RootAttributionScanner {
             if (pkg != null && PACKAGE_NAME.matcher(pkg).matches()) valid.add(pkg);
         }
         return new ArrayList<>(valid);
+    }
+
+    private static String ssaidUsersRoot(String settingsPath) {
+        String normalized = normalizePath(settingsPath);
+        int marker = normalized.lastIndexOf("/users/");
+        return marker >= 0 ? normalized.substring(0, marker + "/users".length()) : "";
     }
 
     private static String trimTrailingSlash(String path) {
@@ -636,6 +677,9 @@ final class RootAttributionScanner {
                         RootAttributionScanner::isValidAppsFlyerId);
                 if (appsFlyerId == null) {
                     String rawInstallation = firstFileEnding(files, "/files/AF_INSTALLATION");
+                    if (rawInstallation == null) {
+                        rawInstallation = firstFileEnding(files, "/no_backup/AF_INSTALLATION");
+                    }
                     if (rawInstallation != null) {
                         String candidate = firstNonEmptyLine(rawInstallation);
                         if (isValidAppsFlyerId(candidate)) appsFlyerId = candidate;
@@ -675,6 +719,9 @@ final class RootAttributionScanner {
                 String singularGaid = firstValidValue(files,
                         new String[]{"aifa", "gaid", "advertising_id", "google_aid"},
                         SingularValueValidator::isValidGaid);
+                if (sdid == null) {
+                    sdid = firstUuidFromExplicitSingularFile(files, deviceGaid, singularGaid);
+                }
                 if (sdid != null || installId != null) {
                     hasSingularStorage = true;
                     String record = cleanField(sdid) + "|" + cleanField(installId)
@@ -1098,6 +1145,31 @@ final class RootAttributionScanner {
                 String value = matcher.group().trim();
                 if (value.length() > 512) value = value.substring(0, 512);
                 return value;
+            }
+        }
+        return null;
+    }
+
+    private static String firstUuidFromExplicitSingularFile(Map<String, String> files,
+                                                            String deviceGaid,
+                                                            String singularGaid) {
+        for (Map.Entry<String, String> entry : files.entrySet()) {
+            String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
+            String name = path.substring(path.lastIndexOf('/') + 1);
+            if (!name.contains("singular")) continue;
+            String content = decodeUrlEncoded(decodeXml(entry.getValue()));
+            Matcher matcher = UUID_VALUE.matcher(content);
+            while (matcher.find()) {
+                String candidate = matcher.group();
+                int start = Math.max(0, matcher.start() - 64);
+                int end = Math.min(content.length(), matcher.end() + 64);
+                String nearby = content.substring(start, end)
+                        .toLowerCase(java.util.Locale.ROOT);
+                if (nearby.contains("custom_user_id") || nearby.contains("custom-user-id")
+                        || nearby.contains("customuserid")) continue;
+                if (candidate.equalsIgnoreCase(deviceGaid)
+                        || candidate.equalsIgnoreCase(singularGaid)) continue;
+                if (SingularValueValidator.isValidIdentifier(candidate)) return candidate;
             }
         }
         return null;
