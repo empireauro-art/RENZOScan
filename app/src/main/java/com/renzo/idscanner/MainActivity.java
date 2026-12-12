@@ -199,7 +199,6 @@ public class MainActivity extends Activity {
     private final List<SessionLogEntry> sessionLogs =
             Collections.synchronizedList(new ArrayList<>());
     private volatile SessionLogEntry activeSessionLogEntry;
-    private TextView debugLogButton;
     private TextView selectedAppText;
     private LinearLayout providerSelectorRow;
     private LinearLayout secondaryProviderRow;
@@ -1057,9 +1056,39 @@ public class MainActivity extends Activity {
         page.addView(row);
     }
 
+    private boolean hasValidDisplayedProviderId() {
+        if (selectedItem == null || selectedProvider == null || store == null) return false;
+
+        if (Provider.ADJUST.equals(selectedProvider)) {
+            if (adjustGaidCard == null || adjustGaidCard.value == null) return false;
+            String displayed = adjustGaidCard.value.getText().toString().trim();
+            return SingularValueValidator.isValidGaid(displayed);
+        }
+
+        if (providerCard == null || providerCard.value == null) return false;
+        String displayed = providerCard.value.getText().toString().trim();
+        if (TextUtils.isEmpty(displayed)) return false;
+        String storedRecord = store.get(selectedItem.pkg, selectedProvider);
+
+        if (Provider.APPSFLYER.equals(selectedProvider)) {
+            String storedId = SelectionExport.appsFlyerId(storedRecord);
+            return !TextUtils.isEmpty(storedId) && storedId.equals(displayed);
+        }
+        if (Provider.SINGULAR.equals(selectedProvider)) {
+            String storedSdid = SelectionExport.singularSdid(storedRecord);
+            return !TextUtils.isEmpty(storedSdid) && storedSdid.equals(displayed)
+                    && SingularValueValidator.isValidIdentifier(displayed);
+        }
+        return false;
+    }
+
     private void setScanStatus(String value) {
         if (scanStatus == null || statusPanel == null || scanStatusIcon == null) return;
         String status = value == null ? ScanStatus.READY : value;
+        // A provider failure must never overwrite VERIFIED while its valid ID remains visible.
+        if (ScanStatus.FAILED.equals(status) && hasValidDisplayedProviderId()) {
+            status = ScanStatus.COMPLETED;
+        }
         boolean completed = ScanStatus.COMPLETED.equals(status);
         int background;
         int border;
@@ -1190,23 +1219,6 @@ public class MainActivity extends Activity {
         page.addView(secondaryProviderRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        debugLogButton = new TextView(this);
-        debugLogButton.setText("COPY DEBUG LOG");
-        debugLogButton.setTextColor(0xFFE5C158);
-        debugLogButton.setTextSize(9f);
-        debugLogButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        debugLogButton.setGravity(Gravity.CENTER);
-        debugLogButton.setLetterSpacing(0.07f);
-        debugLogButton.setPadding(dp(10), 0, dp(10), 0);
-        debugLogButton.setBackground(glassDrawable(false));
-        debugLogButton.setClickable(true);
-        debugLogButton.setFocusable(true);
-        debugLogButton.setVisibility(View.GONE);
-        debugLogButton.setOnClickListener(v -> copyDebugLog());
-        LinearLayout.LayoutParams debugLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(30));
-        debugLp.topMargin = dp(2);
-        page.addView(debugLogButton, debugLp);
     }
 
     private void buildSingularPanel() {
@@ -1227,6 +1239,7 @@ public class MainActivity extends Activity {
         box.setPadding(dp(8), dp(6), dp(8), dp(6));
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setBackground(glassDrawable(false));
+        box.setElevation(dp(2));
         box.setClickable(true);
         box.setFocusable(true);
         box.setOnClickListener(v -> {
@@ -1250,7 +1263,7 @@ public class MainActivity extends Activity {
         box.addView(label);
         TextView value = new TextView(this);
         value.setText(initial);
-        value.setTextColor(PANEL_TEXT);
+        value.setTextColor(0xFFF8FAFC);
         value.setTextSize(11.5f);
         value.setMaxLines(2);
         value.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -2572,7 +2585,6 @@ public class MainActivity extends Activity {
         gaidCard.value.setTextColor(selectedGaidValue == null ? MUTED : 0xFFD4AF37);
 
         if (selectedItem == null) {
-            if (debugLogButton != null) debugLogButton.setVisibility(View.GONE);
             metricsRow.setVisibility(View.VISIBLE);
             adjustGaidCard.root.setVisibility(View.GONE);
             if (providerSelectorRow != null) providerSelectorRow.setVisibility(View.GONE);
@@ -2586,7 +2598,6 @@ public class MainActivity extends Activity {
             return;
         }
 
-        if (debugLogButton != null) debugLogButton.setVisibility(View.VISIBLE);
         List<String> available = availableProviders(selectedItem);
         String primaryProvider = preferredProvider(selectedItem);
         if (selectedProvider == null || !candidateProviders(selectedItem).contains(selectedProvider)
@@ -3272,65 +3283,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void copyDebugLog() {
-        final Item target = selectedItem;
-        if (target == null || TextUtils.isEmpty(target.pkg)) {
-            Toast.makeText(this, "Select a game first", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        final String packageName = target.pkg;
-        ++debugLogWriteGeneration; // discard older queued auto-saves before exporting the full report
-        final String baseReport = TextUtils.isEmpty(lastDebugLog)
-                ? ScanTraceLogger.selectionHeader(target.label, packageName,
-                Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, target.detectedProviders,
-                selectedProvider, state.getBoolean(ROOT_VERIFIED, false))
-                : lastDebugLog;
-        Toast.makeText(this, "Collecting diagnostic inventory…", Toast.LENGTH_SHORT).show();
-        diagnosticInventoryWorker.submit(() -> {
-            String inventory;
-            try {
-                inventory = RootAttributionScanner.collectDiagnosticInventory(packageName, getCacheDir());
-            } catch (Exception error) {
-                inventory = "Inventory collection failed: " + error.getClass().getSimpleName()
-                        + ": " + error.getMessage();
-            }
-            String complete = ScanTraceLogger.append(baseReport,
-                    "ON-DEMAND FULL FILE INVENTORY", inventory);
-            File reportFile = null;
-            try {
-                File directory = getExternalFilesDir("diagnostics");
-                if (directory != null && (directory.isDirectory() || directory.mkdirs())) {
-                    reportFile = new File(directory, "RENZOScan_last_log.txt");
-                    complete = ScanTraceLogger.append(complete, "LOCAL REPORT FILE",
-                            reportFile.getAbsolutePath());
-                    try (FileOutputStream output = new FileOutputStream(reportFile, false)) {
-                        output.write(complete.getBytes(StandardCharsets.UTF_8));
-                        output.flush();
-                    }
-                } else {
-                    complete = ScanTraceLogger.append(complete, "LOCAL REPORT FILE",
-                            "App-specific external directory unavailable; clipboard remains available.");
-                }
-            } catch (IOException | SecurityException error) {
-                complete = ScanTraceLogger.append(complete, "LOCAL REPORT FILE ERROR",
-                        error.getClass().getSimpleName() + ": " + error.getMessage());
-            }
-            final String report = complete;
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                ClipboardManager clipboard = (ClipboardManager)
-                        getSystemService(Context.CLIPBOARD_SERVICE);
-                if (clipboard == null) {
-                    Toast.makeText(this, "Clipboard unavailable", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                clipboard.setPrimaryClip(ClipData.newPlainText("RENZOScan Debug Log", report));
-                lastDebugLog = report;
-                updateLatestSessionLogReport(packageName, report);
-                Toast.makeText(this, "Debug Log Copied!", Toast.LENGTH_SHORT).show();
-            });
-        });
-    }
+
 
     private void copyValue(String label, String value, String missingMessage) {
         if (TextUtils.isEmpty(value)) {

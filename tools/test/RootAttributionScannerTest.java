@@ -123,8 +123,12 @@ public final class RootAttributionScannerTest {
         check(fallback.contains("install_receipt_id")
                         && fallback.contains("attribution_install_id"),
                 "text and binary fallback readers must search the full Singular Install ID key family");
-        check(fallback.contains("sqlite3 -readonly") && fallback.contains(".dump"),
-                "database fallback must dump SQLite tables when sqlite3 is available");
+        check(fallback.contains("sqlite3 -readonly")
+                        && fallback.contains("SELECT * FROM singular_events LIMIT 50;")
+                        && fallback.contains("head -c 16384")
+                        && fallback.contains("grep -aoEi")
+                        && !fallback.contains(".dump"),
+                "targeted fallback must query at most 50 Singular events and retain the 16KB grep fallback");
     }
 
     private static void testGeneratedShellCommandsPassSyntaxCheck() throws Exception {
