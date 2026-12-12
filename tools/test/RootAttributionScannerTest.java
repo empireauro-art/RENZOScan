@@ -1679,7 +1679,8 @@ public final class RootAttributionScannerTest {
     }
 
 
-    private static void testDiagnosticInventoryCommandCoversPrivateAndExternalRoots() {
+    private static void testDiagnosticInventoryCommandCoversPrivateAndExternalRoots()
+            throws Exception {
         String command = RootAttributionScanner.buildDiagnosticInventoryCommand("com.example.game");
         check(command.contains("/data/user/0/$p")
                         && command.contains("/data/data/$p")
