@@ -63,10 +63,10 @@ import java.util.concurrent.Future;
 
 /** RENZO ID Scanner. GAID and APK SDK detection work without root; private-data extraction is optional. */
 public class MainActivity extends Activity {
-    private static final int BLACK = Color.rgb(5, 5, 7);
-    private static final int WHITE = Color.rgb(255, 243, 196);
-    private static final int MUTED = Color.rgb(181, 145, 67);
-    private static final int PANEL_TEXT = Color.rgb(255, 243, 196);
+    private static final int BLACK = Color.rgb(0, 0, 0);
+    private static final int WHITE = Color.rgb(250, 250, 252);
+    private static final int MUTED = Color.rgb(184, 190, 201);
+    private static final int PANEL_TEXT = Color.rgb(238, 241, 247);
     private static final String STATE_PREFS = "renzo_state";
     private static final String ROOT_VERIFIED = "root_verified";
     private static final String INTRO_SHOWN = "team_cashauro_intro_shown";
@@ -99,11 +99,11 @@ public class MainActivity extends Activity {
         final FrameLayout root;
         final TextView name;
         final TextView provider;
-        final TextView selectedMark;
+        final View selectedMark;
         final ImageView icon;
 
         AppTile(FrameLayout root, TextView name, TextView provider,
-                TextView selectedMark, ImageView icon) {
+                View selectedMark, ImageView icon) {
             this.root = root;
             this.name = name;
             this.provider = provider;
@@ -111,6 +111,64 @@ public class MainActivity extends Activity {
             this.icon = icon;
         }
     }
+    
+    /** Gold smile-curve selection cap integrated into the tile's upper frame. */
+    private final class SelectedNotchView extends View {
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path cap = new Path();
+        private final Path smile = new Path();
+
+        SelectedNotchView(Context context) {
+            super(context);
+            fill.setColor(0xFF261E0B);
+            fill.setStyle(Paint.Style.FILL);
+            edge.setColor(0xFFD4AF37);
+            edge.setStyle(Paint.Style.STROKE);
+            edge.setStrokeWidth(dp(1.35f));
+            edge.setStrokeCap(Paint.Cap.ROUND);
+            edge.setStrokeJoin(Paint.Join.ROUND);
+            label.setColor(0xFFF5D061);
+            label.setTextSize(dp(8.7f));
+            label.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            label.setTextAlign(Paint.Align.CENTER);
+            setClickable(false);
+            setFocusable(false);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float shoulder = dp(12f);
+            float depth = dp(21f);
+            if (w <= 0f || getHeight() <= 0) return;
+
+            cap.reset();
+            cap.moveTo(0f, 0f);
+            cap.lineTo(w, 0f);
+            cap.lineTo(w, shoulder);
+            cap.cubicTo(w * 0.73f, shoulder, w * 0.69f, depth,
+                    w * 0.50f, depth);
+            cap.cubicTo(w * 0.31f, depth, w * 0.27f, shoulder,
+                    0f, shoulder);
+            cap.close();
+            canvas.drawPath(cap, fill);
+
+            smile.reset();
+            smile.moveTo(0f, shoulder);
+            smile.cubicTo(w * 0.27f, shoulder, w * 0.31f, depth,
+                    w * 0.50f, depth);
+            smile.cubicTo(w * 0.69f, depth, w * 0.73f, shoulder,
+                    w, shoulder);
+            canvas.drawPath(smile, edge);
+
+            Paint.FontMetrics fm = label.getFontMetrics();
+            float baseline = (getHeight() - (fm.ascent + fm.descent)) * 0.5f;
+            canvas.drawText("✓ SELECTED", w * 0.5f, baseline, label);
+        }
+    }
+
 
     private static final class SessionLogEntry {
         final String id;
@@ -330,26 +388,45 @@ public class MainActivity extends Activity {
 
     private void showBrandIntro() {
         FrameLayout intro = new FrameLayout(this);
-        intro.setBackgroundColor(Color.TRANSPARENT);
+        intro.setBackgroundColor(BLACK);
         host.addView(intro, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout brand = createRoyalBrand(1.28f);
-        brand.setPadding(dp(14), dp(22) + rootSystemTopInset,
-                dp(14), dp(22) + rootSystemBottomInset);
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.VERTICAL);
+        brand.setGravity(Gravity.CENTER);
+        brand.setPadding(dp(14), dp(18), dp(14), dp(18));
         intro.addView(brand, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.renzo_aura_logo);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logo.setAdjustViewBounds(true);
+        logo.setElevation(dp(8));
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(292), dp(292));
+        logoLp.bottomMargin = dp(8);
+        brand.addView(logo, logoLp);
+
+        SignatureRevealView signature = new SignatureRevealView(this);
+        LinearLayout.LayoutParams signatureLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(76));
+        signatureLp.topMargin = dp(6);
+        brand.addView(signature, signatureLp);
+
         intro.setAlpha(0f);
-        intro.animate().alpha(1f).setDuration(200L).withEndAction(() ->
-                intro.postDelayed(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    intro.animate().alpha(0f).setDuration(200L).withEndAction(() -> {
-                        host.removeView(intro);
-                        showRootGate();
-                        checkRootFromGate();
-                    }).start();
-                }, 460L)).start();
+        logo.setScaleX(0.94f);
+        logo.setScaleY(0.94f);
+        intro.animate().alpha(1f).setDuration(480).start();
+        logo.animate().scaleX(1f).scaleY(1f).setDuration(720).start();
+        intro.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            intro.animate().alpha(0f).setDuration(360).withEndAction(() -> {
+                host.removeView(intro);
+                showRootGate();
+                checkRootFromGate();
+            }).start();
+        }, 2550);
     }
 
     private final class SignatureRevealView extends View {
@@ -2380,9 +2457,9 @@ public class MainActivity extends Activity {
             tile.setClipChildren(false);
             tile.setClipToPadding(false);
             boolean selected = selectedItem != null && selectedItem.pkg.equals(item.pkg);
-            boolean hasProvider = !candidateProviders(item).isEmpty();
-            tile.setBackground(selected ? selectedTileDrawable()
-                    : (hasProvider ? glassDrawable(false) : inactiveTileDrawable()));
+            String providerLabel = categoryAndProvider(item);
+            boolean hasProvider = !TextUtils.isEmpty(providerLabel);
+            tile.setBackground(appTileDrawable(selected));
             tile.setElevation(dp(selected ? 8 : 2));
             tile.setTranslationZ(dp(selected ? 4 : 0));
             tile.setClickable(true);
@@ -2407,8 +2484,8 @@ public class MainActivity extends Activity {
 
             TextView name = new TextView(this);
             name.setText(item.label);
-            name.setTextColor(selected ? 0xFFFFD86B
-                    : (hasProvider ? 0xFFFFF3C4 : 0xFFC6A96A));
+            name.setTextColor(selected ? 0xFFF5D061
+                    : (hasProvider ? 0xFFECE7DA : 0xFF969696));
             name.setTextSize(11.2f);
             name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             name.setGravity(Gravity.CENTER);
@@ -2418,42 +2495,29 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(31)));
 
             TextView kind = new TextView(this);
-            String providerLabel = categoryAndProvider(item);
             kind.setText(providerLabel);
             kind.setVisibility(TextUtils.isEmpty(providerLabel) ? View.GONE : View.VISIBLE);
-            kind.setTextColor(selected ? 0xFFFFD86B
-                    : (hasProvider ? 0xFFC6A45A : 0xFF8A6314));
-            kind.setTextSize(8.5f);
-            kind.setLetterSpacing(0.05f);
+            kind.setTextColor(0xFFF5D061);
+            kind.setTextSize(11.5f);
+            kind.setLetterSpacing(0.02f);
             kind.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             kind.setGravity(Gravity.CENTER);
             kind.setSingleLine(true);
             kind.setEllipsize(TextUtils.TruncateAt.END);
             content.addView(kind, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(14)));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(17)));
 
-            TextView selectionMark = new TextView(this);
-            selectionMark.setText(selected ? "✓  SELECTED" : "");
-            selectionMark.setTextColor(0xFFFFE7A3);
-            selectionMark.setTextSize(7.8f);
-            selectionMark.setLetterSpacing(0.08f);
-            selectionMark.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            selectionMark.setGravity(Gravity.CENTER);
-            selectionMark.setPadding(dp(7), dp(2), dp(7), dp(2));
-            selectionMark.setBackground(selected ? selectedBadgeDrawable() : null);
-            selectionMark.setRotation(0f);
-            selectionMark.setElevation(dp(3));
+            SelectedNotchView selectionMark = new SelectedNotchView(this);
+            selectionMark.setVisibility(selected ? View.VISIBLE : View.GONE);
             FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(19),
-                    Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            badgeLp.topMargin = dp(4);
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(24), Gravity.TOP);
             tile.addView(selectionMark, badgeLp);
 
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
                     GridLayout.spec(index / 4),
                     GridLayout.spec(index % 4, GridLayout.FILL, 1f));
             lp.width = 0;
-            lp.height = dp(126);
+            lp.height = dp(130);
             lp.setMargins(dp(3), dp(4), dp(3), dp(4));
             appGrid.addView(tile, lp);
             appTiles.put(item.pkg, new AppTile(tile, name, kind, selectionMark, icon));
@@ -2486,27 +2550,22 @@ public class MainActivity extends Activity {
         Item item = findItem(packageName);
         if (tile == null || item == null) return;
         String providerLabel = categoryAndProvider(item);
-        boolean hasProvider = !candidateProviders(item).isEmpty();
-        tile.root.setBackground(selected ? selectedTileDrawable()
-                : (hasProvider ? glassDrawable(false) : inactiveTileDrawable()));
+        boolean hasProvider = !TextUtils.isEmpty(providerLabel);
+        tile.root.setBackground(appTileDrawable(selected));
         tile.root.setElevation(dp(selected ? 9 : 1));
         tile.root.setTranslationZ(dp(selected ? 5 : 0));
-        tile.selectedMark.setText(selected ? "✓  SELECTED" : "");
-        tile.selectedMark.setBackground(selected ? selectedBadgeDrawable() : null);
-        tile.selectedMark.setTextColor(0xFFFFE7A3);
-        tile.name.setTextColor(selected ? 0xFFFFD86B
-                : (hasProvider ? 0xFFFFF3C4 : 0xFFC6A96A));
+        tile.selectedMark.setVisibility(selected ? View.VISIBLE : View.GONE);
+        tile.name.setTextColor(selected ? 0xFFF5D061
+                : (hasProvider ? 0xFFECE7DA : 0xFF969696));
         tile.icon.setAlpha(selected || hasProvider ? 1f : 0.78f);
         tile.provider.setText(providerLabel);
         tile.provider.setVisibility(TextUtils.isEmpty(providerLabel) ? View.GONE : View.VISIBLE);
-        tile.provider.setTextColor(selected ? 0xFFFFD86B
-                : (hasProvider ? 0xFFC6A45A : 0xFF8A6314));
+        tile.provider.setTextColor(0xFFF5D061);
     }
 
     private String categoryAndProvider(Item item) {
         String primary = preferredProvider(item);
-        if (primary != null) return Provider.displayName(primary);
-        return candidateProviders(item).isEmpty() ? "" : "SDK DETECTED";
+        return primary == null ? "" : Provider.displayName(primary);
     }
 
 
@@ -3486,29 +3545,17 @@ public class MainActivity extends Activity {
         return new RippleDrawable(ColorStateList.valueOf(0x55E0BD4F), layered, null);
     }
 
-    private Drawable selectedBadgeDrawable() {
-        GradientDrawable badge = new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xFF3D2C0A, 0xFF8A6314, 0xFF3D2C0A});
-        badge.setCornerRadius(dp(9));
-        badge.setStroke(dp(1), 0xFFF5D061);
-        return badge;
-    }
+    
 
-    private Drawable selectedTileDrawable() {
-        GradientDrawable outer = new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xFF8A6314, 0xFFFFE19A, 0xFFD4AF37});
-        outer.setCornerRadius(dp(17));
-        GradientDrawable inner = new GradientDrawable(
+    private Drawable appTileDrawable(boolean selected) {
+        GradientDrawable surface = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF211806, 0xFF080706, 0xFF171108});
-        inner.setCornerRadius(dp(15));
-        inner.setStroke(dp(1), 0xC8F5D061);
-        android.graphics.drawable.LayerDrawable layered =
-                new android.graphics.drawable.LayerDrawable(new Drawable[]{outer, inner});
-        layered.setLayerInset(1, dp(2), dp(2), dp(2), dp(2));
-        return new RippleDrawable(ColorStateList.valueOf(0x66E0BD4F), layered, null);
+                new int[]{0xFF12110E, 0xFF09090B});
+        surface.setCornerRadius(dp(13));
+        surface.setStroke(dp(1), selected ? 0xFFD4AF37 : 0x45D4AF37);
+        return new RippleDrawable(
+                ColorStateList.valueOf(selected ? 0x33D4AF37 : 0x1AD4AF37),
+                surface, null);
     }
 
     private Drawable inactiveTileDrawable() {
@@ -3804,168 +3851,65 @@ public class MainActivity extends Activity {
     /** Royal black-and-gold silk backdrop with edge wordmarks and a subtle hex engraving. */
     private final class RenzoBackgroundView extends View {
         private final Paint base = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint warmGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint lowerGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint silkGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint silk = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint orbit = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint hex = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint watermark = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint scrim = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint accents = new Paint(Paint.ANTI_ALIAS_FLAG);
         private Shader baseShader;
-        private Path waveOne;
-        private Path waveTwo;
-        private Path waveThree;
+        private RadialGradient goldGlow;
 
         RenzoBackgroundView(Context context) {
             super(context);
-            setLayerType(View.LAYER_TYPE_HARDWARE, null);
-            silk.setStyle(Paint.Style.STROKE);
-            silk.setStrokeCap(Paint.Cap.ROUND);
-            silk.setStrokeJoin(Paint.Join.ROUND);
-            silkGlow.setStyle(Paint.Style.STROKE);
-            silkGlow.setStrokeCap(Paint.Cap.ROUND);
-            orbit.setStyle(Paint.Style.STROKE);
-            hex.setStyle(Paint.Style.STROKE);
-            hex.setStrokeWidth(dp(0.7f));
-            watermark.setTypeface(Typeface.create("serif", Typeface.BOLD));
-            watermark.setTextSize(dp(24));
-            watermark.setTextScaleX(1.08f);
-            watermark.setStyle(Paint.Style.FILL);
-            accents.setStyle(Paint.Style.FILL);
+            watermark.setColor(0x16FFFFFF);
+            watermark.setTextSize(dp(25));
+            watermark.setTypeface(Typeface.create("sans-serif-black", Typeface.ITALIC));
+            accents.setColor(0x1FC5A64B);
+            accents.setStrokeWidth(dp(1));
+            accents.setStyle(Paint.Style.STROKE);
         }
 
-        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
             baseShader = new LinearGradient(0, 0, w, h,
-                    new int[]{0xFF050507, 0xFF0C0B08, 0xFF100C06, 0xFF050507},
-                    new float[]{0f, 0.38f, 0.70f, 1f}, Shader.TileMode.CLAMP);
+                    new int[]{0xFF090A0D, 0xFF111318, 0xFF0B0C10},
+                    null, Shader.TileMode.CLAMP);
+            goldGlow = new RadialGradient(w * 0.88f, h * 0.12f,
+                    Math.max(w, h) * 0.58f,
+                    new int[]{0x263E2E0D, 0x1233260E, 0x00000000},
+                    null, Shader.TileMode.CLAMP);
             base.setShader(baseShader);
-            warmGlow.setShader(new RadialGradient(w * 0.14f, h * 0.17f,
-                    Math.max(w, h) * 0.64f,
-                    new int[]{0x3FD4AF37, 0x1B8A6314, 0x003D2C0A},
-                    null, Shader.TileMode.CLAMP));
-            lowerGlow.setShader(new RadialGradient(w * 0.90f, h * 0.82f,
-                    Math.max(w, h) * 0.72f,
-                    new int[]{0x2EF5D061, 0x178A6314, 0x003D2C0A},
-                    null, Shader.TileMode.CLAMP));
-
-            waveOne = new Path();
-            waveOne.moveTo(-w * 0.14f, h * 0.20f);
-            waveOne.cubicTo(w * 0.18f, h * 0.02f, w * 0.52f, h * 0.37f,
-                    w * 1.12f, h * 0.13f);
-            waveTwo = new Path();
-            waveTwo.moveTo(-w * 0.16f, h * 0.72f);
-            waveTwo.cubicTo(w * 0.18f, h * 0.46f, w * 0.60f, h * 0.93f,
-                    w * 1.14f, h * 0.65f);
-            waveThree = new Path();
-            waveThree.moveTo(-w * 0.12f, h * 0.91f);
-            waveThree.cubicTo(w * 0.24f, h * 0.70f, w * 0.57f, h * 1.04f,
-                    w * 1.10f, h * 0.83f);
+            glow.setShader(goldGlow);
         }
 
-        @Override protected void onDraw(Canvas canvas) {
+        @Override
+        protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float w = getWidth(), h = getHeight();
-            if (w <= 0f || h <= 0f) return;
-            canvas.drawRect(0, 0, w, h, base);
-            canvas.drawRect(0, 0, w, h, warmGlow);
-            canvas.drawRect(0, 0, w, h, lowerGlow);
-
-            silkGlow.setStrokeWidth(dp(31));
-            silkGlow.setColor(0x163D2C0A);
-            silkGlow.setShadowLayer(dp(16), 0, 0, 0x668A6314);
-            if (waveOne != null) canvas.drawPath(waveOne, silkGlow);
-            silkGlow.setStrokeWidth(dp(26));
-            silkGlow.setColor(0x1DD4AF37);
-            silkGlow.setShadowLayer(dp(14), 0, 0, 0x55D4AF37);
-            if (waveTwo != null) canvas.drawPath(waveTwo, silkGlow);
-            silkGlow.setStrokeWidth(dp(18));
-            silkGlow.setColor(0x18F5D061);
-            silkGlow.setShadowLayer(dp(12), 0, 0, 0x448A6314);
-            if (waveThree != null) canvas.drawPath(waveThree, silkGlow);
-
-            silk.setStrokeWidth(dp(1.35f));
-            silk.setShader(new LinearGradient(0, h * 0.1f, w, h * 0.55f,
-                    new int[]{0x00D4AF37, 0x99F5D061, 0x55D4AF37, 0x00D4AF37},
-                    null, Shader.TileMode.CLAMP));
-            if (waveOne != null) canvas.drawPath(waveOne, silk);
-            silk.setStrokeWidth(dp(0.95f));
-            silk.setShader(new LinearGradient(0, h * 0.45f, w, h,
-                    new int[]{0x00D4AF37, 0x88D4AF37, 0x66FFF3C4, 0x00D4AF37},
-                    null, Shader.TileMode.CLAMP));
-            if (waveTwo != null) canvas.drawPath(waveTwo, silk);
-            silk.setStrokeWidth(dp(0.75f));
-            silk.setShader(new LinearGradient(0, h * 0.7f, w, h,
-                    new int[]{0x008A6314, 0x77F5D061, 0x00D4AF37},
-                    null, Shader.TileMode.CLAMP));
-            if (waveThree != null) canvas.drawPath(waveThree, silk);
-
-            // Fine engraved hexagons live around the perimeter, leaving the content center calm.
-            float cell = dp(35);
-            float radius = dp(11);
-            for (int row = 0; row * cell < h + cell; row++) {
-                float y = row * cell;
-                float offset = (row % 2 == 0) ? 0f : cell * 0.5f;
-                for (float x = -cell + offset; x < w + cell; x += cell) {
-                    float edgeDistance = Math.min(Math.min(x + cell, w - x),
-                            Math.min(y + cell, h - y));
-                    if (edgeDistance > dp(105)) continue;
-                    int alpha = Math.max(5, Math.min(22,
-                            21 - (int) (Math.max(0, edgeDistance) / dp(8))));
-                    hex.setColor((alpha << 24) | 0x00D4AF37);
-                    Path cellPath = new Path();
-                    for (int k = 0; k < 6; k++) {
-                        double angle = Math.toRadians(60 * k - 30);
-                        float px = x + (float) Math.cos(angle) * radius;
-                        float py = y + (float) Math.sin(angle) * radius;
-                        if (k == 0) cellPath.moveTo(px, py); else cellPath.lineTo(px, py);
-                    }
-                    cellPath.close();
-                    canvas.drawPath(cellPath, hex);
-                }
+            if (baseShader == null) {
+                base.setColor(0xFF08090B);
+                canvas.drawRect(0, 0, getWidth(), getHeight(), base);
+            } else {
+                canvas.drawRect(0, 0, getWidth(), getHeight(), base);
+                canvas.drawRect(0, 0, getWidth(), getHeight(), glow);
             }
 
-            // Repeated RENZO signature is intentionally concentrated along the screen edges.
             canvas.save();
-            canvas.rotate(-23f, w * 0.5f, h * 0.5f);
-            float stepX = dp(154);
-            float stepY = dp(100);
-            for (float y = -h * 0.20f; y < h * 1.20f; y += stepY) {
-                for (float x = -w * 0.30f; x < w * 1.30f; x += stepX) {
-                    float nx = (x + w * 0.30f) / (w * 1.60f);
-                    float ny = y / Math.max(1f, h);
-                    boolean perimeter = nx < 0.22f || nx > 0.78f || ny < 0.19f || ny > 0.81f;
-                    if (!perimeter) continue;
-                    watermark.setColor(0x19D4AF37);
+            canvas.rotate(-24, getWidth() / 2f, getHeight() / 2f);
+            float stepX = dp(205);
+            float stepY = dp(155);
+            for (float y = -getHeight(); y < getHeight() * 2f; y += stepY) {
+                for (float x = -getWidth(); x < getWidth() * 2f; x += stepX) {
                     canvas.drawText("RENZO", x, y, watermark);
                 }
             }
             canvas.restore();
 
-            orbit.setStrokeWidth(dp(0.8f));
-            orbit.setColor(0x1CD4AF37);
-            canvas.save();
-            canvas.rotate(-18f, w * 0.80f, h * 0.82f);
-            canvas.drawOval(w * 0.64f, h * 0.72f, w * 1.12f, h * 0.97f, orbit);
-            orbit.setColor(0x16F5D061);
-            canvas.drawOval(w * 0.69f, h * 0.76f, w * 1.07f, h * 0.94f, orbit);
-            canvas.restore();
-
-            // Restrained gold pin-lights, deterministic and completely static.
-            for (int i = 0; i < 42; i++) {
-                float x = ((i * 73 + 29) % 997) / 997f * w;
-                float y = ((i * 151 + 47) % 991) / 991f * h;
-                int alpha = 18 + ((i * 13) % 28);
-                accents.setColor((alpha << 24) | 0x00F5D061);
-                canvas.drawCircle(x, y, dp((i % 9 == 0) ? 1.05f : 0.5f), accents);
-            }
-
-            scrim.setShader(new LinearGradient(0, 0, 0, h,
-                    new int[]{0x00000000, 0x12000000, 0x26000000, 0x1A000000, 0x00000000},
-                    new float[]{0f, 0.22f, 0.50f, 0.82f, 1f}, Shader.TileMode.CLAMP));
-            canvas.drawRect(0, 0, w, h, scrim);
+            float w = getWidth();
+            float h = getHeight();
+            canvas.drawLine(0, dp(156), dp(82), dp(92), accents);
+            canvas.drawLine(w, dp(112), w - dp(90), dp(184), accents);
+            canvas.drawLine(0, h - dp(116), dp(76), h - dp(194), accents);
+            canvas.drawLine(w, h - dp(178), w - dp(82), h - dp(100), accents);
+            canvas.drawCircle(w * 0.92f, h * 0.78f, dp(72), accents);
         }
     }
 
