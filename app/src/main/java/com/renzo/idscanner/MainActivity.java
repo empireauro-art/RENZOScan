@@ -16,6 +16,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PathMeasure;
 import android.graphics.RadialGradient;
 import android.graphics.LinearGradient;
 import android.graphics.Shader;
@@ -59,10 +60,10 @@ import java.util.concurrent.Future;
 
 /** RENZO ID Scanner. GAID and APK SDK detection work without root; private-data extraction is optional. */
 public class MainActivity extends Activity {
-    private static final int BLACK = Color.rgb(0, 0, 0);
-    private static final int WHITE = Color.rgb(250, 250, 252);
-    private static final int MUTED = Color.rgb(184, 190, 201);
-    private static final int PANEL_TEXT = Color.rgb(238, 241, 247);
+    private static final int BLACK = Color.rgb(5, 5, 7);
+    private static final int WHITE = Color.rgb(255, 243, 196);
+    private static final int MUTED = Color.rgb(181, 145, 67);
+    private static final int PANEL_TEXT = Color.rgb(255, 243, 196);
     private static final String STATE_PREFS = "renzo_state";
     private static final String ROOT_VERIFIED = "root_verified";
     private static final String INTRO_SHOWN = "team_cashauro_intro_shown";
@@ -182,6 +183,8 @@ public class MainActivity extends Activity {
     private RecordStore store;
     private SharedPreferences state;
     private FrameLayout host;
+    private int rootSystemTopInset;
+    private int rootSystemBottomInset;
     private LinearLayout page;
     private GridLayout appGrid;
     private TextView appCount;
@@ -246,13 +249,27 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         store = new RecordStore(this);
         state = getSharedPreferences(STATE_PREFS, MODE_PRIVATE);
-        getWindow().setStatusBarColor(BLACK);
-        getWindow().setNavigationBarColor(BLACK);
-        getWindow().getDecorView().setSystemUiVisibility(0);
+        Window window = getWindow();
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+        }
+        window.getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         host = new FrameLayout(this);
         host.addView(new RenzoBackgroundView(this), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(host);
+        host.setOnApplyWindowInsetsListener((view, insets) -> {
+            rootSystemTopInset = insets.getSystemWindowInsetTop();
+            rootSystemBottomInset = insets.getSystemWindowInsetBottom();
+            return insets;
+        });
+        host.requestApplyInsets();
 
         // Warm device identifiers during the intro so Adjust selection is ready immediately.
         fetchGaid();
@@ -785,7 +802,7 @@ public class MainActivity extends Activity {
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         // Reserve space for the fixed bottom signature so it never covers the app grid.
-        page.setPadding(dp(9), dp(7), dp(9), dp(70));
+        page.setPadding(dp(9), dp(7) + rootSystemTopInset, dp(9), dp(70) + rootSystemBottomInset);
         page.setBackgroundColor(Color.TRANSPARENT);
         scroll.addView(page, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1123,23 +1140,23 @@ public class MainActivity extends Activity {
         int foreground;
         String icon;
         if (completed) {
-            background = 0xFF161D18;
-            border = 0xFF10B981;
-            foreground = 0xFF34D399;
+            background = 0xFF171309;
+            border = 0xFFD4AF37;
+            foreground = 0xFFFFE19A;
             icon = "✓";
         } else if (ScanStatus.FAILED.equals(status)) {
-            background = 0xFF221416;
-            border = 0xFFEF4444;
-            foreground = 0xFFF87171;
+            background = 0xFF21160C;
+            border = 0xFF8A6314;
+            foreground = 0xFFF5D061;
             icon = "!";
         } else if (ScanStatus.SCANNING.equals(status)) {
-            background = 0xFF1C1A12;
+            background = 0xFF171108;
             border = 0xFFD4AF37;
             foreground = 0xFFF5D061;
             icon = "◌";
         } else {
-            background = 0xFF101010;
-            border = 0xFF353535;
+            background = 0xFF0C0B08;
+            border = 0xFF3D2C0A;
             foreground = MUTED;
             icon = "◆";
         }
@@ -1152,7 +1169,7 @@ public class MainActivity extends Activity {
             goldFrame.setCornerRadius(dp(14));
             GradientDrawable luxuryFill = new GradientDrawable(
                     GradientDrawable.Orientation.LEFT_RIGHT,
-                    new int[]{0xFF1A160B, 0xFF0E1F18, 0xFF1A160B});
+                    new int[]{0xFF0C0B08, 0xFF171309, 0xFF0C0B08});
             luxuryFill.setCornerRadius(dp(13));
             android.graphics.drawable.LayerDrawable luxuryBanner =
                     new android.graphics.drawable.LayerDrawable(
@@ -1174,10 +1191,10 @@ public class MainActivity extends Activity {
         if (completed) {
             // Distinct TextViews provide exact word colors and brand-only letter spacing.
             scanStatus.setText("VERIFIED");
-            scanStatus.setTextColor(0xFF34D399);
+            scanStatus.setTextColor(0xFFFFE19A);
             scanStatus.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
             scanStatus.setLetterSpacing(0.04f);
-            scanStatusIcon.setTextColor(0xFF34D399);
+            scanStatusIcon.setTextColor(0xFFFFE19A);
             statusDivider.setTextColor(Color.argb(89, 245, 208, 97));
             statusDivider.setVisibility(View.VISIBLE);
             statusBrand.setVisibility(View.VISIBLE);
@@ -1350,7 +1367,7 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams footerParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(48),
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        footerParams.bottomMargin = dp(7);
+        footerParams.bottomMargin = dp(7) + rootSystemBottomInset;
         host.addView(footer, footerParams);
     }
 
@@ -1364,7 +1381,7 @@ public class MainActivity extends Activity {
             super(context);
             circle.setColor(0xFFE0BD4F);
             circle.setStyle(Paint.Style.FILL);
-            plane.setColor(0xFF090A0D);
+            plane.setColor(0xFF050507);
             plane.setStyle(Paint.Style.FILL);
         }
 
@@ -2047,9 +2064,9 @@ public class MainActivity extends Activity {
         action.setGravity(Gravity.CENTER);
         action.setPadding(dp(12), dp(6), dp(12), dp(6));
         GradientDrawable shape = new GradientDrawable();
-        shape.setColor(0xFF17140E);
+        shape.setColor(0xFF0C0B08);
         shape.setCornerRadius(dp(10));
-        shape.setStroke(dp(1), 0xFF80672F);
+        shape.setStroke(dp(1), 0xFF8A6314);
         action.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(0x44E0BD4F), shape, null));
         action.setClickable(true);
@@ -2323,7 +2340,7 @@ public class MainActivity extends Activity {
             TextView name = new TextView(this);
             name.setText(item.label);
             name.setTextColor(selected ? 0xFFFFD86B
-                    : (hasProvider ? 0xFFF0F2F6 : 0xFFB5BECC));
+                    : (hasProvider ? 0xFFFFF3C4 : 0xFFC6A96A));
             name.setTextSize(11.2f);
             name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             name.setGravity(Gravity.CENTER);
@@ -2337,7 +2354,7 @@ public class MainActivity extends Activity {
             kind.setText(providerLabel);
             kind.setVisibility(TextUtils.isEmpty(providerLabel) ? View.GONE : View.VISIBLE);
             kind.setTextColor(selected ? 0xFFFFD86B
-                    : (hasProvider ? 0xFFC6A45A : 0xFF8490A2));
+                    : (hasProvider ? 0xFFC6A45A : 0xFF8A6314));
             kind.setTextSize(8.5f);
             kind.setLetterSpacing(0.05f);
             kind.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -2409,12 +2426,12 @@ public class MainActivity extends Activity {
         tile.selectedMark.setBackground(selected ? selectedBadgeDrawable() : null);
         tile.selectedMark.setTextColor(0xFFFFE7A3);
         tile.name.setTextColor(selected ? 0xFFFFD86B
-                : (hasProvider ? 0xFFF0F2F6 : 0xFFB5BECC));
+                : (hasProvider ? 0xFFFFF3C4 : 0xFFC6A96A));
         tile.icon.setAlpha(selected || hasProvider ? 1f : 0.78f);
         tile.provider.setText(providerLabel);
         tile.provider.setVisibility(TextUtils.isEmpty(providerLabel) ? View.GONE : View.VISIBLE);
         tile.provider.setTextColor(selected ? 0xFFFFD86B
-                : (hasProvider ? 0xFFC6A45A : 0xFF8490A2));
+                : (hasProvider ? 0xFFC6A45A : 0xFF8A6314));
     }
 
     private String categoryAndProvider(Item item) {
@@ -2578,16 +2595,16 @@ public class MainActivity extends Activity {
             TextView chip = new TextView(this);
             boolean selected = provider.equals(selectedProvider);
             chip.setText(Provider.displayName(provider).toUpperCase());
-            chip.setTextColor(selected ? 0xFFFFD86B : 0xFFCAD0D8);
+            chip.setTextColor(selected ? 0xFFFFD86B : 0xFFF5D061);
             chip.setTextSize(9.5f);
             chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(12), dp(7), dp(12), dp(7));
             GradientDrawable shape = new GradientDrawable();
-            shape.setColor(selected ? 0xFF282113 : 0xFF101318);
+            shape.setColor(selected ? 0xFF3D2C0A : 0xFF0C0B08);
             shape.setCornerRadius(dp(12));
             shape.setStroke(dp(selected ? 2 : 1),
-                    selected ? 0xFFE0BD4F : 0xFF343943);
+                    selected ? 0xFFE0BD4F : 0xFF3D2C0A);
             chip.setBackground(new RippleDrawable(
                     ColorStateList.valueOf(0x44E0BD4F), shape, null));
             chip.setClickable(true);
@@ -3023,7 +3040,7 @@ public class MainActivity extends Activity {
         ScrollView detailScroll = new ScrollView(this);
         detailScroll.setFillViewport(true);
         liveLogsDetails = new TextView(this);
-        liveLogsDetails.setTextColor(0xFFE1E4E8);
+        liveLogsDetails.setTextColor(0xFFFFF3C4);
         liveLogsDetails.setTextSize(9f);
         liveLogsDetails.setTypeface(Typeface.MONOSPACE);
         liveLogsDetails.setTextIsSelectable(true);
@@ -3112,8 +3129,8 @@ public class MainActivity extends Activity {
             row.setText(entry.appName + "  •  " + stateText + "\\n"
                     + entry.provider.toUpperCase(java.util.Locale.US)
                     + "  •  " + entry.elapsedMs + " ms  •  " + entry.createdAt);
-            row.setTextColor("SUCCESS".equals(entry.status) ? 0xFF70D6A4
-                    : ("RUNNING".equals(entry.status) ? 0xFFF5D061 : 0xFFE48B8B));
+            row.setTextColor("SUCCESS".equals(entry.status) ? 0xFFD4AF37
+                    : ("RUNNING".equals(entry.status) ? 0xFFF5D061 : 0xFF8A6314));
             row.setTextSize(9f);
             row.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             row.setPadding(dp(9), dp(7), dp(9), dp(7));
@@ -3369,7 +3386,7 @@ public class MainActivity extends Activity {
                 : new int[]{0x2ED4AF37, 0x55D4AF37, 0x2ED4AF37};
         int[] fillColors = strong
                 ? new int[]{0xFF211B10, 0xFF121318, 0xFF19150D}
-                : new int[]{0xFF14161C, 0xFF1A1812, 0xFF111318};
+                : new int[]{0xFF0C0B08, 0xFF171309, 0xFF0C0B08};
         GradientDrawable frame = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT, frameColors);
         frame.setCornerRadius(dp(14));
@@ -3390,7 +3407,7 @@ public class MainActivity extends Activity {
         frame.setCornerRadius(dp(14));
         GradientDrawable fill = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF211B10, 0xFF111318, 0xFF18140C});
+                new int[]{0xFF211B10, 0xFF0C0B08, 0xFF18140C});
         fill.setCornerRadius(dp(13));
         fill.setStroke(dp(1), 0xA6D4AF37);
         android.graphics.drawable.LayerDrawable layered =
@@ -3415,7 +3432,7 @@ public class MainActivity extends Activity {
         outer.setCornerRadius(dp(18));
         GradientDrawable inner = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF211A0D, 0xFF090A0D, 0xFF171309});
+                new int[]{0xFF211A0D, 0xFF050507, 0xFF171309});
         inner.setCornerRadius(dp(16));
         inner.setStroke(dp(1), 0xBFE8C45C);
         android.graphics.drawable.LayerDrawable layered =
@@ -3427,7 +3444,7 @@ public class MainActivity extends Activity {
     private Drawable inactiveTileDrawable() {
         GradientDrawable surface = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF141720, 0xFF090B10});
+                new int[]{0xFF0C0B08, 0xFF050507});
         surface.setCornerRadius(dp(18));
         surface.setStroke(dp(1), 0x22D4AF37);
         return new RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), surface, null);
