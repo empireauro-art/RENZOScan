@@ -82,8 +82,8 @@ final class RootShellExecutor {
             throws InterruptedException {
         long startedNanos = System.nanoTime();
         SCRIPT_EXECUTION_LOCK.acquire();
-        String fullScript = "printf 'RENZO_SCRIPT_FILE_STARTED\\n';\\n"
-                + (script == null ? "" : script) + "\\nexit\\n";
+        String fullScript = "printf 'RENZO_SCRIPT_FILE_STARTED\\n';\n"
+                + (script == null ? "" : script) + "\nexit\n";
         Process process = null;
         Thread writer = null;
         Thread outThread = null;
