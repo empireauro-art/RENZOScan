@@ -148,6 +148,8 @@ public class MainActivity extends Activity {
     private TextView scanStatus;
     private LinearLayout statusPanel;
     private TextView scanStatusIcon;
+    private TextView statusDivider;
+    private TextView statusBrand;
     private TextView updateAppsButton;
     private TextView checkRootButton;
     private TextView selectedAppText;
@@ -863,8 +865,9 @@ public class MainActivity extends Activity {
     private void buildUpdateRow() {
         statusPanel = new LinearLayout(this);
         statusPanel.setOrientation(LinearLayout.HORIZONTAL);
+        statusPanel.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         statusPanel.setGravity(Gravity.CENTER);
-        statusPanel.setPadding(dp(12), dp(4), dp(12), dp(4));
+        statusPanel.setPadding(dp(14), dp(4), dp(14), dp(4));
         LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
         statusLp.topMargin = dp(5);
@@ -878,7 +881,6 @@ public class MainActivity extends Activity {
         iconLp.rightMargin = dp(7);
         statusPanel.addView(scanStatusIcon, iconLp);
         scanStatus = new TextView(this);
-        setScanStatus(ScanStatus.READY);
         scanStatus.setTextSize(10.5f);
         scanStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         scanStatus.setGravity(Gravity.CENTER);
@@ -887,11 +889,37 @@ public class MainActivity extends Activity {
         scanStatus.setMaxLines(1);
         scanStatus.setEllipsize(TextUtils.TruncateAt.END);
         statusPanel.addView(scanStatus, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        statusDivider = new TextView(this);
+        statusDivider.setText("|");
+        statusDivider.setTextColor(Color.argb(102, 220, 225, 230));
+        statusDivider.setTextSize(10.5f);
+        statusDivider.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        statusDivider.setGravity(Gravity.CENTER);
+        statusDivider.setVisibility(View.GONE);
+        LinearLayout.LayoutParams dividerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        dividerLp.setMarginStart(dp(7));
+        dividerLp.setMarginEnd(dp(7));
+        statusPanel.addView(statusDivider, dividerLp);
+
+        statusBrand = new TextView(this);
+        statusBrand.setText("RENZORETO");
+        statusBrand.setTextColor(0xFFF5D061);
+        statusBrand.setTextSize(10.5f);
+        statusBrand.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        statusBrand.setLetterSpacing(0.10f);
+        statusBrand.setGravity(Gravity.CENTER);
+        statusBrand.setSingleLine(true);
+        statusBrand.setVisibility(View.GONE);
+        statusPanel.addView(statusBrand, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
         page.addView(statusPanel, statusLp);
         setScanStatus(ScanStatus.READY);
 
         LinearLayout row = new LinearLayout(this);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(2), 0, dp(3));
         checkRootButton = new TextView(this);
@@ -931,7 +959,8 @@ public class MainActivity extends Activity {
         appCount.setTextSize(8.5f);
         appCount.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         appCount.setGravity(Gravity.CENTER);
-        appCount.setPadding(dp(9), 0, dp(9), 0);
+        appCount.setPadding(dp(10), 0, dp(10), 0);
+        appCount.setMinWidth(dp(58));
         GradientDrawable countBadge = new GradientDrawable();
         countBadge.setColor(0xFF17140E);
         countBadge.setCornerRadius(dp(12));
@@ -939,7 +968,7 @@ public class MainActivity extends Activity {
         appCount.setBackground(countBadge);
         LinearLayout.LayoutParams countLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(25));
-        countLp.setMarginEnd(dp(12));
+        countLp.setMarginEnd(dp(14));
         row.addView(appCount, countLp);
         row.addView(updateAppsButton, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
@@ -949,11 +978,12 @@ public class MainActivity extends Activity {
     private void setScanStatus(String value) {
         if (scanStatus == null || statusPanel == null || scanStatusIcon == null) return;
         String status = value == null ? ScanStatus.READY : value;
+        boolean completed = ScanStatus.COMPLETED.equals(status);
         int background;
         int border;
         int foreground;
         String icon;
-        if (ScanStatus.COMPLETED.equals(status)) {
+        if (completed) {
             background = 0xFF161D18;
             border = 0xFF10B981;
             foreground = 0xFF34D399;
@@ -974,23 +1004,41 @@ public class MainActivity extends Activity {
             foreground = MUTED;
             icon = "◆";
         }
+
         GradientDrawable banner = new GradientDrawable();
         banner.setColor(background);
         banner.setCornerRadius(dp(13));
         banner.setStroke(dp(1), border);
         statusPanel.setBackground(banner);
+
         scanStatusIcon.setText(icon);
         scanStatusIcon.setTextColor(foreground);
-        scanStatus.setText(status);
-        scanStatus.setTextColor(foreground);
-        scanStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        scanStatus.setLetterSpacing(0.08f);
+        scanStatusIcon.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+
+        if (completed) {
+            // Distinct TextViews provide exact word colors and brand-only letter spacing.
+            scanStatus.setText("VERIFIED");
+            scanStatus.setTextColor(0xFF34D399);
+            scanStatus.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            scanStatus.setLetterSpacing(0.04f);
+            statusDivider.setVisibility(View.VISIBLE);
+            statusBrand.setVisibility(View.VISIBLE);
+            statusBrand.setTextColor(0xFFF5D061);
+            statusBrand.setLetterSpacing(0.10f);
+        } else {
+            scanStatus.setText(status);
+            scanStatus.setTextColor(foreground);
+            scanStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            scanStatus.setLetterSpacing(0.06f);
+            statusDivider.setVisibility(View.GONE);
+            statusBrand.setVisibility(View.GONE);
+        }
         scanStatus.setTextDirection(View.TEXT_DIRECTION_LTR);
         scanStatus.setGravity(Gravity.CENTER);
 
         statusPanel.animate().cancel();
-        if (ScanStatus.COMPLETED.equals(status)) {
-            // Fade + restrained lift/scale: 250ms, after the selected data has rendered.
+        if (completed) {
+            // Fade + restrained lift/scale: exactly 250ms after the selected data is rendered.
             statusPanel.setAlpha(0f);
             statusPanel.setTranslationY(dp(3));
             statusPanel.setScaleX(0.985f);
