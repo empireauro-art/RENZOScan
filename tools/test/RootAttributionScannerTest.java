@@ -21,6 +21,7 @@ public final class RootAttributionScannerTest {
         testSingularFallbackReadsLargeUtf16LeUnityAndSqlite();
         testSingularFallbackUsesPackageDataDirAndGenericUuidKeys();
         testSingularFallbackReportsFilesAndRejectsNonSdidUuids();
+        testHoleCollectInstallIdIsPromotedToSdid();
         testJavaParsesAppsFlyerAndSingularFiles();
         testRawInstallationFallbackAndCachedAid();
         testFastScanSkipsSystemSsaidAndPreservesCachedAidAndGaid();
@@ -761,6 +762,86 @@ public final class RootAttributionScannerTest {
         } finally {
             deleteTree(root);
         }
+    }
+
+
+    private static void testHoleCollectInstallIdIsPromotedToSdid() throws Exception {
+        File root = Files.createTempDirectory("renzo-hole-collect-install-id").toFile();
+        try {
+            String holePkg = "com.ntt.hole.collect.objects";
+            String fallbackPkg = "com.example.singularinstallfallback";
+            String gaid = "555abaaa-7fb6-4bdf-bbd7-fa72736b48e1";
+            String sdid = "a0b62465-023e-4499-8c87-b67e070508d8";
+            File dataRoot = new File(root, "data");
+            File holePrefs = new File(new File(dataRoot, holePkg), "shared_prefs");
+            File fallbackPrefs = new File(new File(dataRoot, fallbackPkg), "shared_prefs");
+            File gmsPrefs = new File(new File(root, "gms"), "shared_prefs");
+            check(holePrefs.mkdirs() && fallbackPrefs.mkdirs() && gmsPrefs.mkdirs(),
+                    "Hole Collect Singular fixture folders should be created");
+
+            // Hole Collect case: SDK primary UUID stored as singular_install_id; no sdid key exists.
+            write(new File(holePrefs, "pref-singular-id.xml"),
+                    "<map><string name=\\"singular_install_id\\">" + sdid + "</string></map>");
+            // Similar integration: ordinary filename and install_id key require targeted fallback.
+            write(new File(fallbackPrefs, "app_runtime.xml"),
+                    "{\\"install_id\\":\\"" + sdid + "\\"}");
+            write(new File(gmsPrefs, "adid_settings.xml"),
+                    "<map><string name=\\"adid_key\\">" + gaid + "</string></map>");
+
+            String quickCommand = RootAttributionScanner.buildCommandForPaths(
+                    Arrays.asList(holePkg, fallbackPkg),
+                    dataRoot.getAbsolutePath(), new File(root, "user").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(),
+                    new File(root, "system/settings_secure.xml").getAbsolutePath(),
+                    false, Provider.SINGULAR, false, Collections.emptyList());
+            RootShellExecutor.Result quickShell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", quickCommand}, 5000L);
+            RootAttributionScanner.Report quick = RootAttributionScanner.parseOutput(
+                    quickShell.stdout, quickShell.stderr, quickShell.exitCode, quickShell.timedOut,
+                    Arrays.asList(holePkg, fallbackPkg), Provider.SINGULAR, false);
+            check(sdid.equals(SelectionExport.singularSdid(
+                            quick.recordsByPackage.get(holePkg).get(Provider.SINGULAR))),
+                    "Hole Collect singular_install_id must immediately become the primary SDID");
+            check((gaid + "|" + sdid).equals(SelectionExport.buildSingular(
+                            quick.deviceGaid, quick.recordsByPackage.get(holePkg).get(Provider.SINGULAR))),
+                    "Hole Collect FULL EXPORT must be GAID|promoted Singular ID");
+            check(RootAttributionScanner.packagesMissingSingularSdid(
+                            Arrays.asList(holePkg, fallbackPkg), quick)
+                            .equals(Collections.singletonList(fallbackPkg)),
+                    "only the ordinary-name install_id app should continue to targeted fallback");
+
+            String fallbackCommand = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                    Collections.singletonList(fallbackPkg),
+                    new File(root, "user").getAbsolutePath(), dataRoot.getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "Android/data").getAbsolutePath(),
+                    new File(root, "storage/emulated/0/Android/data").getAbsolutePath(), false);
+            RootAttributionScanner.Report fallback = RootAttributionScanner.parseOutput(
+                    runFallbackWithFakeDataDir(fallbackCommand, fallbackPkg,
+                            new File(dataRoot, fallbackPkg).getAbsolutePath()),
+                    "", 0, false, Collections.singletonList(fallbackPkg),
+                    Provider.SINGULAR, false, false, true);
+            String fallbackRecord = fallback.recordsByPackage.get(fallbackPkg).get(Provider.SINGULAR);
+            check(sdid.equals(SelectionExport.singularSdid(fallbackRecord)),
+                    "targeted fallback must promote install_id from an ordinary-named app preference");
+            check((gaid + "|" + sdid).equals(SelectionExport.buildSingular(gaid, fallbackRecord)),
+                    "ordinary-name fallback Install ID must produce GAID|ID");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static String runFallbackWithFakeDataDir(String fallbackCommand,
+                                                     String pkg, String dataDir) throws Exception {
+        String fakeDumpsys = "dumpsys(){ if [ \\"$2\\" = '" + pkg + "' ]; then "
+                + "printf 'dataDir=%s\\\\n' '" + dataDir + "'; fi; }; ";
+        RootShellExecutor.Result result = RootShellExecutor.executeWithCommand(
+                new String[]{"sh", "-c", fakeDumpsys + fallbackCommand}, 12000L);
+        check(!result.timedOut && result.exitCode == 0,
+                "Singular install_id fallback shell must complete");
+        return result.stdout;
     }
 
     private static void testAppsFlyerNoXmlUaIsCompletedByRuntimeAgent() throws Exception {

@@ -63,7 +63,11 @@ final class SelectionExport {
     /** Singular record format is SDID|Install ID|AIFA. Install ID is optional in Full Export. */
     static String singularSdid(String record) {
         String[] values = providerFields(record);
-        return values == null ? null : nonEmpty(values[0]);
+        if (values == null) return null;
+        String primary = nonEmpty(values[0]);
+        if (primary != null) return primary;
+        String storedGaid = values.length > 2 ? nonEmpty(values[2]) : null;
+        return promoteInstallIdToSdid(values.length > 1 ? values[1] : null, storedGaid);
     }
 
     static String singularInstallId(String record) {
@@ -79,13 +83,37 @@ final class SelectionExport {
     }
 
     static String buildSingular(String gaid, String record) {
-        String sdid = singularSdid(record);
+        String[] values = providerFields(record);
         String effectiveGaid = SingularValueValidator.isValidGaid(gaid) ? gaid : singularGaid(record);
-        if (effectiveGaid == null || sdid == null) return null;
-        String installId = singularInstallId(record);
-        return installId == null
-                ? effectiveGaid + "|" + sdid
-                : effectiveGaid + "|" + sdid + "|" + installId;
+        if (effectiveGaid == null || values == null) return null;
+        String sdid = nonEmpty(values[0]);
+        String installId = values.length > 1 ? nonEmpty(values[1]) : null;
+        if (sdid == null) {
+            sdid = promoteInstallIdToSdid(installId, effectiveGaid);
+            if (sdid != null) installId = null;
+        }
+        if (sdid == null) return null;
+        if (installId == null || installId.equalsIgnoreCase(sdid)) {
+            return effectiveGaid + "|" + sdid;
+        }
+        return effectiveGaid + "|" + sdid + "|" + installId;
+    }
+
+    /** Promotes only a canonical/non-zero UUID-like Singular Install ID, never GAID. */
+    private static String promoteInstallIdToSdid(String installId, String gaid) {
+        if (installId == null) return null;
+        String value = installId.trim();
+        if (value.matches("(?i)[0-9a-f]{32}")) {
+            String hex = value.toLowerCase(java.util.Locale.ROOT);
+            value = hex.substring(0, 8) + "-" + hex.substring(8, 12) + "-"
+                    + hex.substring(12, 16) + "-" + hex.substring(16, 20) + "-"
+                    + hex.substring(20);
+        }
+        if (!value.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
+                        + "[0-9a-f]{4}-[0-9a-f]{12}")
+                || "00000000-0000-0000-0000-000000000000".equalsIgnoreCase(value)
+                || value.equalsIgnoreCase(gaid)) return null;
+        return value.toLowerCase(java.util.Locale.ROOT);
     }
 
     /** Adjust record currently stores the Adjust advertising ID when locally available. */

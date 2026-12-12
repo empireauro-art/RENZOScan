@@ -82,7 +82,19 @@ public final class SelectionExportTest {
                         SelectionExport.buildSingular(null, singular)),
                 "Singular AIFA fallback should retain the extracted Install ID");
         check(SelectionExport.buildSingular(gaid, "|singular-install-002|") == null,
-                "Singular Full Export must not substitute Install ID for missing SDID");
+                "non-UUID Install ID must not be substituted for missing SDID");
+        String holeCollectId = "a0b62465-023e-4499-8c87-b67e070508d8";
+        String holeCollectRecord = "|" + holeCollectId + "|";
+        check(holeCollectId.equals(SelectionExport.singularSdid(holeCollectRecord)),
+                "UUID stored only as Singular Install ID must be exposed as the primary SDID");
+        check((gaid + "|" + holeCollectId).equals(
+                        SelectionExport.buildSingular(gaid, holeCollectRecord)),
+                "Hole Collect promotion must activate the exact GAID|ID Full Export");
+        check(SelectionExport.buildSingular(gaid, "|" + gaid + "|") == null,
+                "GAID must never be promoted from the Install ID field into SDID");
+        check(("b8cfba28-96d8-f158-9c1f-7e2a4b6d8f10").equals(
+                        SelectionExport.singularSdid("|b8cfba2896d8f1589c1f7e2a4b6d8f10|")),
+                "32-character hex Install ID must normalize when promoted to SDID");
         String noLocalInstall = "native-sdid-202612||";
         check(SelectionExport.singularInstallId(noLocalInstall) == null,
                 "missing local Install ID must remain unavailable, not be fabricated");

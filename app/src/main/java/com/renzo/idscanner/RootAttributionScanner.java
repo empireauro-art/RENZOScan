@@ -805,6 +805,22 @@ final class RootAttributionScanner {
                         : firstSingularValue(files, new String[]{"sdid", "singular-id", "singular_id",
                                 "singular_device_id", "singularDeviceId", "singular_sdid",
                                 "singular.sdid", "device_id"});
+
+                // Some Singular SDK integrations persist their primary device identifier under
+                // an Install-ID key. Read this small, explicit key family during the same app scan.
+                // Only a non-zero UUID/32-hex value distinct from GAID is eligible for promotion.
+                String installKeyCandidate = singularFallback
+                        ? firstSingularValue(files, new String[]{"install_id", "singular_install_id",
+                                "singular-install-id", "singularInstallId", "installId", "siid",
+                                "first_install_id"}, deviceGaid, singularGaid)
+                        : firstSingularValue(files, new String[]{"install_id", "singular_install_id",
+                                "singular-install-id", "singularInstallId", "installId", "siid",
+                                "first_install_id"});
+                if (sdid == null) {
+                    sdid = promoteSingularInstallKeyToSdid(
+                            files, installKeyCandidate, deviceGaid, singularGaid);
+                }
+
                 String installId = extractInstallId ? firstSingularValue(files,
                         new String[]{"install_id", "singular_install_id", "singular-install-id",
                                 "singularInstallId", "installId", "siid", "first_install_id",
@@ -1366,7 +1382,8 @@ final class RootAttributionScanner {
                 String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
                 String content = decodeUrlEncoded(decodeXml(entry.getValue())).replace('\0', ' ');
                 if (!isSingularSearchSource(path, content)
-                        && !(isUnityPlayerPrefsPath(path))) continue;
+                        && !(isUnityPlayerPrefsPath(path))
+                        && !(isSingularInstallIdKey(key))) continue;
                 if (("device_id".equalsIgnoreCase(key) || "deviceId".equalsIgnoreCase(key))
                         && !hasExplicitSingularContext(path, content)) continue;
                 if (isGenericSingularKey(key)
@@ -1408,6 +1425,40 @@ final class RootAttributionScanner {
             }
         }
         return null;
+    }
+
+    private static boolean isSingularInstallIdKey(String key) {
+        if (key == null) return false;
+        switch (key.toLowerCase(java.util.Locale.ROOT)) {
+            case "install_id":
+            case "singular_install_id":
+            case "singular-install-id":
+            case "singularinstallid":
+            case "installid":
+            case "siid":
+            case "first_install_id":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static String promoteSingularInstallKeyToSdid(Map<String, String> files,
+                                                            String candidate,
+                                                            String deviceGaid,
+                                                            String singularGaid) {
+        String normalized = normalizeUuidCandidate(candidate);
+        if (normalized == null || normalized.equalsIgnoreCase(deviceGaid)
+                || normalized.equalsIgnoreCase(singularGaid)) return null;
+        // Do not turn a game/account/session/event UUID into an attribution ID merely because
+        // its field is named install_id. Reject excluded context wherever this candidate occurs.
+        for (String content : files.values()) {
+            if (hasExcludedUuidContextForValue(
+                    decodeUrlEncoded(decodeXml(content == null ? "" : content)), normalized)) {
+                return null;
+            }
+        }
+        return normalized;
     }
 
     private static boolean isGenericSingularKey(String key) {
