@@ -97,7 +97,7 @@ public final class RootShellExecutorTest {
     }
 
 
-    private static void testScriptFileRunnerExecutesAndCleansUp() throws Exception {
+    private static void testStdinScriptRunnerExecutesAndCapturesOutput() throws Exception {
         File folder = Files.createTempDirectory("renzo-script-runner").toFile();
         try {
             String script = "printf 'SCRIPT_BODY_OK\\n'; printf 'script stderr fixture\\n' >&2; exit 0";
