@@ -285,12 +285,14 @@ final class RootAttributionScanner {
             command.append("; do d=\"$b/$p\"; [ -d \"$d\" ] || continue; ")
                     .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; for r in ");
             for (String relative : relativeFiles) command.append(shellQuote(relative)).append(' ');
-            command.append("; do rf \"$d/$r\"; done; done; done; ");
+            command.append("; do rf \"$d/$r\"; done; ");
+            if (Provider.SINGULAR.equals(provider) || "all".equals(provider)) {
+                command.append("rf \"$d/shared_prefs/$p.v2.playerprefs.xml\"; ");
+            }
+            command.append("done; done; ");
         }
 
         LinkedHashSet<String> systemFiles = new LinkedHashSet<>();
-        if (!Provider.SINGULAR.equals(provider) && ssaidFile != null
-                && !ssaidFile.trim().isEmpty()) systemFiles.add(ssaidFile);
         if (!Provider.APPSFLYER.equals(provider) || Provider.ADJUST.equals(provider)
                 || "all".equals(provider)) {
             String gmsRoot = trimTrailingSlash(gmsDataRoot);
@@ -328,9 +330,9 @@ final class RootAttributionScanner {
         if (!systemFiles.isEmpty()) {
             command.append("for f in ");
             for (String systemPath : systemFiles) command.append(shellQuote(systemPath)).append(' ');
-            command.append("; do [ -r \"$f\" ] || continue; case \"$f\" in *settings_ssaid.xml) rf \"$f\" ;; ")
-                    .append("*) printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                    .append("cat \"$f\" 2>/dev/null; printf '\\n").append(FILE_END).append("\\n' ;; esac; done; ");
+            command.append("; do [ -r \"$f\" ] || continue; ")
+                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                    .append("cat \"$f\" 2>/dev/null; printf '\\n").append(FILE_END).append("\\n'; done; ");
         }
         command.append("exit 0");
         return command.toString();

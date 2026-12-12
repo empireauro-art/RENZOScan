@@ -16,7 +16,7 @@ public final class RootAttributionScannerTest {
         testQuickSingularReadDoesNotExtractInstallId();
         testJavaParsesAppsFlyerAndSingularFiles();
         testRawInstallationFallbackAndCachedAid();
-        testBinarySsaidUsesJavaAbxDecoder();
+        testFastScanSkipsSystemSsaidAndPreservesCachedAidAndGaid();
         testDeepScanDiscoversSingularInstallId();
         testSingularBase64Payload();
         testAppBinaryXmlSingularValues();
@@ -47,6 +47,12 @@ public final class RootAttributionScannerTest {
                 "quick path must not grep snippets or recursively walk the app");
         check(command.contains("/data/user_de/0"),
                 "Device Encrypted app storage must be included");
+        check(command.contains("$d/shared_prefs/$p.v2.playerprefs.xml"),
+                "fast path must read the app's exact Unity v2.playerprefs.xml file");
+        check(!command.contains("settings_ssaid.xml")
+                        && !command.contains("abx2xml")
+                        && !command.contains("emit_encoded_ssaid"),
+                "fast path must not transport system SSAID or invoke a shell ABX converter");
     }
 
     private static void testArrowsQuickAndDeepCommandsStayCompact() {
@@ -64,6 +70,10 @@ public final class RootAttributionScannerTest {
         check(quick.contains("base64") && !quick.contains("grep -aoE")
                         && !quick.contains("head -c") && !quick.contains("find "),
                 "quick scan must transport whole known files without shell discovery");
+        check(quick.contains("$d/shared_prefs/$p.v2.playerprefs.xml")
+                        && !quick.contains("settings_ssaid.xml")
+                        && !quick.contains("abx2xml"),
+                "Singular quick scan must read exact Unity prefs without system binary conversion");
         check(RootAttributionScanner.installIdScanTimeoutMs() == 60000L,
                 "Install ID scan must use the 60-second timeout");
 
@@ -225,23 +235,30 @@ public final class RootAttributionScannerTest {
         }
     }
 
-    private static void testBinarySsaidUsesJavaAbxDecoder() throws Exception {
-        File root = Files.createTempDirectory("renzo-abx-ssaid").toFile();
+    private static void testFastScanSkipsSystemSsaidAndPreservesCachedAidAndGaid() throws Exception {
+        File root = Files.createTempDirectory("renzo-fast-no-system-ssaid").toFile();
         try {
-            String pkg = "com.example.abxgame";
+            String pkg = "com.example.fastgame";
             File app = new File(new File(root, "data"), pkg);
             File prefs = new File(app, "shared_prefs");
             File system = new File(root, "system");
             File gmsPrefs = new File(new File(root, "gms"), "shared_prefs");
             check(prefs.mkdirs() && system.mkdirs() && gmsPrefs.mkdirs(),
-                    "ABX fixture directories should be created");
+                    "fast-path fixture directories should be created");
 
+            String gaid = "55062214-6f9f-47ca-8740-222d6a6e12bb";
+            String appsFlyerId = "1796949126029-1637629618168457246";
+            String cachedAid = "cached-android-id-123456";
+            String userAgent = "Mozilla/5.0 (Android; Fast Fixture)";
             write(new File(prefs, "appsflyer-data.xml"),
-                    "<map><string name=\"AF_INSTALLATION\">1796949126029-1637629618168457246</string></map>");
+                    "<map><string name=\"AF_INSTALLATION\">" + appsFlyerId
+                    + "</string><string name=\"androidIdCached\">" + cachedAid
+                    + "</string><string name=\"ua\">" + userAgent + "</string></map>");
+            // This binary system file deliberately exists but must not be read by the fast command.
             Files.write(new File(system, "settings_ssaid.xml").toPath(),
                     createAbxSsaid(pkg, "bc08b04e44dbfb73"));
             write(new File(gmsPrefs, "adid_settings.xml"),
-                    "<map><string name=\"adid_key\">55062214-6f9f-47ca-8740-222d6a6e12bb</string></map>");
+                    "<map><string name=\"adid_key\">" + gaid + "</string></map>");
 
             String command = RootAttributionScanner.buildCommandForPaths(
                     Collections.singletonList(pkg),
@@ -252,23 +269,32 @@ public final class RootAttributionScannerTest {
                     new File(root, "gms").getAbsolutePath(),
                     new File(system, "settings_secure.xml").getAbsolutePath(),
                     false, "all", false);
-            check(!command.contains("abx2xml"),
-                    "the production shell must not depend on an optional ABX converter");
-            Process process = new ProcessBuilder("sh", "-c", command).start();
-            String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
-            int exit = process.waitFor();
-            check(stdout.contains("RENZO_FILE_BASE64_BEGIN"),
-                    "binary SSAID data must be transported losslessly as Base64");
+            check(!command.contains("settings_ssaid.xml")
+                            && !command.contains("abx2xml")
+                            && !command.contains("emit_encoded_ssaid"),
+                    "fast su command must not transport system SSAID or invoke an ABX shell converter");
+            check(command.contains("adid_settings.xml"),
+                    "fast su command must retain the readable GMS preferences file for GAID");
+
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", command}, 2500L);
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
-                    stdout, stderr, exit, false, Collections.singletonList(pkg));
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg));
             String record = report.recordsByPackage.get(pkg).get(Provider.APPSFLYER);
-            check("bc08b04e44dbfb73".equals(SelectionExport.androidId(record)),
-                    "Java ABX decoder must recover the selected package SSAID");
-            check("55062214-6f9f-47ca-8740-222d6a6e12bb".equals(report.deviceGaid),
-                    "Base64-transported adid_settings.xml must still yield the device GAID");
-            check(!command.contains("settings get secure android_id"),
-                    "root's device-wide Android ID must never replace a package SSAID");
+            check(appsFlyerId.equals(SelectionExport.appsFlyerId(record)),
+                    "AppsFlyer ID must still be read from AF_INSTALLATION");
+            check(cachedAid.equals(SelectionExport.androidId(record)),
+                    "AID must still come from the app's cached androidIdCached field");
+            check(userAgent.equals(SelectionExport.userAgent(record)),
+                    "AppsFlyer User-Agent must still be read from app preferences");
+            check(gaid.equals(report.deviceGaid),
+                    "GAID must still be read from the plain adid_settings.xml file");
+            check((gaid + "|" + appsFlyerId + "|" + cachedAid + "|" + userAgent)
+                            .equals(SelectionExport.build(report.deviceGaid, record)),
+                    "Full Export must remain GAID|AppsFlyer ID|AID|UA");
+            check(!shell.stdout.contains("settings_ssaid.xml"),
+                    "fast shell output must not contain system SSAID payloads");
         } finally {
             deleteTree(root);
         }

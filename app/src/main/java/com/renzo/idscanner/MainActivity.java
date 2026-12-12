@@ -1599,9 +1599,9 @@ public class MainActivity extends Activity {
                     Item scanTarget = new Item();
                     scanTarget.pkg = packageName;
                     List<String> packagesToRead = Collections.singletonList(packageName);
-                    // Restore the complete-file deep read only for an app without prewarmed IDs.
+                    // A missing cache is filled by the fixed-path fast read, not recursive traversal.
                     rootScanSucceeded = runRootExtraction(
-                            Collections.singletonList(scanTarget), packagesToRead, "all", true);
+                            Collections.singletonList(scanTarget), packagesToRead, "all", false);
                 } else {
                     rootScanSucceeded = true;
                 }
@@ -1730,7 +1730,7 @@ public class MainActivity extends Activity {
             if (shouldPauseBackgroundPrewarm()) return;
             try {
                 RootAttributionScanner.Report report = RootAttributionScanner.scan(
-                        Collections.singletonList(item.pkg), "all", true);
+                        Collections.singletonList(item.pkg), "all", false);
                 if (!report.rootAvailable) {
                     prewarmPauseRequested = true;
                     return;
