@@ -66,56 +66,95 @@ final class RootShellExecutor {
         return executeWithCommand(buildDirectSuCommand(command), timeoutMs);
     }
 
-    /**
-     * Production root-script path. Long shell programs are written into a uniquely named
-     * app-cache script and su receives only: su -c "sh '<absolute path>'".
-     */
+    /** Production root-script path: send the complete script through a closed su stdin. */
     static Result executeScriptFile(String script, File cacheDirectory, long timeoutMs)
             throws InterruptedException {
-        return executeScriptFileInternal(script, cacheDirectory, timeoutMs, true);
+        return executeScriptStdin(script, new String[]{"su"}, timeoutMs);
     }
 
-    /** Local-shell variant used by deterministic JVM tests; production always uses su -c. */
+    /** Local-shell variant used by deterministic JVM tests. */
     static Result executeScriptFileForTest(String script, File cacheDirectory, long timeoutMs)
             throws InterruptedException {
-        return executeScriptFileInternal(script, cacheDirectory, timeoutMs, false);
+        return executeScriptStdin(script, new String[]{"sh"}, timeoutMs);
     }
 
-    private static Result executeScriptFileInternal(String script, File cacheDirectory,
-                                                    long timeoutMs, boolean useSu)
+    private static Result executeScriptStdin(String script, String[] command, long timeoutMs)
             throws InterruptedException {
         long startedNanos = System.nanoTime();
         SCRIPT_EXECUTION_LOCK.acquire();
-        File scriptFile = null;
-        String fullScript = "printf 'RENZO_SCRIPT_FILE_STARTED\\n';\n"
-                + (script == null ? "" : script);
+        String fullScript = "printf 'RENZO_SCRIPT_FILE_STARTED\\n';\\n"
+                + (script == null ? "" : script) + "\\nexit\\n";
+        Process process = null;
+        Thread writer = null;
+        Thread outThread = null;
+        Thread errThread = null;
+        Capture stdout = null;
+        Capture stderr = null;
+        final java.util.concurrent.atomic.AtomicReference<String> writeFailure =
+                new java.util.concurrent.atomic.AtomicReference<>("");
         try {
-            scriptFile = writeScriptFile(cacheDirectory, fullScript);
-            String[] processCommand = useSu
-                    ? buildScriptFileSuCommand(scriptFile)
-                    : buildLocalScriptCommand(scriptFile);
-            String invocation = describeCommand(processCommand);
-            Result processResult = executeWithCommand(processCommand, timeoutMs);
-            return new Result(processResult.stdout, processResult.stderr, processResult.exitCode,
-                    processResult.timedOut, processResult.fallbackUsed,
-                    (System.nanoTime() - startedNanos) / 1_000_000L,
-                    invocation, fullScript, scriptFile.getAbsolutePath(), true);
-        } catch (IOException error) {
-            String message = error.getMessage() == null ? "no detail" : error.getMessage();
-            message = message.replace((char) 10, ' ').replace((char) 13, ' ');
-            return new Result("", error.getClass().getSimpleName() + ": " + message,
-                    -1, false, false, (System.nanoTime() - startedNanos) / 1_000_000L,
-                    useSu ? "su -c sh <script-file creation failed>"
-                            : "sh <script-file creation failed>",
-                    fullScript, scriptFile == null ? "" : scriptFile.getAbsolutePath(), true);
-        } finally {
-            try {
-                if (scriptFile != null && scriptFile.exists() && !scriptFile.delete()) {
-                    // Best effort only: the caller's cache cleaner can remove stale temp scripts.
+            process = new ProcessBuilder(command).redirectErrorStream(false).start();
+            stdout = new Capture(process.getInputStream());
+            stderr = new Capture(process.getErrorStream());
+            outThread = new Thread(stdout, "renzo-su-stdout");
+            errThread = new Thread(stderr, "renzo-su-stderr");
+            outThread.setDaemon(true);
+            errThread.setDaemon(true);
+            // Drain both pipes before sending the script, preventing pipe-buffer deadlocks.
+            outThread.start();
+            errThread.start();
+
+            final Process activeProcess = process;
+            writer = new Thread(() -> {
+                try (java.io.OutputStream os = activeProcess.getOutputStream()) {
+                    os.write(fullScript.getBytes(StandardCharsets.UTF_8));
+                    os.flush();
+                } catch (IOException error) {
+                    String message = error.getClass().getSimpleName() + ": "
+                            + (error.getMessage() == null ? "no detail" : error.getMessage());
+                    writeFailure.set(message.replace((char) 10, ' ').replace((char) 13, ' '));
                 }
-            } finally {
-                SCRIPT_EXECUTION_LOCK.release();
+            }, "renzo-su-stdin-writer");
+            writer.setDaemon(true);
+            writer.start();
+
+            boolean timedOut = !waitFor(process, timeoutMs);
+            if (timedOut) {
+                process.destroyForcibly();
+                process.waitFor();
             }
+            writer.join(1200L);
+            if (writer.isAlive()) {
+                process.destroyForcibly();
+                writer.interrupt();
+                writer.join(300L);
+                writeFailure.compareAndSet("", "stdin writer did not finish after process exit");
+            }
+            outThread.join(1200L);
+            errThread.join(1200L);
+            String stderrText = stderr.value();
+            if (!writeFailure.get().isEmpty()) {
+                stderrText += (stderrText.isEmpty() ? "" : "\\n")
+                        + "stdin write: " + writeFailure.get();
+            }
+            int exitCode = timedOut ? -1 : process.exitValue();
+            return new Result(stdout.value(), stderrText, exitCode, timedOut, false,
+                    (System.nanoTime() - startedNanos) / 1_000_000L,
+                    describeCommand(command) + " (stdin; closed)", fullScript, "", false);
+        } catch (IOException error) {
+            String message = error.getClass().getSimpleName() + ": "
+                    + (error.getMessage() == null ? "no detail" : error.getMessage());
+            return new Result("", message, -1, false, false,
+                    (System.nanoTime() - startedNanos) / 1_000_000L,
+                    describeCommand(command) + " (stdin startup failed)", fullScript, "", false);
+        } catch (InterruptedException interrupted) {
+            if (process != null) process.destroyForcibly();
+            if (writer != null) writer.interrupt();
+            if (outThread != null) outThread.interrupt();
+            if (errThread != null) errThread.interrupt();
+            throw interrupted;
+        } finally {
+            SCRIPT_EXECUTION_LOCK.release();
         }
     }
 
