@@ -25,6 +25,7 @@ public final class RootAttributionScannerTest {
         testSingularFallbackReportsFilesAndRejectsNonSdidUuids();
         testHoleCollectInstallIdIsPromotedToSdid();
         testSingularFallbackDecodesBase64UnityHiddenFilesAndRawBlobUuid();
+        testArrowsFallbackReadsExtensionlessExternalFilesAndUnityPlayerPrefs();
         testJavaParsesAppsFlyerAndSingularFiles();
         testRawInstallationFallbackAndCachedAid();
         testFastScanSkipsSystemSsaidAndPreservesCachedAidAndGaid();
@@ -1006,6 +1007,88 @@ public final class RootAttributionScannerTest {
                     "16-byte raw UUID BLOB adjacent to singular_sdid in SQLite must yield SDID");
         } finally {
             deleteTree(root);
+        }
+    }
+
+    private static void testArrowsFallbackReadsExtensionlessExternalFilesAndUnityPlayerPrefs()
+            throws Exception {
+        String pkg = "com.ecffri.arrows";
+
+        // An unlabelled extensionless external file contains a Base64 JSON Install ID.
+        File externalRoot = Files.createTempDirectory("renzo-arrows-external-fallback").toFile();
+        try {
+            String expectedId = "a0b62465-023e-4499-8c87-b67e070508d8";
+            File externalApp = new File(externalRoot, "Android/data/" + pkg);
+            File extensionless = new File(new File(externalApp, "files"), "blob");
+            check(extensionless.getParentFile().mkdirs(),
+                    "Arrows extensionless external files directory should be created");
+            String json = "{\"install_receipt_id\":\"" + expectedId + "\"}";
+            write(extensionless, java.util.Base64.getEncoder().encodeToString(
+                    json.getBytes(StandardCharsets.UTF_8)));
+
+            String missingDataDir = new File(externalRoot, "missing-data-dir").getAbsolutePath();
+            String command = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(externalRoot, "user").getAbsolutePath(),
+                    new File(externalRoot, "data").getAbsolutePath(),
+                    new File(externalRoot, "user-de").getAbsolutePath(),
+                    new File(externalRoot, "Android/data").getAbsolutePath(),
+                    new File(externalRoot, "storage/emulated/0/Android/data").getAbsolutePath(),
+                    false);
+            String fakeDumpsys = "dumpsys(){ printf 'dataDir=%s\\n' '"
+                    + missingDataDir + "'; }; ";
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", fakeDumpsys + command}, 12000L);
+            check(!shell.timedOut && shell.exitCode == 0,
+                    "Arrows extensionless external fallback must finish within its bound");
+            check(shell.stdout.contains("files/blob"),
+                    "fallback inventory must include an ordinary extensionless external file");
+
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), Provider.SINGULAR, false, false, true);
+            Map<String, String> records = report.recordsByPackage.get(pkg);
+            check(records != null && expectedId.equals(
+                            SelectionExport.singularSdid(records.get(Provider.SINGULAR))),
+                    "Base64 install_receipt_id in Arrows extensionless files/blob must promote to SDID");
+        } finally {
+            deleteTree(externalRoot);
+        }
+
+        // Android 17 device-encrypted Unity preferences with a URL-encoded key name.
+        File deRoot = Files.createTempDirectory("renzo-arrows-device-encrypted").toFile();
+        try {
+            String expectedId = "f0556262-6a39-43f0-8216-f8cef9a32d10";
+            File prefs = new File(new File(new File(deRoot, "user-de"), pkg),
+                    "shared_prefs/UnityPlayer.xml");
+            check(prefs.getParentFile().mkdirs(),
+                    "Arrows device-encrypted Unity preferences directory should be created");
+            write(prefs, "<map><string name=\"singular%5Fsdid\">"
+                    + expectedId + "</string></map>");
+
+            String command = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(deRoot, "unused-user").getAbsolutePath(),
+                    new File(deRoot, "unused-data").getAbsolutePath(),
+                    new File(deRoot, "user-de").getAbsolutePath(),
+                    new File(deRoot, "unused-external").getAbsolutePath(),
+                    new File(deRoot, "unused-external-alt").getAbsolutePath(), false);
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", "dumpsys(){ :; }; " + command}, 12000L);
+            check(!shell.timedOut && shell.exitCode == 0,
+                    "Arrows device-encrypted Unity fallback must complete");
+            check(shell.stdout.contains("UnityPlayer.xml"),
+                    "fallback must reach UnityPlayer.xml under /data/user_de/0");
+
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), Provider.SINGULAR, false, false, true);
+            Map<String, String> records = report.recordsByPackage.get(pkg);
+            check(records != null && expectedId.equals(
+                            SelectionExport.singularSdid(records.get(Provider.SINGULAR))),
+                    "URL-encoded singular_sdid in Arrows UnityPlayer.xml must be decoded");
+        } finally {
+            deleteTree(deRoot);
         }
     }
 

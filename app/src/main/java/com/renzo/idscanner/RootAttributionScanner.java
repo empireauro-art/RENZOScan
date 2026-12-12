@@ -627,10 +627,15 @@ final class RootAttributionScanner {
                 .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
                 .append("if [ \"$n\" -le 65536 ] 2>/dev/null && ")
                 .append("case \"$f\" in */.*/*|*singular*|*sdid*|*install*|*playerprefs*|*UnityPlayer*) true ;; *) false ;; esac; ")
-                .append("then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi ;; esac; done; }; ")
+                .append("then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi ;; esac; done; ")
+                .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | head -n 128 | while IFS= read -r f; do ")
+                .append("case \"$f\" in */.*/*|*singular*|*sdid*|*install*|*playerprefs*|*UnityPlayer*|*.xml|*.json|*.txt|*.conf|*.properties|*.db*|*.sqlite*) continue ;; esac; ")
+                .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
+                .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi; done; }; ")
                 .append("df(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
-                .append("tf \"$f\"; bf \"$f\"; done; }; ")
+                .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | head -n 64 | while IFS= read -r f; do ")
+                .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
+                .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi; done; }; ")
                 .append("lf(){ root=\"$1\"; base=\"$2\"; [ -d \"$root\" ] || return; ")
                 .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | head -n 40 | ")
                 .append("while IFS= read -r f; do rel=$(printf '%s' \"$f\" | sed \"s#^$base/##\"); ")
@@ -1891,7 +1896,10 @@ final class RootAttributionScanner {
                 "sdid", "singular-id", "singular_id", "singular_device_id",
                 "singularDeviceId", "singular_sdid", "singular.sdid",
                 "install_id", "singular_install_id", "singular-install-id",
-                "singularInstallId", "installId", "siid", "first_install_id"
+                "singularInstallId", "installId", "siid", "first_install_id",
+                "first_install", "first_install_time", "singular_first_install",
+                "singular_first_install_id", "singular.install_id",
+                "install_receipt_id", "attribution_install_id"
         };
         for (Map.Entry<String, String> entry : files.entrySet()) {
             String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
@@ -1945,6 +1953,15 @@ final class RootAttributionScanner {
             case "installid":
             case "siid":
             case "first_install_id":
+            case "first_install":
+            case "first_install_time":
+            case "singular_first_install":
+            case "singular_first_install_id":
+            case "singular.install_id":
+            case "install_receipt_id":
+            case "installreceiptid":
+            case "attribution_install_id":
+            case "attributioninstallid":
                 return true;
             default:
                 return false;

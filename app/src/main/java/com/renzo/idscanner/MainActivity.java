@@ -191,7 +191,6 @@ public class MainActivity extends Activity {
     private TextView statusBrand;
     private TextView updateAppsButton;
     private TextView checkRootButton;
-    private TextView logsButton;
     private Dialog liveLogsDialog;
     private LinearLayout liveLogsRows;
     private TextView liveLogsDetails;
@@ -1034,23 +1033,6 @@ public class MainActivity extends Activity {
         updateAppsButton.setClickable(true);
         updateAppsButton.setFocusable(true);
         updateAppsButton.setOnClickListener(v -> refreshInstalledApps());
-        logsButton = new TextView(this);
-        logsButton.setText("LOGS 0");
-        logsButton.setTextColor(0xFFE5C158);
-        logsButton.setTextSize(9.5f);
-        logsButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        logsButton.setGravity(Gravity.CENTER);
-        logsButton.setPadding(dp(8), 0, dp(8), 0);
-        logsButton.setBackground(glassDrawable(false));
-        logsButton.setElevation(dp(2));
-        logsButton.setClickable(true);
-        logsButton.setFocusable(true);
-        logsButton.setOnClickListener(v -> openLiveLogs());
-        LinearLayout.LayoutParams logsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
-        logsLp.leftMargin = dp(6);
-        row.addView(logsButton, logsLp);
-        updateLogsButtonCount();
         View rowSpacer = new View(this);
         row.addView(rowSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
         appCount = new TextView(this);
@@ -2856,10 +2838,6 @@ public class MainActivity extends Activity {
 
     private void updateLogsButtonCount() {
         runOnUiThread(() -> {
-            if (logsButton == null) return;
-            int count;
-            synchronized (sessionLogs) { count = sessionLogs.size(); }
-            logsButton.setText("LOGS " + count);
             if (liveLogsDialog != null && liveLogsDialog.isShowing()) {
                 refreshLiveLogsDialog();
             }
