@@ -71,6 +71,9 @@ public class MainActivity extends Activity {
     private static final String ROOT_VERIFIED = "root_verified";
     private static final String INTRO_SHOWN = "team_cashauro_intro_shown";
     private static final String SDK_CACHE_PREFIX = "sdk_scan::";
+    private static final android.view.animation.Interpolator FAST_OUT_SLOW_IN =
+            new android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f);
+
 
     private static final class Item {
         String label;
@@ -386,19 +389,150 @@ public class MainActivity extends Activity {
         return SelectionExport.withDefaultUserAgent(record, fallback);
     }
 
+
+    private void animateEntrance(View view) {
+        view.animate().cancel();
+        view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        view.setAlpha(0f);
+        view.setTranslationY(dp(12));
+        view.animate().alpha(1f).translationY(0f).setDuration(220L)
+                .setInterpolator(FAST_OUT_SLOW_IN)
+                .withEndAction(() -> view.setLayerType(View.LAYER_TYPE_NONE, null))
+                .start();
+    }
+
+    /** Cross-fades the old screen while the new surface rises by 12dp. */
+    private void animateCrossFade(View outgoing, View incoming) {
+        incoming.animate().cancel();
+        incoming.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        incoming.setAlpha(0f);
+        incoming.setTranslationY(dp(12));
+        incoming.animate().alpha(1f).translationY(0f).setDuration(220L)
+                .setInterpolator(FAST_OUT_SLOW_IN)
+                .withEndAction(() -> incoming.setLayerType(View.LAYER_TYPE_NONE, null))
+                .start();
+        if (outgoing == null || outgoing == incoming || outgoing.getParent() != host) return;
+        outgoing.animate().cancel();
+        outgoing.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        outgoing.animate().alpha(0f).setDuration(220L)
+                .setInterpolator(FAST_OUT_SLOW_IN)
+                .withEndAction(() -> {
+                    if (outgoing.getParent() == host) host.removeView(outgoing);
+                    outgoing.setAlpha(1f);
+                    outgoing.setTranslationY(0f);
+                    outgoing.setLayerType(View.LAYER_TYPE_NONE, null);
+                }).start();
+    }
+
+    private void setSingularPanelVisible(boolean visible) {
+        if (singularPanel == null) return;
+        if (visible && singularPanel.getVisibility() == View.VISIBLE
+                && singularPanel.getAlpha() >= 0.99f && singularPanel.getScaleY() >= 0.99f) return;
+        if (!visible && singularPanel.getVisibility() != View.VISIBLE) return;
+        singularPanel.animate().cancel();
+        singularPanel.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        singularPanel.setPivotY(0f);
+        if (visible) {
+            if (singularPanel.getVisibility() != View.VISIBLE) {
+                singularPanel.setAlpha(0f);
+                singularPanel.setScaleY(0.94f);
+                singularPanel.setVisibility(View.VISIBLE);
+            }
+            singularPanel.animate().alpha(1f).scaleY(1f).setDuration(180L)
+                    .setInterpolator(FAST_OUT_SLOW_IN)
+                    .withEndAction(() -> singularPanel.setLayerType(View.LAYER_TYPE_NONE, null))
+                    .start();
+        } else {
+            singularPanel.animate().alpha(0f).scaleY(0.94f).setDuration(180L)
+                    .setInterpolator(FAST_OUT_SLOW_IN)
+                    .withEndAction(() -> {
+                        singularPanel.setVisibility(View.GONE);
+                        singularPanel.setAlpha(1f);
+                        singularPanel.setScaleY(1f);
+                        singularPanel.setLayerType(View.LAYER_TYPE_NONE, null);
+                    }).start();
+        }
+    }
+
+    private void animateSelectionNotch(View notch, boolean selected) {
+        if (selected) {
+            if (notch.getVisibility() == View.VISIBLE && notch.getAlpha() >= 0.99f) return;
+            notch.animate().cancel();
+            if (notch.getVisibility() != View.VISIBLE) {
+                notch.setAlpha(0f);
+                notch.setTranslationY(-dp(2));
+                notch.setVisibility(View.VISIBLE);
+            }
+            notch.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            notch.animate().alpha(1f).translationY(0f).setDuration(150L)
+                    .setInterpolator(FAST_OUT_SLOW_IN)
+                    .withEndAction(() -> notch.setLayerType(View.LAYER_TYPE_NONE, null))
+                    .start();
+        } else {
+            if (notch.getVisibility() != View.VISIBLE) return;
+            notch.animate().cancel();
+            notch.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            notch.animate().alpha(0f).translationY(-dp(2)).setDuration(120L)
+                    .setInterpolator(FAST_OUT_SLOW_IN)
+                    .withEndAction(() -> {
+                        notch.setVisibility(View.GONE);
+                        notch.setAlpha(1f);
+                        notch.setTranslationY(0f);
+                        notch.setLayerType(View.LAYER_TYPE_NONE, null);
+                    }).start();
+        }
+    }
+
+    private void attachTactileFeedback(View target) {
+        target.setOnTouchListener((view, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                view.animate().cancel();
+                view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                view.animate().scaleX(0.975f).scaleY(0.975f).setDuration(60L)
+                        .setInterpolator(FAST_OUT_SLOW_IN).start();
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                view.animate().cancel();
+                view.animate().scaleX(1f).scaleY(1f).setDuration(60L)
+                        .setInterpolator(FAST_OUT_SLOW_IN)
+                        .withEndAction(() -> view.setLayerType(View.LAYER_TYPE_NONE, null))
+                        .start();
+            }
+            return false;
+        });
+    }
+
+    private void setTextWithFade(TextView target, CharSequence value) {
+        if (target == null || TextUtils.equals(target.getText(), value)) return;
+        target.animate().cancel();
+        target.setAlpha(1f);
+        if (!target.isShown() || !target.isLaidOut()) {
+            target.setText(value);
+            return;
+        }
+        target.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        target.animate().alpha(0.35f).setDuration(70L)
+                .setInterpolator(FAST_OUT_SLOW_IN)
+                .withEndAction(() -> {
+                    target.setText(value);
+                    target.animate().alpha(1f).setDuration(70L)
+                            .setInterpolator(FAST_OUT_SLOW_IN)
+                            .withEndAction(() -> target.setLayerType(View.LAYER_TYPE_NONE, null))
+                            .start();
+                }).start();
+    }
+
     private void showBrandIntro() {
         FrameLayout intro = new FrameLayout(this);
         intro.setBackgroundColor(BLACK);
         host.addView(intro, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
         LinearLayout brand = new LinearLayout(this);
         brand.setOrientation(LinearLayout.VERTICAL);
         brand.setGravity(Gravity.CENTER);
         brand.setPadding(dp(14), dp(18), dp(14), dp(18));
         intro.addView(brand, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.renzo_aura_logo);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -407,26 +541,21 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(292), dp(292));
         logoLp.bottomMargin = dp(8);
         brand.addView(logo, logoLp);
-
         SignatureRevealView signature = new SignatureRevealView(this);
         LinearLayout.LayoutParams signatureLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(76));
         signatureLp.topMargin = dp(6);
         brand.addView(signature, signatureLp);
-
-        intro.setAlpha(0f);
         logo.setScaleX(0.94f);
         logo.setScaleY(0.94f);
-        intro.animate().alpha(1f).setDuration(480).start();
-        logo.animate().scaleX(1f).scaleY(1f).setDuration(720).start();
+        animateEntrance(intro);
+        logo.animate().scaleX(1f).scaleY(1f).setDuration(720L)
+                .setInterpolator(FAST_OUT_SLOW_IN).start();
         intro.postDelayed(() -> {
             if (isFinishing() || isDestroyed()) return;
-            intro.animate().alpha(0f).setDuration(360).withEndAction(() -> {
-                host.removeView(intro);
-                showRootGate();
-                checkRootFromGate();
-            }).start();
-        }, 2550);
+            showRootGate();
+            checkRootFromGate();
+        }, 2550L);
     }
 
     private final class SignatureRevealView extends View {
@@ -738,20 +867,20 @@ public class MainActivity extends Activity {
     private void showRootGate() {
         rootGateVisible = true;
         appScreenVisible = false;
-        host.removeViews(1, Math.max(0, host.getChildCount() - 1));
+        View outgoing = host.getChildCount() > 1
+                ? host.getChildAt(host.getChildCount() - 1) : null;
+        if (host.getChildCount() > 2) host.removeViews(1, host.getChildCount() - 2);
         LinearLayout gate = new LinearLayout(this);
         gate.setOrientation(LinearLayout.VERTICAL);
         gate.setGravity(Gravity.CENTER);
         gate.setPadding(dp(28), dp(24) + rootSystemTopInset, dp(28), dp(24) + rootSystemBottomInset);
         host.addView(gate, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
         LinearLayout royalBrand = createRoyalBrand(1.02f);
         LinearLayout.LayoutParams royalBrandLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         royalBrandLp.bottomMargin = dp(22);
         gate.addView(royalBrand, royalBrandLp);
-
         gateStatus = new TextView(this);
         gateStatus.setText("CHECKING ROOT ACCESS…");
         gateStatus.setTextColor(WHITE);
@@ -760,11 +889,9 @@ public class MainActivity extends Activity {
         gateStatus.setPadding(dp(8), dp(12), dp(8), dp(18));
         gate.addView(gateStatus, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
         gateCheckButton = gateButton("CHECK ROOT", true);
         gateCheckButton.setOnClickListener(v -> checkRootFromGate());
         gate.addView(gateCheckButton, gateButtonParams());
-
         gateContinueButton = gateButton("OPEN WITHOUT ROOT", false);
         gateContinueButton.setVisibility(View.GONE);
         gateContinueButton.setOnClickListener(v -> {
@@ -774,7 +901,6 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams continueLp = gateButtonParams();
         continueLp.topMargin = dp(10);
         gate.addView(gateContinueButton, continueLp);
-
         TextView signature = new TextView(this);
         signature.setText("✦  @RenzoAura");
         signature.setTextColor(0xFFD4AF37);
@@ -784,6 +910,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
         sigLp.topMargin = dp(28);
         gate.addView(signature, sigLp);
+        animateCrossFade(outgoing, gate);
     }
 
     private TextView gateButton(String label, boolean primary) {
@@ -840,12 +967,14 @@ public class MainActivity extends Activity {
 
     private void showMainScreen(List<Item> preparedItems) {
         appScreenVisible = true;
-        host.removeViews(1, Math.max(0, host.getChildCount() - 1));
+        View outgoing = host.getChildCount() > 1
+                ? host.getChildAt(host.getChildCount() - 1) : null;
+        if (host.getChildCount() > 2) host.removeViews(1, host.getChildCount() - 2);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
+        scroll.setSmoothScrollingEnabled(true);
         scroll.setBackgroundColor(Color.TRANSPARENT);
-
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         // Reserve space for the fixed bottom signature so it never covers the app grid.
@@ -855,7 +984,6 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         host.addView(scroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
         buildHeader();
         buildMetricCards();
         buildUpdateRow();
@@ -863,7 +991,6 @@ public class MainActivity extends Activity {
         buildSingularPanel();
         buildAppGrid();
         buildFooter();
-
         if (preparedItems == null) {
             refreshInstalledApps();
         } else {
@@ -874,13 +1001,12 @@ public class MainActivity extends Activity {
             renderSelection();
             loadAppIconsInBackground(preparedItems);
             requestBackgroundPrewarm();
-            if (scanStatus != null) {
-                setScanStatus(ScanStatus.READY);
-            }
+            if (scanStatus != null) setScanStatus(ScanStatus.READY);
         }
         if (state.getBoolean(ROOT_VERIFIED, false) && TextUtils.isEmpty(gaidValue)) {
             fetchGaidFromRoot();
         }
+        animateCrossFade(outgoing, scroll);
     }
 
     private LinearLayout createRoyalBrand(float scale) {
@@ -994,17 +1120,7 @@ public class MainActivity extends Activity {
         box.setClickable(true);
         box.setFocusable(true);
         box.setOnClickListener(listener);
-        box.setOnTouchListener((view, event) -> {
-            if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                view.animate().cancel();
-                view.animate().scaleX(0.97f).scaleY(0.97f).setDuration(60L).start();
-            } else if (event.getAction() == MotionEvent.ACTION_UP
-                    || event.getAction() == MotionEvent.ACTION_CANCEL) {
-                view.animate().scaleX(1f).scaleY(1f).setDuration(60L).start();
-            }
-            return false;
-        });
-
+        attachTactileFeedback(box);
         TextView heading = new TextView(this);
         heading.setText(headingText);
         heading.setTextColor(0xFFE5C158);
@@ -1014,7 +1130,6 @@ public class MainActivity extends Activity {
         heading.setEllipsize(TextUtils.TruncateAt.END);
         box.addView(heading, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
         TextView value = new TextView(this);
         value.setText(valueText);
         value.setTextColor(0xFFFFF3C4);
@@ -1433,6 +1548,7 @@ public class MainActivity extends Activity {
                         "Singular SDID not found in this app's local data");
             }
         });
+        attachTactileFeedback(box);
         TextView label = new TextView(this);
         label.setText(title);
         label.setTextColor(0xFFE5C158);
@@ -1569,7 +1685,7 @@ public class MainActivity extends Activity {
                 if (!appScreenVisible || isFinishing() || isDestroyed()) return;
                 // A failed Play Services read must not erase a GAID already recovered via Root.
                 if (!TextUtils.isEmpty(result)) gaidValue = result;
-                gaidCard.value.setText(gaidValue == null ? "NOT AVAILABLE" : gaidValue);
+                setTextWithFade(gaidCard.value, gaidValue == null ? "NOT AVAILABLE" : gaidValue);
                 gaidCard.value.setTextColor(gaidValue == null ? MUTED : 0xFFD4AF37);
                 renderSelection();
                 updateTileVisuals();
@@ -1973,7 +2089,7 @@ public class MainActivity extends Activity {
                     updateTileVisuals();
                 }
                 if (!TextUtils.isEmpty(gaidValue)) {
-                    gaidCard.value.setText(gaidValue);
+                    setTextWithFade(gaidCard.value, gaidValue);
                     gaidCard.value.setTextColor(0xFFD4AF37);
                     renderSelection();
                 }
@@ -2119,7 +2235,7 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> {
                         if (!appScreenVisible || isFinishing() || isDestroyed()
                                 || gaidCard == null) return;
-                        gaidCard.value.setText(gaidValue);
+                        setTextWithFade(gaidCard.value, gaidValue);
                         gaidCard.value.setTextColor(0xFFD4AF37);
                         if (selectedItem != null && item.pkg.equals(selectedItem.pkg)) {
                             renderSelection();
@@ -2469,7 +2585,7 @@ public class MainActivity extends Activity {
             LinearLayout content = new LinearLayout(this);
             content.setOrientation(LinearLayout.VERTICAL);
             content.setGravity(Gravity.CENTER);
-            content.setPadding(dp(4), dp(24), dp(4), dp(5));
+            content.setPadding(dp(4), dp(22), dp(4), dp(5));
             tile.addView(content, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -2486,13 +2602,13 @@ public class MainActivity extends Activity {
             name.setText(item.label);
             name.setTextColor(selected ? 0xFFF5D061
                     : (hasProvider ? 0xFFECE7DA : 0xFF969696));
-            name.setTextSize(11.2f);
+            name.setTextSize(12.0f);
             name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             name.setGravity(Gravity.CENTER);
             name.setMaxLines(2);
             name.setEllipsize(TextUtils.TruncateAt.END);
             content.addView(name, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(31)));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(33)));
 
             TextView kind = new TextView(this);
             kind.setText(providerLabel);
@@ -2517,7 +2633,7 @@ public class MainActivity extends Activity {
                     GridLayout.spec(index / 4),
                     GridLayout.spec(index % 4, GridLayout.FILL, 1f));
             lp.width = 0;
-            lp.height = dp(130);
+            lp.height = dp(126);
             lp.setMargins(dp(3), dp(4), dp(3), dp(4));
             appGrid.addView(tile, lp);
             appTiles.put(item.pkg, new AppTile(tile, name, kind, selectionMark, icon));
@@ -2531,9 +2647,13 @@ public class MainActivity extends Activity {
         if (selected == null) return;
         View tile = selected.root;
         tile.animate().cancel();
-        tile.setScaleX(0.97f);
-        tile.setScaleY(0.97f);
-        tile.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+        tile.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        tile.setScaleX(0.96f);
+        tile.setScaleY(0.96f);
+        tile.animate().scaleX(1f).scaleY(1f).setDuration(120L)
+                .setInterpolator(FAST_OUT_SLOW_IN)
+                .withEndAction(() -> tile.setLayerType(View.LAYER_TYPE_NONE, null))
+                .start();
     }
 
     private void updateTileVisuals() {
@@ -2554,7 +2674,7 @@ public class MainActivity extends Activity {
         tile.root.setBackground(appTileDrawable(selected));
         tile.root.setElevation(dp(selected ? 9 : 1));
         tile.root.setTranslationZ(dp(selected ? 5 : 0));
-        tile.selectedMark.setVisibility(selected ? View.VISIBLE : View.GONE);
+        animateSelectionNotch(tile.selectedMark, selected);
         tile.name.setTextColor(selected ? 0xFFF5D061
                 : (hasProvider ? 0xFFECE7DA : 0xFF969696));
         tile.icon.setAlpha(selected || hasProvider ? 1f : 0.78f);
@@ -2683,14 +2803,14 @@ public class MainActivity extends Activity {
             providerCard.value.setTextColor(0xFFFFD86B);
             fullExportCard.value.setTextColor(0xFFFFD86B);
             if (Provider.APPSFLYER.equals(selectedProvider)) {
-                if (TextUtils.isEmpty(selectedProviderId)) providerCard.value.setText("REFRESHING…");
-                if (TextUtils.isEmpty(selectedFullExport)) fullExportCard.value.setText("CHECKING FULL EXPORT…");
+                if (TextUtils.isEmpty(selectedProviderId)) setTextWithFade(providerCard.value, "REFRESHING…");
+                if (TextUtils.isEmpty(selectedFullExport)) setTextWithFade(fullExportCard.value, "CHECKING FULL EXPORT…");
             } else if (Provider.SINGULAR.equals(selectedProvider)) {
                 if (TextUtils.isEmpty(selectedSingularInstallId)) singularInstallValue.setText("REFRESHING…");
                 if (TextUtils.isEmpty(selectedSingularSdid)) singularSdidValue.setText("REFRESHING…");
             } else if (Provider.ADJUST.equals(selectedProvider)
                     && TextUtils.isEmpty(selectedGaidValue)) {
-                adjustGaidCard.value.setText("READING GAID…");
+                setTextWithFade(adjustGaidCard.value, "READING GAID…");
             }
         }
 
@@ -2761,29 +2881,27 @@ public class MainActivity extends Activity {
     private void renderSelection() {
         if (providerCard == null || selectedAppText == null) return;
 
-        // Reset all provider layouts before rendering the newly selected provider.
-        // Without this, Adjust's one-card layout remains visible after switching back.
+        // Reset the metric layout; Singular details now collapse with a short fade/expand.
         metricsRow.setVisibility(View.VISIBLE);
         adjustGaidCard.root.setVisibility(View.GONE);
-        singularPanel.setVisibility(View.GONE);
 
         selectedProviderId = null;
         selectedFullExport = null;
         selectedSingularInstallId = null;
         selectedSingularSdid = null;
-        singularPanel.setVisibility(View.GONE);
         selectedGaidValue = gaidValue;
-        gaidCard.value.setText(selectedGaidValue == null ? "NOT AVAILABLE" : selectedGaidValue);
+        setTextWithFade(gaidCard.value, selectedGaidValue == null ? "NOT AVAILABLE" : selectedGaidValue);
         gaidCard.value.setTextColor(selectedGaidValue == null ? MUTED : 0xFFD4AF37);
 
         if (selectedItem == null) {
+            setSingularPanelVisible(false);
             metricsRow.setVisibility(View.VISIBLE);
             adjustGaidCard.root.setVisibility(View.GONE);
             if (providerSelectorRow != null) providerSelectorRow.setVisibility(View.GONE);
             providerCard.heading.setText("02  APPS ID ****");
-            providerCard.value.setText("SELECT AN APP");
+            setTextWithFade(providerCard.value, "SELECT AN APP");
             providerCard.value.setTextColor(MUTED);
-            fullExportCard.value.setText("SELECT AN APP");
+            setTextWithFade(fullExportCard.value, "SELECT AN APP");
             fullExportCard.value.setTextColor(MUTED);
             selectedAppText.setText("TAP AN APP TO VIEW ITS ATTRIBUTION ID");
             selectedAppText.setTextColor(MUTED);
@@ -2801,20 +2919,21 @@ public class MainActivity extends Activity {
         }
         renderProviderSelector(Collections.emptyList());
         if (selectedProvider == null) {
+            setSingularPanelVisible(false);
             metricsRow.setVisibility(View.VISIBLE);
             adjustGaidCard.root.setVisibility(View.GONE);
             boolean hasCandidates = !candidateProviders(selectedItem).isEmpty();
             providerCard.heading.setText(hasCandidates ? "02  PROVIDER ID" : "02  APPS ID ****");
-            providerCard.value.setText(hasCandidates
+            setTextWithFade(providerCard.value, hasCandidates
                     ? "NO ACTIVE ID • SCAN AVAILABLE" : "NO PROVIDER FOUND");
             providerCard.value.setTextColor(MUTED);
-            fullExportCard.value.setText(hasCandidates
+            setTextWithFade(fullExportCard.value, hasCandidates
                     ? "SCAN TO SEARCH PROVIDER DATA" : "NO DATA FOUND");
             fullExportCard.value.setTextColor(MUTED);
             selectedAppText.setText(selectedItem.label + (hasCandidates
                     ? "  •  SDK DETECTED • NO ID YET" : "  •  NO ATTRIBUTION SDK DETECTED"));
             selectedAppText.setTextColor(MUTED);
-            singularPanel.setVisibility(View.GONE);
+            setSingularPanelVisible(false);
             renderSecondaryProviderAction();
             refreshMetricCardGlows();
             return;
@@ -2825,6 +2944,7 @@ public class MainActivity extends Activity {
         providerCard.heading.setText("02  " + providerName.toUpperCase() + " ID");
 
         if (Provider.APPSFLYER.equals(selectedProvider)) {
+            setSingularPanelVisible(false);
             selectedProviderId = SelectionExport.appsFlyerId(raw);
             selectedFullExport = SelectionExport.build(gaidValue, raw);
             selectedAppText.setText(selectedItem.label + "  •  APPSFLYER");
@@ -2835,11 +2955,11 @@ public class MainActivity extends Activity {
             String appGaid = gaidValue != null ? gaidValue : SelectionExport.singularGaid(raw);
             selectedGaidValue = appGaid;
             if (gaidValue == null && appGaid != null) {
-                gaidCard.value.setText(appGaid);
+                setTextWithFade(gaidCard.value, appGaid);
                 gaidCard.value.setTextColor(0xFFD4AF37);
             }
             selectedFullExport = SelectionExport.buildSingular(gaidValue, raw);
-            singularPanel.setVisibility(View.VISIBLE);
+            setSingularPanelVisible(true);
             String installPlaceholder = singularInstallScanAttempted.contains(selectedItem.pkg)
                     ? "NOT STORED BY SDK" : "TAP TO EXTRACT INSTALL ID";
             singularInstallValue.setText(TextUtils.isEmpty(selectedSingularInstallId)
@@ -2852,11 +2972,12 @@ public class MainActivity extends Activity {
                     ? MUTED : 0xFFD4AF37);
             selectedAppText.setText(selectedItem.label + "  •  SINGULAR");
         } else if (Provider.ADJUST.equals(selectedProvider)) {
+            setSingularPanelVisible(false);
             // Adjust mode intentionally exposes only the device advertising identifier.
             metricsRow.setVisibility(View.GONE);
             adjustGaidCard.root.setVisibility(View.VISIBLE);
             adjustGaidCard.heading.setText("GAID  •  ADVERTISING ID");
-            adjustGaidCard.value.setText(TextUtils.isEmpty(selectedGaidValue)
+            setTextWithFade(adjustGaidCard.value, TextUtils.isEmpty(selectedGaidValue)
                     ? "GAID NOT AVAILABLE" : selectedGaidValue);
             adjustGaidCard.value.setTextColor(TextUtils.isEmpty(selectedGaidValue)
                     ? MUTED : 0xFFD4AF37);
@@ -2868,22 +2989,23 @@ public class MainActivity extends Activity {
             refreshMetricCardGlows();
             return;
         } else {
+            setSingularPanelVisible(false);
             selectedAppText.setText(selectedItem.label);
         }
 
         if (!TextUtils.isEmpty(selectedProviderId)) {
-            providerCard.value.setText(selectedProviderId);
+            setTextWithFade(providerCard.value, selectedProviderId);
             providerCard.value.setTextColor(0xFFD4AF37);
         } else {
-            providerCard.value.setText(raw == null ? "SDK FOUND • ID NOT FOUND" : "ID NOT FOUND");
+            setTextWithFade(providerCard.value, raw == null ? "SDK FOUND • ID NOT FOUND" : "ID NOT FOUND");
             providerCard.value.setTextColor(MUTED);
         }
         if (!TextUtils.isEmpty(selectedFullExport)) {
-            fullExportCard.value.setText(compact(selectedFullExport, 36));
+            setTextWithFade(fullExportCard.value, compact(selectedFullExport, 36));
             fullExportCard.value.setTextColor(0xFFD4AF37);
             selectedAppText.setTextColor(WHITE);
         } else {
-            fullExportCard.value.setText("EXPORT DATA NOT COMPLETE");
+            setTextWithFade(fullExportCard.value, "EXPORT DATA NOT COMPLETE");
             fullExportCard.value.setTextColor(MUTED);
             selectedAppText.setTextColor(MUTED);
         }
@@ -2933,7 +3055,7 @@ public class MainActivity extends Activity {
                 gaidValue = report.deviceGaid;
                 runOnUiThread(() -> {
                     if (!appScreenVisible || isFinishing() || isDestroyed()) return;
-                    gaidCard.value.setText(gaidValue);
+                    setTextWithFade(gaidCard.value, gaidValue);
                     gaidCard.value.setTextColor(0xFFD4AF37);
                     renderSelection();
                     updateTileVisuals();
