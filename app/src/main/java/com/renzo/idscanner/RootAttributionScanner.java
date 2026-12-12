@@ -966,7 +966,10 @@ final class RootAttributionScanner {
                 String installKeyCandidate = singularFallback
                         ? firstSingularValue(files, new String[]{"install_id", "singular_install_id",
                                 "singular-install-id", "singularInstallId", "installId", "siid",
-                                "first_install_id"}, deviceGaid, singularGaid)
+                                "first_install_id", "first_install", "first_install_time",
+                                "singular_first_install", "singular_first_install_id",
+                                "singular.install_id", "install_receipt_id",
+                                "attribution_install_id"}, deviceGaid, singularGaid)
                         : firstSingularValue(files, new String[]{"install_id", "singular_install_id",
                                 "singular-install-id", "singularInstallId", "installId", "siid",
                                 "first_install_id"});
