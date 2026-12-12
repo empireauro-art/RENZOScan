@@ -1003,7 +1003,7 @@ final class RootAttributionScanner {
                         && !isSingularInstallEvent(path, content)) continue;
 
                 String candidate = extractSingularCandidate(content, key);
-                if (!SingularValueValidator.isValidIdentifier(candidate)) {
+                if (!SingularValueValidator.isValidIdentifier(candidate) && isSingularSdidKey(key)) {
                     candidate = extractContextualSingularIdentifier(content);
                 }
                 if (SingularValueValidator.isValidIdentifier(candidate)) return candidate.trim();
@@ -1019,6 +1019,23 @@ final class RootAttributionScanner {
             }
         }
         return null;
+    }
+
+    private static boolean isSingularSdidKey(String key) {
+        if (key == null) return false;
+        switch (key.toLowerCase(java.util.Locale.ROOT)) {
+            case "sdid":
+            case "singular-id":
+            case "singular_id":
+            case "singular_device_id":
+            case "singulardeviceid":
+            case "singular_sdid":
+            case "singular.sdid":
+            case "device_id":
+                return true;
+            default:
+                return false;
+        }
     }
 
     private static String extractSingularCandidate(String content, String key) {
