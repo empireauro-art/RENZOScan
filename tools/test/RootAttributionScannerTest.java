@@ -406,8 +406,19 @@ public final class RootAttributionScannerTest {
                     "fallback test folders should be created");
             write(new File(primaryPrefs, "pref-singular-id.xml"),
                     "<map><string name=\"sdid\">" + primarySdid + "</string></map>");
-            write(fallbackDatabase, "SQLite format 3 " + (char) 0
-                    + "{\"event\":\"install\",\"sdid\":\"" + fallbackSdid + "\"}");
+            String sqliteScript = "import sqlite3,sys; "
+                    + "db=sqlite3.connect(sys.argv[1]); "
+                    + "db.execute('CREATE TABLE event_payloads (payload TEXT)'); "
+                    + "db.execute('INSERT INTO event_payloads VALUES (?)', "
+                    + "('{\\"event\\":\\"install\\",\\"sdid\\":\\"'+sys.argv[2]+'\\"}',)); "
+                    + "db.commit(); db.close()";
+            Process sqlite = new ProcessBuilder("python3", "-c", sqliteScript,
+                    fallbackDatabase.getAbsolutePath(), fallbackSdid)
+                    .redirectErrorStream(true).start();
+            byte[] sqliteOutput = sqlite.getInputStream().readAllBytes();
+            int sqliteExit = sqlite.waitFor();
+            check(sqliteExit == 0, "SQLite fallback fixture creation must succeed: "
+                    + new String(sqliteOutput, StandardCharsets.UTF_8));
 
             String quickCommand = RootAttributionScanner.buildCommandForPaths(
                     Arrays.asList(primaryPkg, fallbackPkg),
