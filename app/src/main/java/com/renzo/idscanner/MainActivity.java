@@ -92,13 +92,13 @@ public class MainActivity extends Activity {
     }
 
     private static final class AppTile {
-        final LinearLayout root;
+        final FrameLayout root;
         final TextView name;
         final TextView provider;
         final TextView selectedMark;
         final ImageView icon;
 
-        AppTile(LinearLayout root, TextView name, TextView provider,
+        AppTile(FrameLayout root, TextView name, TextView provider,
                 TextView selectedMark, ImageView icon) {
             this.root = root;
             this.name = name;
@@ -238,42 +238,8 @@ public class MainActivity extends Activity {
     private TextView gateStatus;
     private TextView gateCheckButton;
     private TextView gateContinueButton;
-    private TextView brandTitleView;
-    private CrownMarkView crownMarkView;
-    private ValueAnimator activeLuxuryShimmer;
-    private boolean luxuryShimmerPaused = true;
-    private final Runnable luxuryShimmerTask = new Runnable() {
-        @Override public void run() {
-            if (luxuryShimmerPaused || brandTitleView == null
-                    || isFinishing() || isDestroyed()) return;
-            final TextView title = brandTitleView;
-            ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-            activeLuxuryShimmer = animator;
-            animator.setDuration(720L);
-            animator.addUpdateListener(value -> {
-                float progress = (Float) value.getAnimatedValue();
-                float offset = dp(-13f + progress * 26f);
-                title.setShadowLayer(dp(8), offset, dp(2), 0x99FFF0B2);
-                if (crownMarkView != null) crownMarkView.setShimmerProgress(progress);
-                if (statusPanel != null && scanStatus != null
-                        && "VERIFIED".contentEquals(scanStatus.getText())) {
-                    statusPanel.setAlpha(0.97f + 0.03f * (float) Math.sin(progress * Math.PI));
-                }
-            });
-            animator.addListener(new android.animation.AnimatorListenerAdapter() {
-                @Override public void onAnimationEnd(android.animation.Animator animation) {
-                    title.setShadowLayer(dp(6), 0, dp(2), 0x665A3D10);
-                    if (crownMarkView != null) crownMarkView.setShimmerProgress(0.5f);
-                    if (statusPanel != null) statusPanel.setAlpha(1f);
-                    if (!luxuryShimmerPaused && brandTitleView != null
-                            && !isFinishing() && !isDestroyed()) {
-                        brandTitleView.postDelayed(luxuryShimmerTask, 6400L);
-                    }
-                }
-            });
-            animator.start();
-        }
-    };
+    private StarGlintView brandStarGlint;
+    private boolean brandSparklePlayed;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -860,13 +826,12 @@ public class MainActivity extends Activity {
         brand.setPadding(0, dp(4), 0, dp(8));
 
         CrownMarkView crown = new CrownMarkView(this);
-        crownMarkView = crown;
-        LinearLayout.LayoutParams crownLp = new LinearLayout.LayoutParams(dp(54), dp(31));
-        crownLp.bottomMargin = dp(-1);
+        LinearLayout.LayoutParams crownLp = new LinearLayout.LayoutParams(dp(66), dp(42));
+        crownLp.bottomMargin = dp(1);
         brand.addView(crown, crownLp);
 
+        FrameLayout wordmark = new FrameLayout(this);
         TextView title = new TextView(this);
-        brandTitleView = title;
         title.setText("RENZO");
         title.setTextColor(WHITE);
         title.setTextSize(32);
@@ -875,8 +840,18 @@ public class MainActivity extends Activity {
         title.setGravity(Gravity.CENTER);
         title.getPaint().setShader(new LinearGradient(0, 0, 0, dp(40),
                 new int[]{0xFFFFFFFF, 0xFFF5D061}, null, Shader.TileMode.CLAMP));
-        title.setShadowLayer(dp(6), 0, dp(2), 0x665A3D10);
-        brand.addView(title);
+        title.setShadowLayer(dp(4), 0, dp(2), 0x665A3D10);
+        wordmark.addView(title, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        brandStarGlint = new StarGlintView(this);
+        FrameLayout.LayoutParams starLp = new FrameLayout.LayoutParams(dp(20), dp(20),
+                Gravity.CENTER);
+        brandStarGlint.setTranslationX(dp(75));
+        brandStarGlint.setTranslationY(dp(-13));
+        wordmark.addView(brandStarGlint, starLp);
+        brand.addView(wordmark, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(43)));
 
         TextView sub = new TextView(this);
         sub.setText("ID SCANNER");
@@ -896,7 +871,7 @@ public class MainActivity extends Activity {
         lineLp.topMargin = dp(8);
         brand.addView(line, lineLp);
         page.addView(brand);
-        startLuxuryShimmer();
+        startBrandSparkleOnce();
     }
 
     private void buildMetricCards() {
@@ -1330,7 +1305,7 @@ public class MainActivity extends Activity {
 
     private void buildAppGrid() {
         appGrid = new GridLayout(this);
-        appGrid.setColumnCount(3);
+        appGrid.setColumnCount(4);
         appGrid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
         appGrid.setUseDefaultMargins(false);
         page.addView(appGrid, new LinearLayout.LayoutParams(
@@ -2316,70 +2291,83 @@ public class MainActivity extends Activity {
         appTiles.clear();
         for (int index = 0; index < items.size(); index++) {
             Item item = items.get(index);
-            LinearLayout tile = new LinearLayout(this);
-            tile.setOrientation(LinearLayout.VERTICAL);
-            tile.setGravity(Gravity.CENTER);
-            tile.setPadding(dp(5), dp(7), dp(5), dp(6));
+            FrameLayout tile = new FrameLayout(this);
+            tile.setClipChildren(false);
+            tile.setClipToPadding(false);
             boolean selected = selectedItem != null && selectedItem.pkg.equals(item.pkg);
-            boolean hasProvider = !TextUtils.isEmpty(categoryAndProvider(item));
+            boolean hasProvider = !candidateProviders(item).isEmpty();
             tile.setBackground(selected ? selectedTileDrawable()
                     : (hasProvider ? glassDrawable(false) : inactiveTileDrawable()));
-            tile.setElevation(dp(selected ? 9 : 1));
-            tile.setTranslationZ(dp(selected ? 5 : 0));
+            tile.setElevation(dp(selected ? 8 : 2));
+            tile.setTranslationZ(dp(selected ? 4 : 0));
             tile.setClickable(true);
             tile.setFocusable(true);
             tile.setOnClickListener(v -> onAppTap(item));
 
-            TextView selectionMark = new TextView(this);
-            selectionMark.setText(selected ? "• SELECTED" : "");
-            selectionMark.setTextColor(selected ? 0xFFFFE6A1 : 0x00FFFFFF);
-            selectionMark.setTextSize(8.2f);
-            selectionMark.setLetterSpacing(0.08f);
-            selectionMark.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            selectionMark.setGravity(Gravity.CENTER);
-            selectionMark.setPadding(dp(7), 0, dp(7), 0);
-            selectionMark.setBackground(selected ? selectedBadgeDrawable() : null);
-            tile.addView(selectionMark, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(18)));
+            LinearLayout content = new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
+            content.setGravity(Gravity.CENTER);
+            content.setPadding(dp(4), dp(13), dp(4), dp(5));
+            tile.addView(content, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             ImageView icon = new ImageView(this);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             icon.setImageDrawable(item.icon);
             icon.setContentDescription(item.label);
-            icon.setAlpha(selected || hasProvider ? 1f : 0.54f);
-            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(50), dp(50));
-            iconLp.bottomMargin = dp(4);
-            tile.addView(icon, iconLp);
+            icon.setAlpha(selected || hasProvider ? 1f : 0.78f);
+            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+            iconLp.bottomMargin = dp(3);
+            content.addView(icon, iconLp);
 
             TextView name = new TextView(this);
             name.setText(item.label);
             name.setTextColor(selected ? 0xFFFFD86B
-                    : (hasProvider ? 0xFFE7EAF0 : 0xFF77808B));
-            name.setTextSize(11.8f);
+                    : (hasProvider ? 0xFFF0F2F6 : 0xFFB5BECC));
+            name.setTextSize(11.2f);
             name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             name.setGravity(Gravity.CENTER);
             name.setMaxLines(2);
             name.setEllipsize(TextUtils.TruncateAt.END);
-            tile.addView(name, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(32)));
+            content.addView(name, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(31)));
 
             TextView kind = new TextView(this);
             String providerLabel = categoryAndProvider(item);
             kind.setText(providerLabel);
             kind.setVisibility(TextUtils.isEmpty(providerLabel) ? View.GONE : View.VISIBLE);
-            kind.setTextColor(selected ? 0xFFFFD86B : 0xFFC5A64B);
-            kind.setTextSize(9.2f);
+            kind.setTextColor(selected ? 0xFFFFD86B
+                    : (hasProvider ? 0xFFC6A45A : 0xFF8490A2));
+            kind.setTextSize(8.5f);
+            kind.setLetterSpacing(0.05f);
             kind.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             kind.setGravity(Gravity.CENTER);
             kind.setSingleLine(true);
             kind.setEllipsize(TextUtils.TruncateAt.END);
-            tile.addView(kind, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(15)));
+            content.addView(kind, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(14)));
+
+            TextView selectionMark = new TextView(this);
+            selectionMark.setText(selected ? "SELECTED" : "");
+            selectionMark.setTextColor(0xFFFFE7A3);
+            selectionMark.setTextSize(7.4f);
+            selectionMark.setLetterSpacing(0.10f);
+            selectionMark.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            selectionMark.setGravity(Gravity.CENTER);
+            selectionMark.setPadding(dp(7), dp(2), dp(7), dp(2));
+            selectionMark.setBackground(selected ? selectedBadgeDrawable() : null);
+            selectionMark.setRotation(4f);
+            selectionMark.setElevation(dp(3));
+            FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(19), Gravity.TOP | Gravity.END);
+            badgeLp.topMargin = dp(7);
+            badgeLp.rightMargin = dp(7);
+            tile.addView(selectionMark, badgeLp);
 
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
-                    GridLayout.spec(index / 3), GridLayout.spec(index % 3, GridLayout.FILL, 1f));
+                    GridLayout.spec(index / 4), GridLayout.spec(index % 4, GridLayout.FILL, 1f));
             lp.width = 0;
-            lp.height = dp(136);
+            lp.height = dp(126);
             lp.setMargins(dp(3), dp(4), dp(3), dp(4));
             appGrid.addView(tile, lp);
             appTiles.put(item.pkg, new AppTile(tile, name, kind, selectionMark, icon));
@@ -2417,21 +2405,22 @@ public class MainActivity extends Activity {
                 : (hasProvider ? glassDrawable(false) : inactiveTileDrawable()));
         tile.root.setElevation(dp(selected ? 9 : 1));
         tile.root.setTranslationZ(dp(selected ? 5 : 0));
-        tile.selectedMark.setText(selected ? "• SELECTED" : "");
+        tile.selectedMark.setText(selected ? "SELECTED" : "");
         tile.selectedMark.setBackground(selected ? selectedBadgeDrawable() : null);
-        tile.selectedMark.setTextColor(selected ? 0xFFFFE6A1 : 0x00FFFFFF);
+        tile.selectedMark.setTextColor(0xFFFFE7A3);
         tile.name.setTextColor(selected ? 0xFFFFD86B
-                : (hasProvider ? 0xFFE7EAF0 : 0xFF77808B));
-        tile.icon.setAlpha(selected || hasProvider ? 1f : 0.54f);
+                : (hasProvider ? 0xFFF0F2F6 : 0xFFB5BECC));
+        tile.icon.setAlpha(selected || hasProvider ? 1f : 0.78f);
         tile.provider.setText(providerLabel);
         tile.provider.setVisibility(TextUtils.isEmpty(providerLabel) ? View.GONE : View.VISIBLE);
-        tile.provider.setTextColor(selected ? 0xFFFFD86B : 0xFFC5A64B);
+        tile.provider.setTextColor(selected ? 0xFFFFD86B
+                : (hasProvider ? 0xFFC6A45A : 0xFF8490A2));
     }
 
     private String categoryAndProvider(Item item) {
         String primary = preferredProvider(item);
         if (primary != null) return Provider.displayName(primary);
-        return candidateProviders(item).isEmpty() ? "" : "SDK DETECTED";
+        return candidateProviders(item).isEmpty() ? "STANDARD APP" : "SDK DETECTED";
     }
 
 
@@ -3413,9 +3402,9 @@ public class MainActivity extends Activity {
     private Drawable selectedBadgeDrawable() {
         GradientDrawable badge = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{0xFF72551C, 0xFF30230E});
-        badge.setCornerRadius(dp(10));
-        badge.setStroke(dp(1), 0xFFE5C158);
+                new int[]{0xFF9E792A, 0xFF3A2A12, 0xFF20190D});
+        badge.setCornerRadius(dp(7));
+        badge.setStroke(dp(1), 0xFFFFE19A);
         return badge;
     }
 
@@ -3456,43 +3445,18 @@ public class MainActivity extends Activity {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    private void startLuxuryShimmer() {
-        luxuryShimmerPaused = false;
-        if (brandTitleView != null) {
-            brandTitleView.removeCallbacks(luxuryShimmerTask);
-            brandTitleView.postDelayed(luxuryShimmerTask, 6200L);
-        }
-    }
-
-    private void stopLuxuryShimmer() {
-        luxuryShimmerPaused = true;
-        if (brandTitleView != null) brandTitleView.removeCallbacks(luxuryShimmerTask);
-        if (activeLuxuryShimmer != null) {
-            activeLuxuryShimmer.cancel();
-            activeLuxuryShimmer = null;
-        }
-        if (brandTitleView != null) {
-            brandTitleView.setShadowLayer(dp(6), 0, dp(2), 0x665A3D10);
-        }
-        if (crownMarkView != null) crownMarkView.setShimmerProgress(0.5f);
-        if (statusPanel != null) statusPanel.setAlpha(1f);
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        startLuxuryShimmer();
-    }
-
-    @Override
-    protected void onPause() {
-        stopLuxuryShimmer();
-        super.onPause();
+    private void startBrandSparkleOnce() {
+        if (brandSparklePlayed || brandStarGlint == null) return;
+        brandSparklePlayed = true;
+        brandStarGlint.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed() && brandStarGlint != null) {
+                brandStarGlint.playOnce();
+            }
+        }, 1050L);
     }
 
     @Override
     protected void onDestroy() {
-        stopLuxuryShimmer();
         super.onDestroy();
         cancelActiveSdkScans();
         sdkScanWorkers.shutdownNow();
@@ -3504,36 +3468,29 @@ public class MainActivity extends Activity {
 
     /** Lightweight premium black/gold background painted in Canvas, with no bitmap asset. */
     /** Custom metallic royal crest: layered facets, engraved rim and moving specular glint. */
+    /** Static heraldic crown with metallic facets and four precision-set highlights. */
     private final class CrownMarkView extends View {
-        private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint metal = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint facet = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint band = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint jewel = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint glint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path crownPath = new Path();
-        private final Path facetPath = new Path();
-        private float shimmerProgress = 0.5f;
+        private final Paint gem = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path crown = new Path();
+        private final Path leftFacet = new Path();
+        private final Path rightFacet = new Path();
 
         CrownMarkView(Context context) {
             super(context);
-            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-            glow.setStyle(Paint.Style.FILL);
+            halo.setStyle(Paint.Style.FILL);
             metal.setStyle(Paint.Style.FILL);
-            metal.setShadowLayer(dp(6), 0, dp(2), 0xAA7A5718);
             edge.setStyle(Paint.Style.STROKE);
-            edge.setStrokeWidth(dp(0.8f));
+            edge.setStrokeWidth(dp(0.85f));
             edge.setStrokeJoin(Paint.Join.ROUND);
-            edge.setColor(0xFFFFF2B8);
+            facet.setStyle(Paint.Style.FILL);
             band.setStyle(Paint.Style.FILL);
-            jewel.setStyle(Paint.Style.FILL);
-            jewel.setColor(0xFFFFF7D6);
-            glint.setStyle(Paint.Style.FILL);
-        }
-
-        void setShimmerProgress(float progress) {
-            shimmerProgress = Math.max(0f, Math.min(1f, progress));
-            invalidate();
+            gem.setStyle(Paint.Style.FILL);
+            setLayerType(View.LAYER_TYPE_HARDWARE, null);
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -3541,126 +3498,274 @@ public class MainActivity extends Activity {
             float w = getWidth(), h = getHeight();
             if (w <= 0f || h <= 0f) return;
 
-            glow.setShader(new RadialGradient(w * 0.5f, h * 0.50f, h * 0.85f,
-                    new int[]{0x665D4518, 0x224A3510, 0x004A3510},
+            halo.setShader(new RadialGradient(w * 0.5f, h * 0.55f, h * 0.95f,
+                    new int[]{0x665E461B, 0x224A3510, 0x004A3510},
                     null, Shader.TileMode.CLAMP));
-            canvas.drawCircle(w * 0.5f, h * 0.50f, h * 0.85f, glow);
+            canvas.drawCircle(w * 0.5f, h * 0.52f, h * 0.95f, halo);
 
-            metal.setShader(new LinearGradient(0, h * 0.04f, 0, h * 0.88f,
-                    new int[]{0xFFFFF3BD, 0xFFE5C158, 0xFFB8860B},
-                    new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
+            crown.reset();
+            crown.moveTo(w * 0.09f, h * 0.24f);
+            crown.lineTo(w * 0.27f, h * 0.45f);
+            crown.lineTo(w * 0.34f, h * 0.16f);
+            crown.quadTo(w * 0.37f, h * 0.08f, w * 0.41f, h * 0.19f);
+            crown.lineTo(w * 0.50f, h * 0.47f);
+            crown.lineTo(w * 0.59f, h * 0.19f);
+            crown.quadTo(w * 0.63f, h * 0.08f, w * 0.66f, h * 0.16f);
+            crown.lineTo(w * 0.73f, h * 0.45f);
+            crown.lineTo(w * 0.91f, h * 0.24f);
+            crown.lineTo(w * 0.82f, h * 0.78f);
+            crown.quadTo(w * 0.50f, h * 0.91f, w * 0.18f, h * 0.78f);
+            crown.close();
 
-            crownPath.reset();
-            crownPath.moveTo(w * 0.08f, h * 0.24f);
-            crownPath.lineTo(w * 0.25f, h * 0.46f);
-            crownPath.quadTo(w * 0.29f, h * 0.50f, w * 0.33f, h * 0.40f);
-            crownPath.lineTo(w * 0.43f, h * 0.10f);
-            crownPath.quadTo(w * 0.46f, h * 0.02f, w * 0.50f, h * 0.13f);
-            crownPath.lineTo(w * 0.61f, h * 0.43f);
-            crownPath.quadTo(w * 0.65f, h * 0.50f, w * 0.69f, h * 0.39f);
-            crownPath.lineTo(w * 0.88f, h * 0.22f);
-            crownPath.lineTo(w * 0.81f, h * 0.76f);
-            crownPath.quadTo(w * 0.50f, h * 0.88f, w * 0.17f, h * 0.76f);
-            crownPath.close();
-            canvas.drawPath(crownPath, metal);
-            canvas.drawPath(crownPath, edge);
+            metal.setShader(new LinearGradient(0, h * 0.06f, 0, h * 0.91f,
+                    new int[]{0xFFFFF7D6, 0xFFF4D77F, 0xFFD4A63D, 0xFF805514},
+                    new float[]{0f, 0.23f, 0.68f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawPath(crown, metal);
+            edge.setColor(0xFFFFEDB0);
+            canvas.drawPath(crown, edge);
 
-            facetPath.reset();
-            facetPath.moveTo(w * 0.11f, h * 0.28f);
-            facetPath.lineTo(w * 0.30f, h * 0.54f);
-            facetPath.lineTo(w * 0.43f, h * 0.16f);
-            facetPath.lineTo(w * 0.50f, h * 0.52f);
-            facetPath.lineTo(w * 0.61f, h * 0.52f);
-            facetPath.lineTo(w * 0.69f, h * 0.48f);
-            facetPath.lineTo(w * 0.86f, h * 0.26f);
-            edge.setColor(0xAAFFF2C0);
-            canvas.drawPath(facetPath, edge);
+            leftFacet.reset();
+            leftFacet.moveTo(w * 0.12f, h * 0.29f);
+            leftFacet.lineTo(w * 0.32f, h * 0.53f);
+            leftFacet.lineTo(w * 0.38f, h * 0.26f);
+            leftFacet.lineTo(w * 0.47f, h * 0.60f);
+            leftFacet.close();
+            facet.setShader(new LinearGradient(0, h * 0.20f, w * 0.50f, h * 0.65f,
+                    new int[]{0x66FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+            canvas.drawPath(leftFacet, facet);
 
-            band.setShader(new LinearGradient(0, h * 0.70f, 0, h * 0.96f,
-                    new int[]{0xFFFFE7A0, 0xFFD4AF37, 0xFF8F671D},
+            rightFacet.reset();
+            rightFacet.moveTo(w * 0.53f, h * 0.60f);
+            rightFacet.lineTo(w * 0.62f, h * 0.26f);
+            rightFacet.lineTo(w * 0.68f, h * 0.53f);
+            rightFacet.lineTo(w * 0.88f, h * 0.29f);
+            rightFacet.close();
+            facet.setShader(new LinearGradient(w * 0.50f, h * 0.18f, w, h * 0.65f,
+                    new int[]{0x55FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+            canvas.drawPath(rightFacet, facet);
+
+            edge.setColor(0x99FFF0BE);
+            edge.setStrokeWidth(dp(0.65f));
+            canvas.drawLine(w * 0.27f, h * 0.47f, w * 0.50f, h * 0.70f, edge);
+            canvas.drawLine(w * 0.50f, h * 0.70f, w * 0.73f, h * 0.47f, edge);
+
+            band.setShader(new LinearGradient(0, h * 0.69f, 0, h * 0.94f,
+                    new int[]{0xFFFFF0B5, 0xFFE5BC55, 0xFF93651C},
                     null, Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(w * 0.16f, h * 0.70f, w * 0.84f, h * 0.94f,
-                    dp(2.5f), dp(2.5f), band);
-            edge.setColor(0xFFFFE7A0);
-            canvas.drawLine(w * 0.20f, h * 0.76f, w * 0.80f, h * 0.76f, edge);
+            canvas.drawRoundRect(w * 0.16f, h * 0.70f, w * 0.84f, h * 0.92f,
+                    dp(3), dp(3), band);
+            edge.setColor(0xFFFFE8A0);
+            canvas.drawRoundRect(w * 0.16f, h * 0.70f, w * 0.84f, h * 0.92f,
+                    dp(3), dp(3), edge);
+            edge.setColor(0xAAFFF5D2);
+            canvas.drawLine(w * 0.22f, h * 0.75f, w * 0.78f, h * 0.75f, edge);
+            canvas.drawLine(w * 0.25f, h * 0.84f, w * 0.75f, h * 0.84f, edge);
 
-            canvas.drawCircle(w * 0.43f, h * 0.12f, dp(1.8f), jewel);
-            canvas.drawCircle(w * 0.50f, h * 0.08f, dp(1.2f), jewel);
-            canvas.drawCircle(w * 0.88f, h * 0.22f, dp(1.4f), jewel);
-            canvas.drawCircle(w * 0.08f, h * 0.24f, dp(1.4f), jewel);
+            gem.setColor(0xFFFFFBE8);
+            canvas.drawCircle(w * 0.09f, h * 0.24f, dp(1.7f), gem);
+            canvas.drawCircle(w * 0.34f, h * 0.15f, dp(1.9f), gem);
+            canvas.drawCircle(w * 0.50f, h * 0.45f, dp(2.0f), gem);
+            canvas.drawCircle(w * 0.66f, h * 0.15f, dp(1.9f), gem);
+            canvas.drawCircle(w * 0.91f, h * 0.24f, dp(1.7f), gem);
+            gem.setColor(0xFFFFD77B);
+            canvas.drawCircle(w * 0.50f, h * 0.81f, dp(2.1f), gem);
+        }
+    }
 
-            float shineX = w * (-0.30f + shimmerProgress * 1.60f);
-            glint.setShader(new LinearGradient(shineX - dp(8), 0, shineX + dp(8), h,
-                    new int[]{0x00FFFFFF, 0xBFFFF8D9, 0x00FFFFFF},
-                    null, Shader.TileMode.CLAMP));
+    /** A single star flare at the terminal of the wordmark; never loops or repeats. */
+    private final class StarGlintView extends View {
+        private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint starPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rayPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path star = new Path();
+        private float progress;
+        private ValueAnimator animator;
+
+        StarGlintView(Context context) {
+            super(context);
+            setClickable(false);
+            setFocusable(false);
+            setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        }
+
+        void playOnce() {
+            if (animator != null) animator.cancel();
+            animator = ValueAnimator.ofFloat(0f, 1f);
+            animator.setDuration(1050L);
+            animator.addUpdateListener(value -> {
+                progress = (Float) value.getAnimatedValue();
+                invalidate();
+            });
+            animator.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator animation) {
+                    progress = 0f;
+                    invalidate();
+                    animator = null;
+                }
+            });
+            animator.start();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            if (progress <= 0f) return;
+            float cx = getWidth() * 0.5f;
+            float cy = getHeight() * 0.5f;
+            float fade = progress < 0.22f ? progress / 0.22f
+                    : (progress < 0.58f ? 1f : (1f - progress) / 0.42f);
+            float scale = 0.55f + 0.45f * (float) Math.sin(Math.min(1f, progress) * Math.PI);
             canvas.save();
-            canvas.clipPath(crownPath);
-            canvas.drawRect(0, 0, w, h, glint);
+            canvas.translate(cx, cy);
+            canvas.scale(scale, scale);
+
+            glow.setShader(new RadialGradient(0, 0, dp(11),
+                    new int[]{0xBFFFFFE5, 0x66F6D47B, 0x00E9B94E},
+                    null, Shader.TileMode.CLAMP));
+            glow.setAlpha((int) (255 * fade));
+            canvas.drawCircle(0, 0, dp(11), glow);
+
+            star.reset();
+            for (int i = 0; i < 8; i++) {
+                double angle = -Math.PI / 2d + i * Math.PI / 4d;
+                float radius = dp((i % 2 == 0) ? 8f : 2.25f);
+                float x = (float) (Math.cos(angle) * radius);
+                float y = (float) (Math.sin(angle) * radius);
+                if (i == 0) star.moveTo(x, y); else star.lineTo(x, y);
+            }
+            star.close();
+            starPaint.setShader(new LinearGradient(0, -dp(8), 0, dp(8),
+                    new int[]{0xFFFFFFFF, 0xFFFFE18A, 0xFFC68D2B},
+                    null, Shader.TileMode.CLAMP));
+            starPaint.setAlpha((int) (255 * fade));
+            canvas.drawPath(star, starPaint);
+
+            rayPaint.setColor(0xFFFFF6D8);
+            rayPaint.setStrokeWidth(dp(0.7f));
+            rayPaint.setAlpha((int) (190 * fade));
+            canvas.drawLine(-dp(10), 0, dp(10), 0, rayPaint);
+            canvas.drawLine(0, -dp(10), 0, dp(10), rayPaint);
             canvas.restore();
         }
     }
 
+
+    /** Static cinematic midnight backdrop: layered aurora ribbons, jewel-tone light and stars. */
     private final class RenzoBackgroundView extends View {
         private final Paint base = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint watermark = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint accents = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint blueGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint violetGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint goldGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ribbon = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ribbonGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint orbit = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stars = new Paint(Paint.ANTI_ALIAS_FLAG);
         private Shader baseShader;
-        private RadialGradient goldGlow;
+        private Path auroraOne;
+        private Path auroraTwo;
+        private Path auroraThree;
 
         RenzoBackgroundView(Context context) {
             super(context);
-            watermark.setColor(0x0DFFFFFF);
-            watermark.setTextSize(dp(25));
-            watermark.setTypeface(Typeface.create("sans-serif-black", Typeface.ITALIC));
-            accents.setColor(0x1FC5A64B);
-            accents.setStrokeWidth(dp(1));
-            accents.setStyle(Paint.Style.STROKE);
+            setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            ribbon.setStyle(Paint.Style.STROKE);
+            ribbon.setStrokeCap(Paint.Cap.ROUND);
+            ribbon.setStrokeJoin(Paint.Join.ROUND);
+            ribbonGlow.setStyle(Paint.Style.STROKE);
+            ribbonGlow.setStrokeCap(Paint.Cap.ROUND);
+            orbit.setStyle(Paint.Style.STROKE);
+            orbit.setStrokeWidth(dp(1));
+            stars.setStyle(Paint.Style.FILL);
         }
 
-        @Override
-        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
             baseShader = new LinearGradient(0, 0, w, h,
-                    new int[]{0xFF07080B, 0xFF0D1017, 0xFF080A0F},
-                    null, Shader.TileMode.CLAMP);
-            goldGlow = new RadialGradient(w * 0.50f, h * 0.12f,
-                    Math.max(w, h) * 0.48f,
-                    new int[]{0x333E2E0D, 0x1433260E, 0x00000000},
-                    null, Shader.TileMode.CLAMP);
+                    new int[]{0xFF050711, 0xFF0A1222, 0xFF111022, 0xFF070812},
+                    new float[]{0f, 0.38f, 0.72f, 1f}, Shader.TileMode.CLAMP);
             base.setShader(baseShader);
-            glow.setShader(goldGlow);
+            blueGlow.setShader(new RadialGradient(w * 0.13f, h * 0.22f,
+                    Math.max(w, h) * 0.72f,
+                    new int[]{0x552C6EAA, 0x2524518D, 0x00334E8B},
+                    null, Shader.TileMode.CLAMP));
+            violetGlow.setShader(new RadialGradient(w * 0.91f, h * 0.57f,
+                    Math.max(w, h) * 0.65f,
+                    new int[]{0x4C553080, 0x26341D67, 0x00341D67},
+                    null, Shader.TileMode.CLAMP));
+            goldGlow.setShader(new RadialGradient(w * 0.52f, h * 0.10f,
+                    Math.max(w, h) * 0.36f,
+                    new int[]{0x4D806027, 0x263D2E17, 0x003D2E17},
+                    null, Shader.TileMode.CLAMP));
+
+            auroraOne = new Path();
+            auroraOne.moveTo(-w * 0.12f, h * 0.38f);
+            auroraOne.cubicTo(w * 0.22f, h * 0.19f, w * 0.44f, h * 0.56f,
+                    w * 1.10f, h * 0.30f);
+            auroraTwo = new Path();
+            auroraTwo.moveTo(-w * 0.15f, h * 0.67f);
+            auroraTwo.cubicTo(w * 0.26f, h * 0.42f, w * 0.57f, h * 0.88f,
+                    w * 1.12f, h * 0.61f);
+            auroraThree = new Path();
+            auroraThree.moveTo(-w * 0.10f, h * 0.17f);
+            auroraThree.cubicTo(w * 0.28f, h * 0.03f, w * 0.68f, h * 0.31f,
+                    w * 1.08f, h * 0.13f);
         }
 
-        @Override
-        protected void onDraw(Canvas canvas) {
+        @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            if (baseShader == null) {
-                base.setColor(0xFF08090B);
-                canvas.drawRect(0, 0, getWidth(), getHeight(), base);
-            } else {
-                canvas.drawRect(0, 0, getWidth(), getHeight(), base);
-                canvas.drawRect(0, 0, getWidth(), getHeight(), glow);
-            }
+            float w = getWidth(), h = getHeight();
+            canvas.drawRect(0, 0, w, h, base);
+            canvas.drawRect(0, 0, w, h, blueGlow);
+            canvas.drawRect(0, 0, w, h, violetGlow);
+            canvas.drawRect(0, 0, w, h, goldGlow);
 
+            // Soft color bands are static; all motion is removed from the background.
+            ribbonGlow.setStrokeWidth(dp(26));
+            ribbonGlow.setColor(0x163B9FDC);
+            ribbonGlow.setShadowLayer(dp(16), 0, 0, 0x503B8CC7);
+            if (auroraOne != null) canvas.drawPath(auroraOne, ribbonGlow);
+            ribbonGlow.setColor(0x183F6AC0);
+            ribbonGlow.setStrokeWidth(dp(20));
+            ribbonGlow.setShadowLayer(dp(15), 0, 0, 0x473C59A8);
+            if (auroraTwo != null) canvas.drawPath(auroraTwo, ribbonGlow);
+            ribbonGlow.setColor(0x14C59A4D);
+            ribbonGlow.setStrokeWidth(dp(12));
+            ribbonGlow.setShadowLayer(dp(12), 0, 0, 0x3FBE8A39);
+            if (auroraThree != null) canvas.drawPath(auroraThree, ribbonGlow);
+
+            ribbon.setStrokeWidth(dp(1.15f));
+            ribbon.setShader(new LinearGradient(0, h * 0.2f, w, h * 0.55f,
+                    new int[]{0x003F9CD8, 0x704D8DBA, 0x003B64A1},
+                    null, Shader.TileMode.CLAMP));
+            if (auroraOne != null) canvas.drawPath(auroraOne, ribbon);
+            ribbon.setStrokeWidth(dp(0.9f));
+            ribbon.setShader(new LinearGradient(0, h * 0.5f, w, h * 0.9f,
+                    new int[]{0x003D68B7, 0x504C70B7, 0x003B4C90},
+                    null, Shader.TileMode.CLAMP));
+            if (auroraTwo != null) canvas.drawPath(auroraTwo, ribbon);
+
+            orbit.setColor(0x183B78B6);
             canvas.save();
-            canvas.rotate(-24, getWidth() / 2f, getHeight() / 2f);
-            float stepX = dp(205);
-            float stepY = dp(155);
-            for (float y = -getHeight(); y < getHeight() * 2f; y += stepY) {
-                for (float x = -getWidth(); x < getWidth() * 2f; x += stepX) {
-                    canvas.drawText("RENZO", x, y, watermark);
-                }
-            }
+            canvas.rotate(-22f, w * 0.79f, h * 0.79f);
+            canvas.drawOval(w * 0.55f, h * 0.62f, w * 1.10f, h * 0.97f, orbit);
+            orbit.setColor(0x12D8B66B);
+            canvas.drawOval(w * 0.61f, h * 0.66f, w * 1.04f, h * 0.93f, orbit);
             canvas.restore();
 
-            float w = getWidth();
-            float h = getHeight();
-            canvas.drawLine(0, dp(156), dp(82), dp(92), accents);
-            canvas.drawLine(w, dp(112), w - dp(90), dp(184), accents);
-            canvas.drawLine(0, h - dp(116), dp(76), h - dp(194), accents);
-            canvas.drawLine(w, h - dp(178), w - dp(82), h - dp(100), accents);
-            canvas.drawCircle(w * 0.92f, h * 0.78f, dp(72), accents);
+            // Fixed, deterministic pin lights; no timers and no per-frame random work.
+            for (int i = 0; i < 78; i++) {
+                float x = ((i * 73 + 29) % 997) / 997f * w;
+                float y = ((i * 151 + 47) % 991) / 991f * h;
+                int alpha = 24 + ((i * 19) % 55);
+                stars.setColor((alpha << 24) | 0x00DDEBFF);
+                float radius = dp((i % 11 == 0) ? 1.15f : 0.55f);
+                canvas.drawCircle(x, y, radius, stars);
+                if (i % 19 == 0) {
+                    stars.setColor(0x4DFFE4A0);
+                    canvas.drawLine(x - dp(2), y, x + dp(2), y, stars);
+                    canvas.drawLine(x, y - dp(2), x, y + dp(2), stars);
+                }
+            }
         }
     }
+
 }
