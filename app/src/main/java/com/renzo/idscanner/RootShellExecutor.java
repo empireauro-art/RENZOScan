@@ -8,7 +8,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Semaphore;
 
-/** Executes direct preflight commands and file-backed root scripts with separate stream capture. */
+/** Executes compact direct commands and stdin-fed root scripts with separate stream capture. */
 final class RootShellExecutor {
     static final class Result {
         final String stdout;
@@ -108,6 +108,7 @@ final class RootShellExecutor {
                 try (java.io.OutputStream os = activeProcess.getOutputStream()) {
                     os.write(fullScript.getBytes(StandardCharsets.UTF_8));
                     os.flush();
+                    os.close();
                 } catch (IOException error) {
                     String message = error.getClass().getSimpleName() + ": "
                             + (error.getMessage() == null ? "no detail" : error.getMessage());
