@@ -239,7 +239,7 @@ final class RootAttributionScanner {
                 : parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
                 packageNames, onlyProvider, deepScan, false, false, trace);
         if (Provider.SINGULAR.equals(onlyProvider) && !deepScan && primary.rootAvailable) {
-            List<String> missingSdid = packagesMissingSingularSdid(packageNames, primary);
+            List<String> missingSdid = singularFallbackTargets(packageNames, primary);
             if (!missingSdid.isEmpty()) {
                 if (trace != null) {
                     trace.section("FALLBACK DECISION");
@@ -701,6 +701,18 @@ final class RootAttributionScanner {
             if (SelectionExport.singularSdid(record) == null) missing.add(pkg);
         }
         return missing;
+    }
+
+    /**
+     * The expensive storage fallback is a foreground rescue path for one selected game only.
+     * Multi-package prewarm/batch reads must stay on the bounded quick path.
+     */
+    static List<String> singularFallbackTargets(List<String> packageNames, Report primary) {
+        List<String> selectedPackages = validPackages(packageNames);
+        if (selectedPackages.size() != 1 || primary == null || !primary.rootAvailable) {
+            return Collections.emptyList();
+        }
+        return packagesMissingSingularSdid(selectedPackages, primary);
     }
 
     static Report mergeSingularFallback(Report primary, Report fallback) {
