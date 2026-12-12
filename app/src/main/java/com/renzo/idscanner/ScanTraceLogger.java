@@ -41,6 +41,8 @@ final class ScanTraceLogger {
         }
         add("Execution command", result.executionCommand.isEmpty()
                 ? command : result.executionCommand);
+        add("Execution mode", result.executionCommand.contains("(stdin; closed)")
+                ? "su-stdin-closed" : (result.usedScriptFile ? "script-file" : "direct"));
         add("usedScriptFile", result.usedScriptFile);
         add("Temporary script path", result.scriptPath);
         add("Script length", result.scriptBody == null ? "0 chars" : result.scriptBody.length() + " chars");
@@ -57,7 +59,7 @@ final class ScanTraceLogger {
                 : result.stdout.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
         add("stdoutMarkers", markerSummary(result.stdout));
         add("stderr", truncate(result.stderr, MAX_STDERR));
-        if (result.usedScriptFile && !result.scriptBody.isEmpty()) {
+        if (!result.scriptBody.isEmpty()) {
             report.append("Script source BEGIN\\n")
                     .append(result.scriptBody)
                     .append("\\nScript source END\\n");
