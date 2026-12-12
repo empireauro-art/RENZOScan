@@ -199,6 +199,8 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(host);
 
+        // Warm device identifiers during the intro so Adjust selection is ready immediately.
+        fetchGaid();
         // Warm Android's actual WebView default UA during the intro, without blocking UI.
         preloadDefaultAppsFlyerUserAgent();
         // Enumerate launcher apps and classify their APK SDKs during the intro.
@@ -731,7 +733,6 @@ public class MainActivity extends Activity {
         buildAppGrid();
         buildFooter();
 
-        fetchGaid();
         if (preparedItems == null) {
             refreshInstalledApps();
         } else {
@@ -1203,6 +1204,9 @@ public class MainActivity extends Activity {
                 // Google Play services may be missing or the user may have disabled the ad ID.
             }
             final String result = id;
+            // Retain the value even while the intro/root gate is still visible.
+            // The main screen will render it immediately when the user reaches Adjust.
+            if (!TextUtils.isEmpty(result)) gaidValue = result;
             runOnUiThread(() -> {
                 if (!appScreenVisible || isFinishing() || isDestroyed()) return;
                 // A failed Play Services read must not erase a GAID already recovered via Root.
