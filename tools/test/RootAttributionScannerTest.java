@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 public final class RootAttributionScannerTest {
@@ -35,6 +36,8 @@ public final class RootAttributionScannerTest {
         testAdjustArtifactsAreDetectedWithoutFirstPartyIds();
         testGenericUnityFilesDoNotMasqueradeAsSingular();
         testExternalAndroidDataExtensionlessSingularFile();
+        testDiagnosticInventoryCommandCoversPrivateAndExternalRoots();
+        testCandidateTraceExplainsAcceptedAndRejectedUuidValues();
         System.out.println("RootAttributionScannerTest: OK");
     }
 
@@ -1673,6 +1676,64 @@ public final class RootAttributionScannerTest {
         File[] children = file.listFiles();
         if (children != null) for (File child : children) deleteTree(child);
         file.delete();
+    }
+
+
+    private static void testDiagnosticInventoryCommandCoversPrivateAndExternalRoots() {
+        String command = RootAttributionScanner.buildDiagnosticInventoryCommand("com.example.game");
+        check(command.contains("/data/user/0/$p")
+                        && command.contains("/data/data/$p")
+                        && command.contains("/data/user_de/0/$p")
+                        && command.contains("/sdcard/Android/data/$p"),
+                "diagnostic inventory must cover all requested app storage roots");
+        check(command.contains("find \"$root\" -type f")
+                        && command.contains("hidden=NO")
+                        && command.contains("stat -c %s"),
+                "inventory must recurse through hidden files and report exact file sizes");
+        check(command.contains("Binary ABX") && command.contains("SQLite DB")
+                        && command.contains("Plain XML") && command.contains("Binary/Other"),
+                "inventory must distinguish the required file formats");
+        check(command.contains("65536") && command.contains("sqlite_master")
+                        && command.contains("name|key"),
+                "inventory must note >64KB quick-path files and inspect XML keys / SQLite tables");
+        check(command.contains("RENZO_DIAG_ABX_BEGIN")
+                        && command.contains("base64"),
+                "small Android Binary XML preference files must be decoded for their stored keys");
+        RootShellExecutor.Result syntax = RootShellExecutor.executeWithCommand(
+                new String[]{"sh", "-n", "-c", command}, 3000L);
+        check(syntax.exitCode == 0 && !syntax.timedOut,
+                "diagnostic inventory shell command must pass POSIX sh syntax validation");
+    }
+
+    private static void testCandidateTraceExplainsAcceptedAndRejectedUuidValues() {
+        String accepted = "a0b62465-023e-4499-8c87-b67e070508d8";
+        String session = "b1c73576-134f-55aa-9d98-c78f181619e9";
+        String gaid = "12345678-1234-1234-1234-123456789abc";
+        Map<String, Map<String, String>> files = new LinkedHashMap<>();
+        Map<String, String> packageFiles = new LinkedHashMap<>();
+        packageFiles.put("/data/user/0/com.example.game/shared_prefs/singular.xml",
+                "<map><string name=\"sdid\">" + accepted + "</string></map>");
+        packageFiles.put("/data/user/0/com.example.game/shared_prefs/session.xml",
+                "<map><string name=\"session_id\">" + session + "</string></map>");
+        packageFiles.put("/data/user/0/com.example.game/shared_prefs/other.xml",
+                "<map><string name=\"other\">" + gaid + "</string></map>");
+        files.put("com.example.game", packageFiles);
+        Map<String, Map<String, String>> records = new LinkedHashMap<>();
+        Map<String, String> appRecords = new LinkedHashMap<>();
+        appRecords.put(Provider.SINGULAR, accepted + "||");
+        records.put("com.example.game", appRecords);
+
+        ScanTraceLogger logger = new ScanTraceLogger(
+                "com.example.game", Provider.SINGULAR, false);
+        RootAttributionScanner.traceCandidateDecisions(
+                Collections.singletonList("com.example.game"), files, records, gaid, logger);
+        String report = logger.build();
+        check(report.contains("ACCEPTED: selected by Singular SDID extraction"),
+                "logger must identify accepted SDID values");
+        check(report.contains("REJECTED: excluded key/context session_id"),
+                "logger must expose precise excluded UUID key/context");
+        check(report.contains("REJECTED: matched device GAID"),
+                "logger must explain GAID rejection");
     }
 
     private static void check(boolean condition, String message) {

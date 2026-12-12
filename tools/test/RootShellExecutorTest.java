@@ -32,6 +32,7 @@ public final class RootShellExecutorTest {
         check(result.stdout.contains("direct-cat-path"), "direct command must execute");
         check(result.exitCode == 0 && !result.timedOut && !result.fallbackUsed,
                 "direct command must finish without timeout or interactive fallback");
+        check(result.elapsedMs > 0L, "executor must expose measured wall-clock duration");
     }
 
     private static void testChildStdinIsClosedWithoutWriting() throws Exception {
@@ -57,6 +58,7 @@ public final class RootShellExecutorTest {
         RootShellExecutor.Result result = RootShellExecutor.executeWithCommand(
                 new String[]{"sh", "-c", "exec sleep 2"}, 150L);
         check(result.timedOut, "slow shell must report timeout");
+        check(result.elapsedMs >= 100L, "timeout result must include real elapsed duration");
     }
 
     private static void testCancellationKillsTheShellProcess() throws Exception {

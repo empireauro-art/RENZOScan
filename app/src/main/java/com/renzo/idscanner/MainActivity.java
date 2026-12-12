@@ -23,6 +23,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
+import android.os.Build;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -37,6 +38,9 @@ import android.widget.Toast;
 import android.webkit.WebSettings;
 
 import java.io.IOException;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -152,6 +156,7 @@ public class MainActivity extends Activity {
     private TextView statusBrand;
     private TextView updateAppsButton;
     private TextView checkRootButton;
+    private TextView debugLogButton;
     private TextView selectedAppText;
     private LinearLayout providerSelectorRow;
     private LinearLayout secondaryProviderRow;
@@ -181,6 +186,9 @@ public class MainActivity extends Activity {
     private volatile long selectionGeneration;
     private volatile boolean rootCheckInProgress;
     private volatile String lastRootDiagnostic = "ROOT NOT CHECKED";
+    private volatile String lastDebugLog = "";
+    private volatile long debugLogWriteGeneration;
+    private final Object debugLogWriteLock = new Object();
     private volatile int lastRootScannedPackages;
     private volatile int lastRootRecordCount;
     private boolean rootGateVisible;
@@ -1138,6 +1146,24 @@ public class MainActivity extends Activity {
         secondaryProviderRow.setVisibility(View.GONE);
         page.addView(secondaryProviderRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        debugLogButton = new TextView(this);
+        debugLogButton.setText("COPY DEBUG LOG");
+        debugLogButton.setTextColor(0xFFE5C158);
+        debugLogButton.setTextSize(9f);
+        debugLogButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        debugLogButton.setGravity(Gravity.CENTER);
+        debugLogButton.setLetterSpacing(0.07f);
+        debugLogButton.setPadding(dp(10), 0, dp(10), 0);
+        debugLogButton.setBackground(glassDrawable(false));
+        debugLogButton.setClickable(true);
+        debugLogButton.setFocusable(true);
+        debugLogButton.setVisibility(View.GONE);
+        debugLogButton.setOnClickListener(v -> copyDebugLog());
+        LinearLayout.LayoutParams debugLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(30));
+        debugLp.topMargin = dp(2);
+        page.addView(debugLogButton, debugLp);
     }
 
     private void buildSingularPanel() {
@@ -1582,6 +1608,9 @@ public class MainActivity extends Activity {
 
         final String packageName = item.pkg;
         if (!item.scanComplete) cancelSdkScanForPackage(packageName);
+        lastDebugLog = ScanTraceLogger.selectionHeader(item.label, packageName,
+                Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, item.detectedProviders,
+                selectedProvider, state.getBoolean(ROOT_VERIFIED, false));
         final String sourceDir = item.sourceDir;
         final String[] splitDirs = item.splitSourceDirs == null
                 ? null : item.splitSourceDirs.clone();
@@ -1603,6 +1632,10 @@ public class MainActivity extends Activity {
             }
             if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
             writeSdkScanCache(packageName, item.firstInstallTime, item.lastUpdateTime, detected);
+            lastDebugLog = ScanTraceLogger.selectionHeader(item.label, packageName,
+                    Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, detected,
+                    providerForRootScan, rootWasVerified);
+            persistDebugLogSnapshot(lastDebugLog);
 
             // Publish provider detection as soon as the APK scan finishes. Do not make
             // the user wait for the slower private-data/root read just to switch layouts.
@@ -1658,6 +1691,15 @@ public class MainActivity extends Activity {
                 } else {
                     rootScanSucceeded = true;
                 }
+            }
+
+            if (!rootScanAttempted) {
+                String skipped = !rootWasVerified
+                        ? "Root extraction not attempted: UID 0 has not been verified."
+                        : (rootScanSucceeded ? "Per-app root extraction skipped: valid cached/device identifier already available."
+                        : "Per-app root extraction not attempted for the selected provider.");
+                lastDebugLog = ScanTraceLogger.append(lastDebugLog, "ROOT EXTRACTION", skipped);
+                persistDebugLogSnapshot(lastDebugLog);
             }
 
             if (rootScanSucceeded && !lastRootDiagnostic.contains("TIME LIMIT")) {
@@ -1964,8 +2006,23 @@ public class MainActivity extends Activity {
             RootAttributionScanner.Report report = extractInstallId
                     ? RootAttributionScanner.scanInstallId(packages)
                     : timeoutMs > 0
-                    ? RootAttributionScanner.scan(packages, onlyProvider, deepScan, timeoutMs)
-                    : RootAttributionScanner.scan(packages, onlyProvider, deepScan);
+                    ? RootAttributionScanner.scanWithDiagnostics(
+                    packages, onlyProvider, deepScan, timeoutMs)
+                    : RootAttributionScanner.scanWithDiagnostics(packages, onlyProvider, deepScan);
+            String diagnosticPackage = packages == null || packages.isEmpty() ? "" : packages.get(0);
+            Item diagnosticItem = findInList(loaded, diagnosticPackage);
+            if (diagnosticItem == null || TextUtils.isEmpty(diagnosticItem.label)) {
+                Item catalogItem = findItem(diagnosticPackage);
+                if (catalogItem != null) diagnosticItem = catalogItem;
+            }
+            lastDebugLog = ScanTraceLogger.withEnvironment(report.trace,
+                    diagnosticItem == null ? diagnosticPackage : diagnosticItem.label,
+                    diagnosticPackage, Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS,
+                    diagnosticItem == null ? Collections.emptyList() : diagnosticItem.detectedProviders,
+                    selectedProvider);
+            lastDebugLog = ScanTraceLogger.append(lastDebugLog, "FILE PROVIDER DETECTION",
+                    String.valueOf(report.providersByPackage.get(diagnosticPackage)));
+            persistDebugLogSnapshot(lastDebugLog);
             lastRootScannedPackages = report.scannedPackages;
             lastRootRecordCount = 0;
             for (Map<String, String> records : report.recordsByPackage.values()) {
@@ -2024,11 +2081,17 @@ public class MainActivity extends Activity {
             }
             return true;
         } catch (IOException | SecurityException error) {
+            lastDebugLog = ScanTraceLogger.append(lastDebugLog, "ROOT COMMAND EXCEPTION",
+                    error.getClass().getSimpleName() + ": " + error.getMessage());
+            persistDebugLogSnapshot(lastDebugLog);
             lastRootDiagnostic = "ROOT COMMAND ERROR • " + error.getClass().getSimpleName().toUpperCase()
                     + (TextUtils.isEmpty(error.getMessage()) ? "" : " • " + error.getMessage());
             return false;
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
+            lastDebugLog = ScanTraceLogger.append(lastDebugLog, "ROOT COMMAND EXCEPTION",
+                    "InterruptedException: selected-app scan cancelled");
+            persistDebugLogSnapshot(lastDebugLog);
             lastRootDiagnostic = "ROOT SCAN CANCELLED";
             return false;
         }
@@ -2275,7 +2338,14 @@ public class MainActivity extends Activity {
 
     private void showSelectedAppOrScan(Item item, long requestId) {
         if (item == null) return;
+        lastDebugLog = ScanTraceLogger.selectionHeader(item.label, item.pkg,
+                Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, item.detectedProviders,
+                selectedProvider, state.getBoolean(ROOT_VERIFIED, false));
+        persistDebugLogSnapshot(lastDebugLog);
         if (Provider.ADJUST.equals(selectedProvider)) {
+            lastDebugLog = ScanTraceLogger.append(lastDebugLog, "SCAN RESULT",
+                    "Adjust uses the device GAID. No per-app root storage extraction was requested.");
+            persistDebugLogSnapshot(lastDebugLog);
             // Adjust exposes the device GAID already fetched by Play Services/root preflight.
             renderSelection();
             updateTileVisuals();
@@ -2285,6 +2355,11 @@ public class MainActivity extends Activity {
             return;
         }
         if (hasImmediateSelectionData(item)) {
+            lastDebugLog = ScanTraceLogger.append(lastDebugLog, "SCAN RESULT",
+                    "Valid identifier already available in the local RecordStore cache; no new root command was executed.");
+            lastDebugLog = ScanTraceLogger.append(lastDebugLog, "CACHED FILE PROVIDERS",
+                    String.valueOf(item.rootProviders));
+            persistDebugLogSnapshot(lastDebugLog);
             renderSelection();
             updateTileVisuals();
             setScanStatus(ScanStatus.COMPLETED);
@@ -2400,6 +2475,7 @@ public class MainActivity extends Activity {
         gaidCard.value.setTextColor(selectedGaidValue == null ? MUTED : 0xFFD4AF37);
 
         if (selectedItem == null) {
+            if (debugLogButton != null) debugLogButton.setVisibility(View.GONE);
             metricsRow.setVisibility(View.VISIBLE);
             adjustGaidCard.root.setVisibility(View.GONE);
             if (providerSelectorRow != null) providerSelectorRow.setVisibility(View.GONE);
@@ -2413,6 +2489,7 @@ public class MainActivity extends Activity {
             return;
         }
 
+        if (debugLogButton != null) debugLogButton.setVisibility(View.VISIBLE);
         List<String> available = availableProviders(selectedItem);
         String primaryProvider = preferredProvider(selectedItem);
         if (selectedProvider == null || !candidateProviders(selectedItem).contains(selectedProvider)
@@ -2570,6 +2647,86 @@ public class MainActivity extends Activity {
                 ? "GAID|AppsFlyer ID|AID|UA" : "FULL EXPORT";
         copyValue(label, selectedFullExport,
                 "Full export is not ready. Check that the required identifiers are available.");
+    }
+
+    private void persistDebugLogSnapshot(String report) {
+        if (TextUtils.isEmpty(report)) return;
+        final long generation = ++debugLogWriteGeneration;
+        workers.submit(() -> {
+            synchronized (debugLogWriteLock) {
+                if (generation != debugLogWriteGeneration) return;
+                try {
+                    File directory = getExternalFilesDir("diagnostics");
+                    if (directory == null || (!directory.isDirectory() && !directory.mkdirs())) return;
+                    File target = new File(directory, "RENZOScan_last_log.txt");
+                    try (FileOutputStream output = new FileOutputStream(target, false)) {
+                        output.write(report.getBytes(StandardCharsets.UTF_8));
+                        output.flush();
+                    }
+                } catch (IOException | SecurityException ignored) {
+                    // Clipboard export remains available even when external storage is unavailable.
+                }
+            }
+        });
+    }
+
+    private void copyDebugLog() {
+        final Item target = selectedItem;
+        if (target == null || TextUtils.isEmpty(target.pkg)) {
+            Toast.makeText(this, "Select a game first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String packageName = target.pkg;
+        ++debugLogWriteGeneration; // discard older queued auto-saves before exporting the full report
+        final String baseReport = TextUtils.isEmpty(lastDebugLog)
+                ? ScanTraceLogger.selectionHeader(target.label, packageName,
+                Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, target.detectedProviders,
+                selectedProvider, state.getBoolean(ROOT_VERIFIED, false))
+                : lastDebugLog;
+        Toast.makeText(this, "Collecting diagnostic inventory…", Toast.LENGTH_SHORT).show();
+        workers.submit(() -> {
+            String inventory;
+            try {
+                inventory = RootAttributionScanner.collectDiagnosticInventory(packageName);
+            } catch (Exception error) {
+                inventory = "Inventory collection failed: " + error.getClass().getSimpleName()
+                        + ": " + error.getMessage();
+            }
+            String complete = ScanTraceLogger.append(baseReport,
+                    "ON-DEMAND FULL FILE INVENTORY", inventory);
+            File reportFile = null;
+            try {
+                File directory = getExternalFilesDir("diagnostics");
+                if (directory != null && (directory.isDirectory() || directory.mkdirs())) {
+                    reportFile = new File(directory, "RENZOScan_last_log.txt");
+                    complete = ScanTraceLogger.append(complete, "LOCAL REPORT FILE",
+                            reportFile.getAbsolutePath());
+                    try (FileOutputStream output = new FileOutputStream(reportFile, false)) {
+                        output.write(complete.getBytes(StandardCharsets.UTF_8));
+                        output.flush();
+                    }
+                } else {
+                    complete = ScanTraceLogger.append(complete, "LOCAL REPORT FILE",
+                            "App-specific external directory unavailable; clipboard remains available.");
+                }
+            } catch (IOException | SecurityException error) {
+                complete = ScanTraceLogger.append(complete, "LOCAL REPORT FILE ERROR",
+                        error.getClass().getSimpleName() + ": " + error.getMessage());
+            }
+            final String report = complete;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                ClipboardManager clipboard = (ClipboardManager)
+                        getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clipboard == null) {
+                    Toast.makeText(this, "Clipboard unavailable", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                clipboard.setPrimaryClip(ClipData.newPlainText("RENZOScan Debug Log", report));
+                lastDebugLog = report;
+                Toast.makeText(this, "Debug Log Copied!", Toast.LENGTH_SHORT).show();
+            });
+        });
     }
 
     private void copyValue(String label, String value, String missingMessage) {

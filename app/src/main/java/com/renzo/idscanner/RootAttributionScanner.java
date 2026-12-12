@@ -55,6 +55,8 @@ final class RootAttributionScanner {
     private static final String FILE_END = "RENZO_FILE_END";
     private static final String BASE64_PAYLOAD_PREFIX = "RENZO_BASE64_PAYLOAD:";
     private static final String HEX_PAYLOAD_PREFIX = "RENZO_HEX_PAYLOAD:";
+    private static volatile long lastRootCheckElapsedMs = -1L;
+    private static volatile boolean lastRootCheckUid0;
     private static final int ABX_ATTRIBUTE = 15;
     private static final int ABX_START_DOCUMENT = 0;
     private static final int ABX_END_DOCUMENT = 1;
@@ -91,10 +93,19 @@ final class RootAttributionScanner {
         final String deviceGaid;
         final boolean timedOut;
         final boolean commandSucceeded;
+        final String trace;
 
         Report(boolean rootAvailable, Map<String, Set<String>> providersByPackage,
                Map<String, Map<String, String>> recordsByPackage, int scannedPackages,
                String diagnostic, String deviceGaid, boolean timedOut, boolean commandSucceeded) {
+            this(rootAvailable, providersByPackage, recordsByPackage, scannedPackages,
+                    diagnostic, deviceGaid, timedOut, commandSucceeded, "");
+        }
+
+        Report(boolean rootAvailable, Map<String, Set<String>> providersByPackage,
+               Map<String, Map<String, String>> recordsByPackage, int scannedPackages,
+               String diagnostic, String deviceGaid, boolean timedOut,
+               boolean commandSucceeded, String trace) {
             this.rootAvailable = rootAvailable;
             this.providersByPackage = providersByPackage;
             this.recordsByPackage = recordsByPackage;
@@ -103,6 +114,7 @@ final class RootAttributionScanner {
             this.deviceGaid = deviceGaid;
             this.timedOut = timedOut;
             this.commandSucceeded = commandSucceeded;
+            this.trace = trace == null ? "" : trace;
         }
     }
 
@@ -110,6 +122,7 @@ final class RootAttributionScanner {
 
     /** Permission prompts are allowed to remain open until the user responds. */
     static boolean checkRoot() {
+        long startedNanos = System.nanoTime();
         Process process = null;
         try {
             process = new ProcessBuilder("su", "-c", "id -u")
@@ -140,12 +153,25 @@ final class RootAttributionScanner {
             process.waitFor();
             reader.join();
             errorDrainer.join();
-            return process.exitValue() == 0 && "0".equals(result.toString().trim());
+            lastRootCheckUid0 = process.exitValue() == 0 && "0".equals(result.toString().trim());
+            return lastRootCheckUid0;
         } catch (IOException | InterruptedException | SecurityException error) {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
             if (process != null) process.destroy();
+            lastRootCheckUid0 = false;
             return false;
+        } finally {
+            lastRootCheckElapsedMs = Math.max(0L,
+                    (System.nanoTime() - startedNanos) / 1_000_000L);
         }
+    }
+
+    static long lastRootCheckElapsedMs() {
+        return lastRootCheckElapsedMs;
+    }
+
+    static boolean lastRootCheckUid0() {
+        return lastRootCheckUid0;
     }
 
     static Report scan(List<String> packageNames) throws IOException, InterruptedException {
@@ -166,32 +192,82 @@ final class RootAttributionScanner {
 
     static Report scan(List<String> packageNames, String onlyProvider, boolean deepScan,
                        long timeoutMs) throws IOException, InterruptedException {
+        return scanInternal(packageNames, onlyProvider, deepScan, timeoutMs, false);
+    }
+
+    /** Foreground selection path: retain full command and candidate telemetry for COPY DEBUG LOG. */
+    static Report scanWithDiagnostics(List<String> packageNames, String onlyProvider,
+                                      boolean deepScan) throws IOException, InterruptedException {
+        long timeout = deepScan ? DEEP_SCAN_TIMEOUT_MS
+                : (Provider.SINGULAR.equals(onlyProvider) ? 8000L : SCAN_TIMEOUT_MS);
+        return scanWithDiagnostics(packageNames, onlyProvider, deepScan, timeout);
+    }
+
+    static Report scanWithDiagnostics(List<String> packageNames, String onlyProvider,
+                                      boolean deepScan, long timeoutMs)
+            throws IOException, InterruptedException {
+        return scanInternal(packageNames, onlyProvider, deepScan, timeoutMs, true);
+    }
+
+    private static Report scanInternal(List<String> packageNames, String onlyProvider,
+                                       boolean deepScan, long timeoutMs, boolean detailed)
+            throws IOException, InterruptedException {
+        ScanTraceLogger trace = detailed ? new ScanTraceLogger(
+                ScanTraceLogger.joinValues(validPackages(packageNames)), onlyProvider, deepScan) : null;
         String command = buildCommand(packageNames, onlyProvider, deepScan);
         RootShellExecutor.Result result = RootShellExecutor.executeDirect(command, timeoutMs);
-        Report primary = parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
-                packageNames, onlyProvider, deepScan, false);
+        if (trace != null) trace.command("FAST / PRIMARY", command, result);
+        Report primary = trace == null
+                ? parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
+                packageNames, onlyProvider, deepScan, false)
+                : parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
+                packageNames, onlyProvider, deepScan, false, false, trace);
         if (Provider.SINGULAR.equals(onlyProvider) && !deepScan && primary.rootAvailable) {
             List<String> missingSdid = packagesMissingSingularSdid(packageNames, primary);
             if (!missingSdid.isEmpty()) {
+                if (trace != null) {
+                    trace.section("FALLBACK DECISION");
+                    trace.add("Missing SDID packages", ScanTraceLogger.joinValues(missingSdid));
+                }
                 String fallbackCommand = buildSingularFallbackCommand(missingSdid);
                 RootShellExecutor.Result fallbackResult = RootShellExecutor.executeDirect(
                         fallbackCommand, SINGULAR_FALLBACK_SCAN_TIMEOUT_MS);
-                Report fallback = parseOutput(fallbackResult.stdout, fallbackResult.stderr,
+                if (trace != null) trace.command("SINGULAR FALLBACK", fallbackCommand, fallbackResult);
+                Report fallback = trace == null
+                        ? parseOutput(fallbackResult.stdout, fallbackResult.stderr,
                         fallbackResult.exitCode, fallbackResult.timedOut,
-                        missingSdid, Provider.SINGULAR, false, false, true);
+                        missingSdid, Provider.SINGULAR, false, false, true)
+                        : parseOutput(fallbackResult.stdout, fallbackResult.stderr,
+                        fallbackResult.exitCode, fallbackResult.timedOut,
+                        missingSdid, Provider.SINGULAR, false, false, true, trace);
                 primary = mergeSingularFallback(primary, fallback);
             }
         }
-        return primary;
+        if (trace == null) return primary;
+        trace.section("SCAN RESULT");
+        trace.add("UID 0 confirmed", primary.rootAvailable);
+        trace.add("Scanned packages", primary.scannedPackages);
+        trace.add("Diagnostic", primary.diagnostic);
+        trace.add("Providers from files", primary.providersByPackage);
+        trace.add("Records extracted", primary.recordsByPackage);
+        return new Report(primary.rootAvailable, primary.providersByPackage,
+                primary.recordsByPackage, primary.scannedPackages, primary.diagnostic,
+                primary.deviceGaid, primary.timedOut, primary.commandSucceeded, trace.build());
     }
 
     /** Called only by the explicit INSTALL ID card; SDID scans never request this field. */
     static Report scanInstallId(List<String> packageNames) throws IOException, InterruptedException {
+        ScanTraceLogger trace = new ScanTraceLogger(
+                ScanTraceLogger.joinValues(validPackages(packageNames)), Provider.SINGULAR, true);
         String command = buildCommand(packageNames, Provider.SINGULAR, true);
         RootShellExecutor.Result result = RootShellExecutor.executeDirect(
                 command, INSTALL_ID_SCAN_TIMEOUT_MS);
-        return parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
-                packageNames, Provider.SINGULAR, true, true);
+        trace.command("DEEP INSTALL ID", command, result);
+        Report parsed = parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
+                packageNames, Provider.SINGULAR, true, true, false, trace);
+        return new Report(parsed.rootAvailable, parsed.providersByPackage, parsed.recordsByPackage,
+                parsed.scannedPackages, parsed.diagnostic, parsed.deviceGaid, parsed.timedOut,
+                parsed.commandSucceeded, trace.build());
     }
 
     static long installIdScanTimeoutMs() {
@@ -617,7 +693,7 @@ final class RootAttributionScanner {
         return new Report(primary.rootAvailable || fallback.rootAvailable,
                 providers, records, Math.max(primary.scannedPackages, fallback.scannedPackages),
                 diagnostic, primary.deviceGaid != null ? primary.deviceGaid : fallback.deviceGaid,
-                timedOut, commandSucceeded);
+                timedOut, commandSucceeded, fallback.trace.isEmpty() ? primary.trace : fallback.trace);
     }
 
     private static List<String> validPackages(List<String> packages) {
@@ -685,6 +761,15 @@ final class RootAttributionScanner {
                               boolean timedOut, List<String> packageNames,
                               String requestedProvider, boolean deepScan,
                               boolean extractInstallId, boolean singularFallback) {
+        return parseOutput(output, stderr, exitCode, timedOut, packageNames,
+                requestedProvider, deepScan, extractInstallId, singularFallback, null);
+    }
+
+    static Report parseOutput(String output, String stderr, int exitCode,
+                              boolean timedOut, List<String> packageNames,
+                              String requestedProvider, boolean deepScan,
+                              boolean extractInstallId, boolean singularFallback,
+                              ScanTraceLogger traceLogger) {
         Map<String, Set<String>> providers = new LinkedHashMap<>();
         Map<String, Map<String, String>> records = new LinkedHashMap<>();
         Map<String, Map<String, String>> appFiles = new LinkedHashMap<>();
@@ -906,7 +991,7 @@ final class RootAttributionScanner {
                 if (SelectionExport.singularSdid(singularRecord) != null) continue;
                 Set<String> names = singularFileNames.get(pkg);
                 String fileList = names == null || names.isEmpty()
-                        ? "" : String.join(", ", names);
+                        ? "" : ScanTraceLogger.joinValues(names);
                 if (fileList.length() > 220) fileList = fileList.substring(0, 217) + "...";
                 diagnostic = "NO SDID • FILES: [" + fileList + "]";
                 break;
@@ -928,8 +1013,224 @@ final class RootAttributionScanner {
         if (root && !timedOut && exitCode != 0 && diagnostic.isEmpty()) {
             diagnostic = "ROOT UID 0 CONFIRMED • SCAN SHELL EXIT " + exitCode;
         }
+        if (traceLogger != null) {
+            traceCandidateDecisions(packages, appFiles, records, deviceGaid, traceLogger);
+        }
         return new Report(root, providers, records, scannedPackages.size(), diagnostic,
-                device, timedOut, commandSucceeded);
+                device, timedOut, commandSucceeded, traceLogger == null ? "" : traceLogger.build());
+    }
+
+    static void traceCandidateDecisions(List<String> packages,
+                                                  Map<String, Map<String, String>> appFiles,
+                                                  Map<String, Map<String, String>> records,
+                                                  String deviceGaid,
+                                                  ScanTraceLogger logger) {
+        for (String pkg : packages) {
+            Map<String, String> files = appFiles.get(pkg);
+            if (files == null) continue;
+            Map<String, String> appRecords = records.get(pkg);
+            String singularRecord = appRecords == null ? null : appRecords.get(Provider.SINGULAR);
+            String acceptedSdid = SelectionExport.singularSdid(singularRecord);
+            String acceptedInstallId = SelectionExport.singularInstallId(singularRecord);
+            String singularGaid = firstValidValue(files,
+                    new String[]{"aifa", "gaid", "advertising_id", "google_aid"},
+                    SingularValueValidator::isValidGaid);
+            for (Map.Entry<String, String> entry : files.entrySet()) {
+                String content = decodeUrlEncoded(decodeXml(entry.getValue()))
+                        .replace((char) 0, ' ');
+                traceUuidMatches(entry.getKey(), content, "FILE TEXT", deviceGaid,
+                        singularGaid, acceptedSdid, acceptedInstallId, logger);
+
+                Matcher encoded = BASE64_TOKEN.matcher(content);
+                while (encoded.find()) {
+                    byte[] decodedBytes = decodeBase64Payload(encoded.group());
+                    if (decodedBytes == null) continue;
+                    if (decodedBytes.length == 16) {
+                        String binaryUuid = uuidFromBinary(decodedBytes, 0, false);
+                        if (binaryUuid == null) binaryUuid = uuidFromBinary(decodedBytes, 0, true);
+                        if (binaryUuid != null) {
+                            traceCandidateDecision(binaryUuid, entry.getKey(),
+                                    "Base64 decoded 16-byte UUID payload",
+                                    deviceGaid, singularGaid, acceptedSdid, acceptedInstallId,
+                                    logger);
+                        }
+                    }
+                    String decoded = new String(decodedBytes, StandardCharsets.UTF_8)
+                            .replace((char) 0, ' ');
+                    traceUuidMatches(entry.getKey(), decoded, "BASE64 DECODED",
+                            deviceGaid, singularGaid, acceptedSdid, acceptedInstallId, logger);
+                }
+            }
+        }
+    }
+
+    private static void traceUuidMatches(String path, String content, String source,
+                                         String deviceGaid, String singularGaid,
+                                         String acceptedSdid, String acceptedInstallId,
+                                         ScanTraceLogger logger) {
+        if (content == null || content.isEmpty()) return;
+        Matcher matcher = UUID_OR_HEX32.matcher(content);
+        while (matcher.find()) {
+            String candidate = normalizeUuidCandidate(matcher.group());
+            int from = Math.max(0, matcher.start() - 100);
+            int to = Math.min(content.length(), matcher.end() + 100);
+            String nearby = content.substring(from, to);
+            traceCandidateDecision(candidate == null ? matcher.group() : candidate, path,
+                    source + " • " + nearby, deviceGaid, singularGaid,
+                    acceptedSdid, acceptedInstallId, logger);
+        }
+    }
+
+    private static void traceCandidateDecision(String candidate, String path, String context,
+                                               String deviceGaid, String singularGaid,
+                                               String acceptedSdid, String acceptedInstallId,
+                                               ScanTraceLogger logger) {
+        String normalized = normalizeUuidCandidate(candidate);
+        String decision;
+        if (normalized == null) {
+            decision = "REJECTED: invalid, malformed, or all-zero UUID/Hex32";
+        } else if (deviceGaid != null && normalized.equalsIgnoreCase(deviceGaid)) {
+            decision = "REJECTED: matched device GAID";
+        } else if (singularGaid != null && normalized.equalsIgnoreCase(singularGaid)) {
+            decision = "REJECTED: matched Singular GAID";
+        } else {
+            String excluded = excludedUuidContextName(context);
+            if (excluded != null) {
+                decision = "REJECTED: excluded key/context " + excluded;
+            } else if (acceptedSdid != null && normalized.equalsIgnoreCase(acceptedSdid)) {
+                decision = "ACCEPTED: selected by Singular SDID extraction";
+            } else if (acceptedInstallId != null && normalized.equalsIgnoreCase(acceptedInstallId)) {
+                decision = "ACCEPTED: selected as Singular Install ID (not promoted to SDID)";
+            } else if (context != null && Pattern.compile(
+                    "(?i)(sdid|singular|install[_ .-]?id|siid|device[_ .-]?id)")
+                    .matcher(context).find()) {
+                decision = "REJECTED: UUID was present near Singular terms but no accepted key matched";
+            } else {
+                decision = "REJECTED: no recognized Singular key/source context";
+            }
+        }
+        logger.candidate(candidate, path, context, decision);
+    }
+
+    private static String excludedUuidContextName(String context) {
+        if (context == null) return null;
+        String lower = context.toLowerCase(java.util.Locale.ROOT);
+        String[] excluded = new String[]{
+                "custom_user_id", "custom-user-id", "customuserid",
+                "session_id", "session-id", "sessionid",
+                "event_id", "event-id", "eventid",
+                "ad_unit", "ad-unit", "adunit", "applovin", "unity"
+        };
+        for (String token : excluded) {
+            if (lower.contains(token)) return token;
+        }
+        return null;
+    }
+
+    /** Full recursive inventory is deliberately on-demand, invoked only by COPY DEBUG LOG. */
+    static String buildDiagnosticInventoryCommand(String packageName) {
+
+        List<String> packages = validPackages(Collections.singletonList(packageName));
+        if (packages.isEmpty()) throw new IllegalArgumentException("Invalid package name");
+        String pkg = shellQuote(packages.get(0));
+        StringBuilder command = new StringBuilder(1800);
+        command.append("if [ \"$(id -u 2>/dev/null)\" != 0 ]; then ")
+                .append("printf 'RENZO_DIAG_ROOT_DENIED\\n'; exit 77; fi; ")
+                .append("printf 'RENZO_DIAG_ROOT_UID0\\n'; p=").append(pkg).append("; ")
+                .append("for spec in data_user_0 data_data data_user_de_0 sdcard_android_data; do ")
+                .append("case \"$spec\" in data_user_0) root=\"/data/user/0/$p\" ;; ")
+                .append("data_data) root=\"/data/data/$p\" ;; ")
+                .append("data_user_de_0) root=\"/data/user_de/0/$p\" ;; ")
+                .append("sdcard_android_data) root=\"/sdcard/Android/data/$p\" ;; esac; ")
+                .append("[ -d \"$root\" ] || { printf 'RENZO_DIAG_ROOT\\t%s\\tMISSING\\n' \"$spec\"; continue; }; ")
+                .append("find \"$root\" -type f -print 2>/dev/null | while IFS= read -r f; do ")
+                .append("n=$(stat -c %s \"$f\" 2>/dev/null); ")
+                .append("[ -n \"$n\" ] || n=$(wc -c < \"$f\" 2>/dev/null); ")
+                .append("magic=$(dd if=\"$f\" bs=1 count=16 2>/dev/null | od -An -v -tx1 2>/dev/null | tr -d ' \\r\\n'); ")
+                .append("case \"$magic\" in 41425800*) typ='Binary ABX' ;; ")
+                .append("53514c69746520666f726d6174203300*) typ='SQLite DB' ;; *) ")
+                .append("if head -c 512 \"$f\" 2>/dev/null | grep -aEq '^[[:space:]]*(<\\?xml|<(map|preferences|resources|config)([ >]))'; ")
+                .append("then typ='Plain XML'; else typ='Binary/Other'; fi ;; esac; ")
+                .append("case \"$f\" in */shared_prefs/*) section=shared_prefs ;; ")
+                .append("*/databases/*) section=databases ;; */files/*) section=files ;; ")
+                .append("*/no_backup/*) section=no_backup ;; *) section=other ;; esac; ")
+                .append("hidden=NO; case \"$f\" in */.*/*|*/.*) hidden=YES ;; esac; ")
+                .append("keys=''; tables=''; ")
+                .append("case \"$f\" in */shared_prefs/*.xml|*.xml) ")
+                .append("keys=$(grep -aoE '(name|key)=\"[^\"]+\"' \"$f\" 2>/dev/null | head -n 80 | tr '\\n' ',');; esac; ")
+                .append("case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
+                .append("if command -v sqlite3 >/dev/null 2>&1; then ")
+                .append("tables=$(sqlite3 -readonly \"$f\" \"SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;\" 2>/dev/null | head -n 80 | tr '\\n' ','); ")
+                .append("else tables='sqlite3 unavailable; table names not queryable'; fi ;; esac; ")
+                .append("case \"$typ\" in 'Binary ABX') if [ \"$n\" -le 65536 ] 2>/dev/null; then ")
+                .append("printf 'RENZO_DIAG_ABX_BEGIN\\t%s\\n' \"$f\"; ")
+                .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
+                .append("printf '\\nRENZO_DIAG_ABX_END\\n'; fi ;; esac; ")
+                .append("skip=''; if [ \"$n\" -gt 65536 ] 2>/dev/null; then ")
+                .append("skip=' >64KB: omitted from small-file Base64 quick path'; fi; ")
+                .append("printf 'RENZO_DIAG_FILE\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' ")
+                .append("\"$spec\" \"$section\" \"$hidden\" \"$f\" \"$n\" \"$typ\" \"$keys\" \"$tables$skip\"; ")
+                .append("done; done; exit 0");
+        return command.toString();
+    }
+
+    static String collectDiagnosticInventory(String packageName)
+            throws IOException, InterruptedException {
+        String command = buildDiagnosticInventoryCommand(packageName);
+        RootShellExecutor.Result result = RootShellExecutor.executeDirect(command, 45000L);
+        ScanTraceLogger trace = new ScanTraceLogger(packageName, "inventory", true);
+        trace.command("FULL FILE INVENTORY", command, result);
+        trace.section("FULL FILE INVENTORY • PATH / SIZE / TYPE / KEYS / TABLES");
+        String[] lines = result.stdout == null ? new String[0] : result.stdout.split("\\r?\\n");
+        int fileCount = 0;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (line.startsWith("RENZO_DIAG_ABX_BEGIN\t")) {
+                String path = line.substring("RENZO_DIAG_ABX_BEGIN\t".length());
+                StringBuilder payload = new StringBuilder();
+                boolean ended = false;
+                while (++i < lines.length) {
+                    if ("RENZO_DIAG_ABX_END".equals(lines[i])) {
+                        ended = true;
+                        break;
+                    }
+                    payload.append(lines[i].trim());
+                }
+                if (ended) {
+                    byte[] bytes = decodeBase64Payload(payload.toString());
+                    String decoded = decodeAbxKeyValues(bytes);
+                    LinkedHashSet<String> keys = new LinkedHashSet<>();
+                    if (decoded != null) {
+                        Matcher keyMatcher = Pattern.compile("(?:name|key)=\\\"([^\\\"]+)\\\"")
+                                .matcher(decoded);
+                        while (keyMatcher.find() && keys.size() < 120) keys.add(keyMatcher.group(1));
+                    }
+                    trace.inventory("ABX_KEYS path=" + path + " | keys="
+                            + (keys.isEmpty() ? "none decoded" : ScanTraceLogger.joinValues(keys)));
+                } else {
+                    trace.inventory("ABX_KEYS path=" + path + " | payload incomplete");
+                }
+            } else if (line.startsWith("RENZO_DIAG_FILE\t")) {
+                String[] fields = line.split("\\t", -1);
+                if (fields.length >= 9) {
+                    trace.inventory("ROOT=" + fields[1] + " | DIR=" + fields[2]
+                            + " | HIDDEN=" + fields[3] + " | PATH=" + fields[4]
+                            + " | SIZE=" + fields[5] + " bytes | TYPE=" + fields[6]
+                            + " | XML_KEYS=" + fields[7] + " | SQLITE_TABLES="
+                            + fields[8]);
+                } else trace.inventory(line);
+                fileCount++;
+            } else if (line.startsWith("RENZO_DIAG_ROOT\t")) {
+                trace.inventory(line);
+            }
+        }
+        trace.add("Files inventoried", fileCount);
+        trace.add("Inventory exitCode", result.exitCode);
+        trace.add("Inventory timedOut", result.timedOut);
+        if (result.stdout != null && result.stdout.contains("RENZO_DIAG_ROOT_UID0")) {
+            trace.add("Inventory root UID 0", "confirmed");
+        }
+        return trace.build();
     }
 
     private static String decodeAppFilePayload(String path, byte[] bytes,

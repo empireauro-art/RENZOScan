@@ -14,13 +14,20 @@ final class RootShellExecutor {
         final int exitCode;
         final boolean timedOut;
         final boolean fallbackUsed;
+        final long elapsedMs;
 
         Result(String stdout, String stderr, int exitCode, boolean timedOut, boolean fallbackUsed) {
+            this(stdout, stderr, exitCode, timedOut, fallbackUsed, 0L);
+        }
+
+        Result(String stdout, String stderr, int exitCode, boolean timedOut,
+               boolean fallbackUsed, long elapsedMs) {
             this.stdout = stdout;
             this.stderr = stderr;
             this.exitCode = exitCode;
             this.timedOut = timedOut;
             this.fallbackUsed = fallbackUsed;
+            this.elapsedMs = Math.max(0L, elapsedMs);
         }
     }
 
@@ -43,6 +50,7 @@ final class RootShellExecutor {
     /** Injectable process entry point for JVM tests. No script file or stdin payload is used. */
     static Result executeWithCommand(String[] command, long timeoutMs)
             throws InterruptedException {
+        long startedNanos = System.nanoTime();
         try {
             return runAttempt(command, timeoutMs);
         } catch (IOException error) {
@@ -50,12 +58,13 @@ final class RootShellExecutor {
             if (message == null) message = "no detail";
             message = message.replace((char) 10, ' ').replace((char) 13, ' ');
             return new Result("", error.getClass().getSimpleName() + ": " + message,
-                    -1, false, false);
+                    -1, false, false, (System.nanoTime() - startedNanos) / 1_000_000L);
         }
     }
 
     private static Result runAttempt(String[] command, long timeoutMs)
             throws IOException, InterruptedException {
+        long startedNanos = System.nanoTime();
         Process process = new ProcessBuilder(command).redirectErrorStream(false).start();
         Capture stdout = new Capture(process.getInputStream());
         Capture stderr = new Capture(process.getErrorStream());
@@ -92,7 +101,8 @@ final class RootShellExecutor {
 
         outThread.join(1200L);
         errThread.join(1200L);
-        return new Result(stdout.value(), stderr.value(), exitCode, timedOut, false);
+        return new Result(stdout.value(), stderr.value(), exitCode, timedOut, false,
+                (System.nanoTime() - startedNanos) / 1_000_000L);
     }
 
     private static boolean waitFor(Process process, long timeoutMs) throws InterruptedException {
