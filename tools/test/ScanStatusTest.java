@@ -9,6 +9,11 @@ public final class ScanStatusTest {
                 "verified success state text must be exact");
         check("FAILED • TRY AGAIN".equals(ScanStatus.FAILED),
                 "failure state text must be exact");
+        check("OPEN GAME FIRST • NOT INITIALIZED".equals(ScanStatus.APP_NOT_OPENED),
+                "unopened app status text must be exact");
+        check(ScanStatus.APP_NOT_OPENED.equals(
+                        ScanStatus.normalize(ScanStatus.APP_NOT_OPENED, false, false)),
+                "APP_NOT_OPENED must not be normalized to FAILED");
         check(ScanStatus.COMPLETED.equals(ScanStatus.result(true)),
                 "successful scan must use the verified RENZORETO state");
         check(ScanStatus.FAILED.equals(ScanStatus.result(false)),

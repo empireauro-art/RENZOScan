@@ -79,6 +79,8 @@ public class MainActivity extends Activity {
     private static final String SDK_CLASSIFICATION_CACHE_VERSION_KEY =
             "sdk_classification_cache_version";
     private static final int SDK_CLASSIFICATION_CACHE_VERSION = 6;
+    private static final String FIRST_SELECTION_PREF_PREFIX = "first_user_selection::";
+    private static final long CACHED_SELECTION_TRANSITION_MS = 150L;
     private static final android.view.animation.Interpolator FAST_OUT_SLOW_IN =
             new android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f);
 
@@ -268,6 +270,9 @@ public class MainActivity extends Activity {
     private final List<Item> items = new ArrayList<>();
     private final Map<String, AppTile> appTiles = new HashMap<>();
     private String lastVisualSelectionPackage;
+    private final Set<String> appNotOpenedPackages = ConcurrentHashMap.newKeySet();
+    private TextView appNotOpenedBanner;
+    private Runnable hideAppNotOpenedBanner;
     private RecordStore store;
     private SharedPreferences state;
     private FrameLayout host;
@@ -484,18 +489,12 @@ public class MainActivity extends Activity {
 
     private void animateSelectionNotch(View notch, boolean selected) {
         if (selected) {
-            if (notch.getVisibility() == View.VISIBLE && notch.getAlpha() >= 0.99f) return;
             notch.animate().cancel();
-            if (notch.getVisibility() != View.VISIBLE) {
-                notch.setAlpha(0f);
-                notch.setTranslationY(-dp(2));
-                notch.setVisibility(View.VISIBLE);
-            }
-            notch.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-            notch.animate().alpha(1f).translationY(0f).setDuration(150L)
-                    .setInterpolator(FAST_OUT_SLOW_IN)
-                    .withEndAction(() -> notch.setLayerType(View.LAYER_TYPE_NONE, null))
-                    .start();
+            notch.setLayerType(View.LAYER_TYPE_NONE, null);
+            notch.setVisibility(View.VISIBLE);
+            notch.setAlpha(1f);
+            notch.setTranslationY(0f);
+            notch.bringToFront();
         } else {
             if (notch.getVisibility() != View.VISIBLE) return;
             notch.animate().cancel();
@@ -510,7 +509,6 @@ public class MainActivity extends Activity {
                     }).start();
         }
     }
-
     private void attachTactileFeedback(View target) {
         target.setOnTouchListener((view, event) -> {
             int action = event.getActionMasked();
@@ -1016,6 +1014,7 @@ public class MainActivity extends Activity {
         buildMetricCards();
         buildUpdateRow();
         buildSelectedInfo();
+        buildAppNotOpenedBanner();
         buildSingularPanel();
         buildAppGrid();
         buildFooter();
@@ -1348,6 +1347,11 @@ public class MainActivity extends Activity {
             border = 0xFFD4AF37;
             foreground = 0xFFFFE19A;
             icon = "✓";
+        } else if (ScanStatus.APP_NOT_OPENED.equals(status)) {
+            background = 0xFF171309;
+            border = 0xFFD4AF37;
+            foreground = 0xFFFFD86B;
+            icon = "!";
         } else if (ScanStatus.FAILED.equals(status)) {
             background = 0xFF21160C;
             border = 0xFF8A6314;
@@ -1472,6 +1476,68 @@ public class MainActivity extends Activity {
         searchLp.leftMargin = dp(6);
         selectedRow.addView(searchButton, searchLp);
         page.addView(selectedRow);
+    }
+
+    private void buildAppNotOpenedBanner() {
+        appNotOpenedBanner = new TextView(this);
+        appNotOpenedBanner.setText("افتح اللعبه الاول يا اهبل 🤓");
+        appNotOpenedBanner.setTextColor(0xFFFFD86B);
+        appNotOpenedBanner.setTextSize(13f);
+        appNotOpenedBanner.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        appNotOpenedBanner.setGravity(Gravity.CENTER);
+        appNotOpenedBanner.setSingleLine(true);
+        appNotOpenedBanner.setPadding(dp(12), dp(9), dp(12), dp(9));
+        GradientDrawable banner = new GradientDrawable();
+        banner.setColor(0xFF171309);
+        banner.setCornerRadius(dp(12));
+        banner.setStroke(dp(1), 0xFFD4AF37);
+        appNotOpenedBanner.setBackground(banner);
+        appNotOpenedBanner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(39));
+        lp.topMargin = dp(5);
+        lp.bottomMargin = dp(3);
+        page.addView(appNotOpenedBanner, lp);
+    }
+
+    private void showAppNotOpenedBanner() {
+        if (appNotOpenedBanner == null) return;
+        if (hideAppNotOpenedBanner != null) {
+            refreshHandler.removeCallbacks(hideAppNotOpenedBanner);
+            hideAppNotOpenedBanner = null;
+        }
+        appNotOpenedBanner.animate().cancel();
+        appNotOpenedBanner.setVisibility(View.VISIBLE);
+        appNotOpenedBanner.setAlpha(0f);
+        appNotOpenedBanner.animate().alpha(1f).setDuration(180L)
+                .setInterpolator(FAST_OUT_SLOW_IN).start();
+        hideAppNotOpenedBanner = () -> {
+            if (appNotOpenedBanner == null || appNotOpenedBanner.getVisibility() != View.VISIBLE) return;
+            appNotOpenedBanner.animate().cancel();
+            appNotOpenedBanner.animate().alpha(0f).setDuration(250L)
+                    .setInterpolator(FAST_OUT_SLOW_IN)
+                    .withEndAction(() -> {
+                        if (appNotOpenedBanner != null) {
+                            appNotOpenedBanner.setVisibility(View.GONE);
+                            appNotOpenedBanner.setAlpha(1f);
+                        }
+                    }).start();
+            hideAppNotOpenedBanner = null;
+        };
+        refreshHandler.postDelayed(hideAppNotOpenedBanner, 3250L);
+    }
+
+    private void hideAppNotOpenedBannerNow() {
+        if (hideAppNotOpenedBanner != null) {
+            refreshHandler.removeCallbacks(hideAppNotOpenedBanner);
+            hideAppNotOpenedBanner = null;
+        }
+        if (appNotOpenedBanner != null) {
+            appNotOpenedBanner.animate().cancel();
+            appNotOpenedBanner.setAlpha(1f);
+            appNotOpenedBanner.setVisibility(View.GONE);
+        }
+    }
 
         providerSelectorRow = new LinearLayout(this);
         providerSelectorRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2331,9 +2397,12 @@ public class MainActivity extends Activity {
                     && (Provider.ADJUST.equals(selectedProvider)
                     ? SingularValueValidator.isValidGaid(gaidValue)
                     : hasExtractedIdentifier(selectedProvider, selectedRecord));
+            boolean appNotOpened = !hasData && appNotOpenedPackages.contains(pkg);
             setScanStatus(Provider.ADJUST.equals(selectedProvider)
                     ? ScanStatus.adjustResult(gaidValue)
-                    : (hasData ? ScanStatus.COMPLETED : ScanStatus.FAILED));
+                    : (appNotOpened ? ScanStatus.APP_NOT_OPENED
+                    : (hasData ? ScanStatus.COMPLETED : ScanStatus.FAILED)));
+            if (appNotOpened) showAppNotOpenedBanner();
             renderSecondaryProviderAction();
         }
 
@@ -2344,10 +2413,13 @@ public class MainActivity extends Activity {
         boolean operationOk = Provider.ADJUST.equals(operationProvider)
                 ? SingularValueValidator.isValidGaid(gaidValue)
                 : hasExtractedIdentifier(operationProvider, operationRecord);
+        boolean appNotOpened = selectedNow && !operationOk && appNotOpenedPackages.contains(pkg);
         String summary = !rootVerified ? "FAILED: root access has not been verified."
-                : sessionValueSummary(operationProvider, pkg, operationRecord, operationOk);
+                : (appNotOpened ? "APP_NOT_OPENED • USER MUST OPEN GAME ONCE"
+                : sessionValueSummary(operationProvider, pkg, operationRecord, operationOk));
         log.provider = operationProvider == null ? "unknown" : operationProvider;
-        finishSessionLog(log, operationOk ? "SUCCESS" : "FAILED", summary, report,
+        finishSessionLog(log, operationOk ? "SUCCESS" : (appNotOpened ? "NOT INITIALIZED" : "FAILED"),
+                summary, report,
                 Math.max(0L, (System.nanoTime() - started) / 1_000_000L));
         if (activeSessionLogEntry == log) activeSessionLogEntry = null;
     }
@@ -2656,6 +2728,15 @@ public class MainActivity extends Activity {
                         ? "ROOT PERMISSION DENIED OR SHELL FAILED" : report.diagnostic.toUpperCase();
                 return false;
             }
+            if (report.commandSucceeded && packages != null) {
+                for (String pkg : packages) {
+                    if (report.appNotOpenedPackages.contains(pkg)) {
+                        appNotOpenedPackages.add(pkg);
+                    } else {
+                        appNotOpenedPackages.remove(pkg);
+                    }
+                }
+            }
             if (report.timedOut || !report.commandSucceeded) {
                 lastRootDiagnostic = report.diagnostic;
             } else if ((deepScan || Provider.SINGULAR.equals(onlyProvider))
@@ -2913,10 +2994,11 @@ public class MainActivity extends Activity {
     }
 
     private void updateTileVisuals() {
-        if (lastVisualSelectionPackage != null) {
+        String current = selectedItem == null ? null : selectedItem.pkg;
+        if (lastVisualSelectionPackage != null
+                && !lastVisualSelectionPackage.equals(current)) {
             applyTileVisual(lastVisualSelectionPackage, false);
         }
-        String current = selectedItem == null ? null : selectedItem.pkg;
         if (current != null) applyTileVisual(current, true);
         lastVisualSelectionPackage = current;
     }
@@ -2978,6 +3060,11 @@ public class MainActivity extends Activity {
         boolean previousManualChoice = selectedProviderManuallyChosen;
         Item current = findItem(item.pkg);
         selectedItem = current == null ? item : current;
+        hideAppNotOpenedBannerNow();
+        appNotOpenedPackages.remove(selectedItem.pkg);
+        String firstSelectionKey = FIRST_SELECTION_PREF_PREFIX + selectedItem.pkg;
+        boolean firstUserSelection = !state.getBoolean(firstSelectionKey, false);
+        if (firstUserSelection) state.edit().putBoolean(firstSelectionKey, true).apply();
 
         List<String> detectedCandidates = selectedItem.detectedProviders == null
                 ? Collections.emptyList() : selectedItem.detectedProviders;
@@ -3003,7 +3090,7 @@ public class MainActivity extends Activity {
 
         updateTileVisuals();
         animateSelectedTile();
-        showSelectedAppOrScan(selectedItem, requestId);
+        showSelectedAppOrScan(selectedItem, requestId, firstUserSelection);
     }
 
     /** Cycles the selected app's DEX-discovered SDKs from the existing title strip. */
@@ -3035,24 +3122,50 @@ public class MainActivity extends Activity {
     }
 
     private void showSelectedAppOrScan(Item item, long requestId) {
+        showSelectedAppOrScan(item, requestId, false);
+    }
+
+    private void showSelectedAppOrScan(Item item, long requestId, boolean firstUserSelection) {
         if (item == null) return;
+        hideAppNotOpenedBannerNow();
         final long operationStartedNanos = System.nanoTime();
         lastDebugLog = ScanTraceLogger.selectionHeader(item.label, item.pkg,
                 Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, item.detectedProviders,
                 selectedProvider, state.getBoolean(ROOT_VERIFIED, false));
         persistDebugLogSnapshot(lastDebugLog);
 
-        // Every selection shows the same short visual confirmation, including cache hits.
+        boolean adjustSelection = Provider.ADJUST.equals(selectedProvider);
+        boolean cachedData = hasImmediateSelectionData(item);
+        if (!firstUserSelection && (adjustSelection || cachedData)) {
+            renderCachedSelectionTransition();
+            finishImmediateSelection(item, requestId, operationStartedNanos, adjustSelection);
+            return;
+        }
+
+        // On the first user tap, show the animated acknowledgement for at least 450ms,
+        // even when a background prewarm has already populated RecordStore.
         renderSelectionLoading();
-        if (Provider.ADJUST.equals(selectedProvider)) {
+        if (adjustSelection) {
             finishImmediateSelection(item, requestId, operationStartedNanos, true);
             return;
         }
-        if (hasImmediateSelectionData(item)) {
+        if (cachedData) {
             finishImmediateSelection(item, requestId, operationStartedNanos, false);
             return;
         }
         startSelectedAppScan(item, requestId);
+    }
+
+    private void renderCachedSelectionTransition() {
+        stopRefreshingAnimation(true);
+        renderSelection();
+        renderSecondaryProviderAction();
+        if (selectedAppText != null) {
+            selectedAppText.setAlpha(0.82f);
+            selectedAppText.animate().cancel();
+            selectedAppText.animate().alpha(1f).setDuration(CACHED_SELECTION_TRANSITION_MS)
+                    .setInterpolator(FAST_OUT_SLOW_IN).start();
+        }
     }
 
     private void finishImmediateSelection(Item item, long requestId,
@@ -3060,7 +3173,10 @@ public class MainActivity extends Activity {
         if (item == null || !appScreenVisible || isFinishing() || isDestroyed()
                 || requestId != selectionGeneration || !isSelectedPackage(item.pkg)) return;
 
-        long remainingMs = remainingRefreshingDelayMs();
+        long elapsedMs = Math.max(0L,
+                (System.nanoTime() - operationStartedNanos) / 1_000_000L);
+        long minimumMs = isScanning ? 450L : CACHED_SELECTION_TRANSITION_MS;
+        long remainingMs = Math.max(0L, minimumMs - elapsedMs);
         if (remainingMs > 0L) {
             refreshHandler.postDelayed(() -> finishImmediateSelection(
                     item, requestId, operationStartedNanos, adjustSelection), remainingMs);
@@ -3086,6 +3202,9 @@ public class MainActivity extends Activity {
         boolean hasData = adjustSelection ? adjustReady : hasImmediateSelectionData(item);
         if (adjustSelection) {
             setScanStatus(adjustReady ? ScanStatus.COMPLETED : ScanStatus.READY);
+        } else if (!hasData && appNotOpenedPackages.contains(item.pkg)) {
+            setScanStatus(ScanStatus.APP_NOT_OPENED);
+            showAppNotOpenedBanner();
         } else {
             setScanStatus(hasData ? ScanStatus.COMPLETED : ScanStatus.FAILED);
         }

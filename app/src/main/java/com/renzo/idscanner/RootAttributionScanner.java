@@ -45,7 +45,7 @@ final class RootAttributionScanner {
     private static final long SCAN_TIMEOUT_MS = 3000L;
     private static final long DEEP_SCAN_TIMEOUT_MS = 45000L;
     private static final long SINGULAR_FALLBACK_SCAN_TIMEOUT_MS = 25000L;
-    private static final long ARROWS_LIGHT_SCAN_TIMEOUT_MS = 1800L;
+    private static final long SINGULAR_LIGHT_SCAN_TIMEOUT_MS = 1800L;
     private static final long INSTALL_ID_SCAN_TIMEOUT_MS = 60000L;
     private static final long DEEP_FILE_LIMIT_BYTES = 4L * 1024L * 1024L;
     private static final long SINGULAR_FALLBACK_FILE_LIMIT_BYTES = 4L * 1024L * 1024L;
@@ -96,18 +96,31 @@ final class RootAttributionScanner {
         final boolean timedOut;
         final boolean commandSucceeded;
         final String trace;
+        final Set<String> appNotOpenedPackages;
+        final Set<String> packagesWithProviderStorage;
 
         Report(boolean rootAvailable, Map<String, Set<String>> providersByPackage,
                Map<String, Map<String, String>> recordsByPackage, int scannedPackages,
                String diagnostic, String deviceGaid, boolean timedOut, boolean commandSucceeded) {
             this(rootAvailable, providersByPackage, recordsByPackage, scannedPackages,
-                    diagnostic, deviceGaid, timedOut, commandSucceeded, "");
+                    diagnostic, deviceGaid, timedOut, commandSucceeded, "",
+                    Collections.emptySet(), Collections.emptySet());
         }
 
         Report(boolean rootAvailable, Map<String, Set<String>> providersByPackage,
                Map<String, Map<String, String>> recordsByPackage, int scannedPackages,
                String diagnostic, String deviceGaid, boolean timedOut,
                boolean commandSucceeded, String trace) {
+            this(rootAvailable, providersByPackage, recordsByPackage, scannedPackages,
+                    diagnostic, deviceGaid, timedOut, commandSucceeded, trace,
+                    Collections.emptySet(), Collections.emptySet());
+        }
+
+        Report(boolean rootAvailable, Map<String, Set<String>> providersByPackage,
+               Map<String, Map<String, String>> recordsByPackage, int scannedPackages,
+               String diagnostic, String deviceGaid, boolean timedOut,
+               boolean commandSucceeded, String trace,
+               Set<String> appNotOpenedPackages, Set<String> packagesWithProviderStorage) {
             this.rootAvailable = rootAvailable;
             this.providersByPackage = providersByPackage;
             this.recordsByPackage = recordsByPackage;
@@ -117,6 +130,11 @@ final class RootAttributionScanner {
             this.timedOut = timedOut;
             this.commandSucceeded = commandSucceeded;
             this.trace = trace == null ? "" : trace;
+            this.appNotOpenedPackages = Collections.unmodifiableSet(new LinkedHashSet<>(
+                    appNotOpenedPackages == null ? Collections.emptySet() : appNotOpenedPackages));
+            this.packagesWithProviderStorage = Collections.unmodifiableSet(new LinkedHashSet<>(
+                    packagesWithProviderStorage == null
+                            ? Collections.emptySet() : packagesWithProviderStorage));
         }
     }
 
@@ -268,12 +286,12 @@ final class RootAttributionScanner {
                     trace.section("FALLBACK DECISION");
                     trace.add("Missing SDID packages", ScanTraceLogger.joinValues(missingSdid));
                 }
-                if (usesArrowsLightFirstFallback(missingSdid)) {
+                if (usesLightFirstSingularFallback(missingSdid)) {
                     long fallbackStartedNanos = System.nanoTime();
                     String lightCommand = buildSingularFallbackLightCommand(missingSdid);
                     RootShellExecutor.Result lightResult = executeRootCommand(
-                            lightCommand, scriptDirectory, ARROWS_LIGHT_SCAN_TIMEOUT_MS);
-                    if (trace != null) trace.command("ARROWS SINGULAR FALLBACK • LIGHT STORAGE",
+                            lightCommand, scriptDirectory, SINGULAR_LIGHT_SCAN_TIMEOUT_MS);
+                    if (trace != null) trace.command("SINGULAR FALLBACK • LIGHT STORAGE",
                             lightCommand, lightResult);
                     Report lightFallback = trace == null
                             ? parseOutput(lightResult.stdout, lightResult.stderr,
@@ -334,7 +352,8 @@ final class RootAttributionScanner {
         trace.add("Records extracted", primary.recordsByPackage);
         return new Report(primary.rootAvailable, primary.providersByPackage,
                 primary.recordsByPackage, primary.scannedPackages, primary.diagnostic,
-                primary.deviceGaid, primary.timedOut, primary.commandSucceeded, trace.build());
+                primary.deviceGaid, primary.timedOut, primary.commandSucceeded, trace.build(),
+                primary.appNotOpenedPackages, primary.packagesWithProviderStorage);
     }
 
     /** Called only by the explicit INSTALL ID card; SDID scans never request this field. */
@@ -354,7 +373,8 @@ final class RootAttributionScanner {
                 packageNames, Provider.SINGULAR, true, true, false, trace);
         return new Report(parsed.rootAvailable, parsed.providersByPackage, parsed.recordsByPackage,
                 parsed.scannedPackages, parsed.diagnostic, parsed.deviceGaid, parsed.timedOut,
-                parsed.commandSucceeded, trace.build());
+                parsed.commandSucceeded, trace.build(),
+                parsed.appNotOpenedPackages, parsed.packagesWithProviderStorage);
     }
 
     static long installIdScanTimeoutMs() {
@@ -505,7 +525,7 @@ final class RootAttributionScanner {
 
         boolean singularQuick = (Provider.SINGULAR.equals(provider) || "all".equals(provider))
                 && !deepScan;
-        boolean singularTargetQuick = Provider.SINGULAR.equals(provider) && !deepScan;
+        boolean singularTargetQuick = singularQuick;
 
         boolean appsFlyerQuick = (Provider.APPSFLYER.equals(provider) || "all".equals(provider))
                 && !deepScan;
@@ -550,8 +570,23 @@ final class RootAttributionScanner {
                     command.append("; do rf \"$d/$r\"; done; ");
                 }
             }
-            if (Provider.SINGULAR.equals(provider) || Provider.APPSFLYER.equals(provider)
-                    || "all".equals(provider)) {
+            if (singularTargetQuick) {
+                String[] explicitSingularFiles = new String[]{
+                        "files/datastore/pref-singular-id.preferences_pb",
+                        "shared_prefs/pref-singular-id.xml",
+                        "no_backup/pref-singular-id.xml",
+                        "files/datastore/pref_persisted_asid.preferences_pb",
+                        "shared_prefs/pref_persisted_asid.xml",
+                        "shared_prefs/singular_install_id.xml",
+                        "shared_prefs/singular-pref-session.xml",
+                        "files/datastore/singular-pref-session.preferences_pb"
+                };
+                for (String relative : explicitSingularFiles) {
+                    command.append("rs \"$d/").append(relative).append("\"; ");
+                }
+            }
+            if ((Provider.SINGULAR.equals(provider) && !singularTargetQuick)
+                    || Provider.APPSFLYER.equals(provider) || "all".equals(provider)) {
                 command.append(singularQuick || appsFlyerQuick
                         ? "rs \"$d/shared_prefs/$p.v2.playerprefs.xml\"; "
                         : "rf \"$d/shared_prefs/$p.v2.playerprefs.xml\"; ")
@@ -559,25 +594,9 @@ final class RootAttributionScanner {
                         ? "rs \"$d/shared_prefs/UnityPlayer.xml\"; "
                         : "rf \"$d/shared_prefs/UnityPlayer.xml\"; ");
             }
-            if (appsFlyerQuick) {
-                command.append("for f in \"$d/databases/\"AF* \"$d/databases/\"af*; do ")
-                        .append("[ -f \"$f\" ] || continue; ")
-                        .append("printf 'RENZO_APPSFLYER_FILE\\t%s\\t%s\\n' \"$p\" \"$f\"; ")
-                        .append("rs \"$f\"; done; ");
-            }
             if (singularTargetQuick) {
-                // SharedPreferences are the fast/common Singular source. Read all XML files
-                // regardless of name; defer broad files/no_backup/database traversal to fallback.
-                command.append("for f in \"$d/shared_prefs/\"*.xml; do rs \"$f\"; done; ")
-                        .append("for f in \"$d/shared_prefs/\".*; do rs \"$f\"; done; ")
-                        .append("for f in \"$d/files/\"*singular* \"$d/files/\"*Singular* ")
-                        .append("\"$d/files/\"*sdid* \"$d/files/\"*SDID* ")
-                        .append("\"$d/files/.singular\" \"$d/files/.singular/\"* \"$d/files/.singular/\".* ")
-                        .append("\"$d/no_backup/\"*singular* \"$d/no_backup/\"*Singular* ")
-                        .append("\"$d/no_backup/\"*sdid* \"$d/no_backup/\"*SDID* ")
-                        .append("\"$d/no_backup/.singular\" \"$d/no_backup/.singular/\"* ")
-                        .append("\"$d/no_backup/.singular/\".*; do ")
-                        .append("rs \"$f\"; done; ");
+                // The exact eight Singular files above are the complete fast path.
+                // scanInternal alone decides whether a legacy fallback is needed.
             } else if (singularQuick) {
                 // Keep the existing lightweight prewarm path unchanged for the all-provider scan.
                 command.append("for f in ")
@@ -600,7 +619,41 @@ final class RootAttributionScanner {
                         .append("[ -f \"$f\" ] || continue; rs \"$f\"; done; ");
             }
             command.append("done; ");
-            if ((singularQuick || appsFlyerQuick || adjustQuick)
+
+            // Conservative first-open check: any existing app state file prevents this alert.
+            command.append("app_data_initialized=0; for b in ");
+            for (String base : appBases) {
+                if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
+            }
+            command.append("; do d=\"$b/$p\"; ")
+                    .append("for r in shared_prefs files no_backup databases cache code_cache; do ")
+                    .append("for f in \"$d/$r/\"* \"$d/$r/\".* ")
+                    .append("\"$d/$r/\"*/* \"$d/$r/\".*/*; do ")
+                    .append("[ -f \"$f\" ] && app_data_initialized=1; done; done; done; ");
+            if (externalAppDataRoots != null) {
+                List<String> probeExternalRoots = new ArrayList<>();
+                for (String externalRoot : externalAppDataRoots) {
+                    if (externalRoot != null && !externalRoot.trim().isEmpty()) {
+                        probeExternalRoots.add(trimTrailingSlash(externalRoot));
+                    }
+                }
+                if (!probeExternalRoots.isEmpty()) {
+                    command.append("for b in ");
+                    for (String externalRoot : probeExternalRoots) {
+                        command.append(shellQuote(externalRoot)).append(' ');
+                    }
+                    command.append("; do d=\"$b/$p\"; ")
+                            .append("for r in files cache; do ")
+                            .append("for f in \"$d/$r/\"* \"$d/$r/\".* ")
+                            .append("\"$d/$r/\"*/* \"$d/$r/\".*/*; do ")
+                            .append("[ -f \"$f\" ] && app_data_initialized=1; ")
+                            .append("done; done; done; ");
+                }
+            }
+            command.append("if [ \"$app_data_initialized\" -eq 0 ]; then ")
+                    .append("printf 'RENZO_APP_NOT_OPENED\\\\t%s\\\\n' \"$p\"; fi; ");
+
+            if (((singularQuick && !singularTargetQuick) || appsFlyerQuick || adjustQuick)
                     && externalAppDataRoots != null && !externalAppDataRoots.isEmpty()) {
                 List<String> quickExternalRoots = new ArrayList<>();
                 for (String externalRoot : externalAppDataRoots) {
@@ -786,7 +839,7 @@ final class RootAttributionScanner {
                                                              String alternateExternalDataRoot,
                                                              boolean enforceRoot) {
         List<String> packages = validPackages(packageNames);
-        if (!usesArrowsLightFirstFallback(packages)) {
+        if (!usesLightFirstSingularFallback(packages)) {
             return buildSingularFallbackPhaseCommandForPaths(packageNames, userDataRoot, dataRoot,
                     userDeRoot, externalDataRoot, alternateExternalDataRoot, enforceRoot, true, false);
         }
@@ -1009,17 +1062,18 @@ final class RootAttributionScanner {
         return !deepScan && Provider.APPSFLYER.equals(onlyProvider);
     }
 
-    static boolean usesArrowsLightFirstFallback(List<String> packageNames) {
-        List<String> selected = validPackages(packageNames);
-        return selected.size() == 1 && "com.ecffri.arrows".equals(selected.get(0));
+    static boolean usesLightFirstSingularFallback(List<String> packageNames) {
+        return validPackages(packageNames).size() == 1;
     }
 
     static List<String> packagesMissingSingularSdid(List<String> packageNames, Report report) {
         List<String> missing = new ArrayList<>();
         for (String pkg : validPackages(packageNames)) {
+            if (report != null && report.appNotOpenedPackages.contains(pkg)) continue;
             Map<String, String> records = report == null ? null : report.recordsByPackage.get(pkg);
             String record = records == null ? null : records.get(Provider.SINGULAR);
-            if (SelectionExport.singularSdid(record) == null) missing.add(pkg);
+            if (SelectionExport.singularSdid(record) == null
+                    && SelectionExport.singularInstallId(record) == null) missing.add(pkg);
         }
         return missing;
     }
@@ -1034,6 +1088,7 @@ final class RootAttributionScanner {
             return Collections.emptyList();
         }
         String pkg = selectedPackages.get(0);
+        if (primary.appNotOpenedPackages.contains(pkg)) return Collections.emptyList();
         Map<String, String> appRecords = primary.recordsByPackage.get(pkg);
         String record = appRecords == null ? null : appRecords.get(Provider.APPSFLYER);
         return SelectionExport.appsFlyerId(record) == null
@@ -1078,11 +1133,17 @@ final class RootAttributionScanner {
                 ? "ROOT OK • APPSFLYER FALLBACK READ " + recovered + " ID RECORDS"
                 : (primary.diagnostic == null || primary.diagnostic.isEmpty()
                 ? fallback.diagnostic : primary.diagnostic);
+        Set<String> appNotOpened = new LinkedHashSet<>(primary.appNotOpenedPackages);
+        appNotOpened.addAll(fallback.appNotOpenedPackages);
+        Set<String> providerStorage = new LinkedHashSet<>(primary.packagesWithProviderStorage);
+        providerStorage.addAll(fallback.packagesWithProviderStorage);
+        appNotOpened.removeAll(providerStorage);
         return new Report(primary.rootAvailable || fallback.rootAvailable,
                 providers, records, Math.max(primary.scannedPackages, fallback.scannedPackages),
                 diagnostic, primary.deviceGaid != null ? primary.deviceGaid : fallback.deviceGaid,
                 fallback.timedOut, primary.commandSucceeded && fallback.commandSucceeded,
-                fallback.trace.isEmpty() ? primary.trace : fallback.trace);
+                fallback.trace.isEmpty() ? primary.trace : fallback.trace,
+                appNotOpened, providerStorage);
     }
 
     static Report mergeSingularFallback(Report primary, Report fallback) {
@@ -1119,10 +1180,16 @@ final class RootAttributionScanner {
                 ? primary.diagnostic : fallback.diagnostic));
         boolean timedOut = fallback.timedOut || (primary.timedOut && recovered == 0);
         boolean commandSucceeded = primary.commandSucceeded || fallback.commandSucceeded;
+        Set<String> appNotOpened = new LinkedHashSet<>(primary.appNotOpenedPackages);
+        appNotOpened.addAll(fallback.appNotOpenedPackages);
+        Set<String> providerStorage = new LinkedHashSet<>(primary.packagesWithProviderStorage);
+        providerStorage.addAll(fallback.packagesWithProviderStorage);
+        appNotOpened.removeAll(providerStorage);
         return new Report(primary.rootAvailable || fallback.rootAvailable,
                 providers, records, Math.max(primary.scannedPackages, fallback.scannedPackages),
                 diagnostic, primary.deviceGaid != null ? primary.deviceGaid : fallback.deviceGaid,
-                timedOut, commandSucceeded, fallback.trace.isEmpty() ? primary.trace : fallback.trace);
+                timedOut, commandSucceeded, fallback.trace.isEmpty() ? primary.trace : fallback.trace,
+                appNotOpened, providerStorage);
     }
 
     private static List<String> validPackages(List<String> packages) {
@@ -1205,6 +1272,8 @@ final class RootAttributionScanner {
         Map<String, String> systemFiles = new LinkedHashMap<>();
         Map<String, Set<String>> singularFileNames = new LinkedHashMap<>();
         Set<String> scannedPackages = new LinkedHashSet<>();
+        Set<String> appNotOpenedCandidates = new LinkedHashSet<>();
+        Set<String> packagesWithProviderStorage = new LinkedHashSet<>();
         List<String> packages = validPackages(packageNames);
         boolean root = false;
         String diagnostic = "";
@@ -1240,6 +1309,14 @@ final class RootAttributionScanner {
             if (line.startsWith("RENZO_APP_DIR\t")) {
                 String[] fields = line.split("\\t", 2);
                 if (fields.length == 2 && PACKAGE_NAME.matcher(fields[1]).matches()) {
+                    scannedPackages.add(fields[1]);
+                }
+                continue;
+            }
+            if (line.startsWith("RENZO_APP_NOT_OPENED\t")) {
+                String[] fields = line.split("\\t", 2);
+                if (fields.length == 2 && PACKAGE_NAME.matcher(fields[1]).matches()) {
+                    appNotOpenedCandidates.add(fields[1]);
                     scannedPackages.add(fields[1]);
                 }
                 continue;
@@ -1302,6 +1379,11 @@ final class RootAttributionScanner {
                     hasAppsFlyerStorage = true;
                 }
                 if (normalized.endsWith("/shared_prefs/pref-singular-id.xml")
+                        || normalized.endsWith("/no_backup/pref-singular-id.xml")
+                        || normalized.endsWith("/files/datastore/pref-singular-id.preferences_pb")
+                        || normalized.endsWith("/files/datastore/pref_persisted_asid.preferences_pb")
+                        || normalized.endsWith("/shared_prefs/pref_persisted_asid.xml")
+                        || normalized.endsWith("/files/datastore/singular-pref-session.preferences_pb")
                         || normalized.endsWith("/shared_prefs/singular-pref-session.xml")
                         || normalized.endsWith("/shared_prefs/singular_install_id.xml")
                         || normalized.endsWith("/shared_prefs/singular_pref.xml")
@@ -1364,27 +1446,32 @@ final class RootAttributionScanner {
                 // an Install-ID key. Read this small, explicit key family during the same app scan.
                 // Only a non-zero UUID/32-hex value distinct from GAID is eligible for promotion.
                 String installKeyCandidate = singularFallback
-                        ? firstSingularValue(files, new String[]{"install_id", "singular_install_id",
-                                "singular-install-id", "singularInstallId", "installId", "siid",
-                                "first_install_id", "first_install", "first_install_time",
-                                "singular_first_install", "singular_first_install_id",
-                                "singular.install_id", "install_receipt_id",
-                                "attribution_install_id"}, deviceGaid, singularGaid)
-                        : firstSingularValue(files, new String[]{"install_id", "singular_install_id",
-                                "singular-install-id", "singularInstallId", "installId", "siid",
-                                "first_install_id"});
+                        ? firstSingularValue(files, new String[]{"persisted_asid", "install_id",
+                                "singular_install_id", "singular-install-id", "singularInstallId",
+                                "installId", "siid", "first_install_id", "first_install",
+                                "first_install_time", "singular_first_install",
+                                "singular_first_install_id", "singular.install_id",
+                                "install_receipt_id", "attribution_install_id"}, deviceGaid, singularGaid)
+                        : firstSingularValue(files, new String[]{"persisted_asid", "install_id",
+                                "singular_install_id", "singular-install-id", "singularInstallId",
+                                "installId", "siid", "first_install_id"});
                 if (sdid == null) {
                     sdid = promoteSingularInstallKeyToSdid(
                             files, installKeyCandidate, deviceGaid, singularGaid);
                 }
 
-                String installId = extractInstallId ? firstSingularValue(files,
-                        new String[]{"install_id", "singular_install_id", "singular-install-id",
-                                "singularInstallId", "installId", "siid", "first_install_id",
-                                "first_install", "first_install_time", "singular_first_install",
-                                "singular_first_install_id", "singular.install_id",
-                                "install_receipt_id", "attribution_install_id", "install_time", "i"})
-                        : null;
+                boolean hasExplicitInstallStore = hasExplicitSingularInstallStore(files);
+                String installId = firstSingularValue(files,
+                        new String[]{"persisted_asid"}, deviceGaid, singularGaid);
+                if (installId == null && (extractInstallId || hasExplicitInstallStore)) {
+                    installId = firstSingularValue(files,
+                            new String[]{"install_id", "singular_install_id", "singular-install-id",
+                                    "singularInstallId", "installId", "siid", "first_install_id",
+                                    "first_install", "first_install_time", "singular_first_install",
+                                    "singular_first_install_id", "singular.install_id",
+                                    "install_receipt_id", "attribution_install_id", "install_time", "i"},
+                            deviceGaid, singularGaid);
+                }
                 if (sdid == null) {
                     sdid = firstUuidFromExplicitSingularFile(files, deviceGaid, singularGaid,
                             singularFallback);
@@ -1408,10 +1495,16 @@ final class RootAttributionScanner {
             boolean activeSingular = activeRecords != null
                     && activeRecords.containsKey(Provider.SINGULAR);
             // An Adjust adapter must not lose to empty/leftover first-party preference files.
+            if (hasAppsFlyerStorage || hasSingularStorage || hasAdjustStorage) {
+                packagesWithProviderStorage.add(pkg);
+            }
             if (hasAdjustStorage && !activeAppsFlyer && !activeSingular) {
                 addProvider(providers, pkg, Provider.ADJUST);
             }
         }
+
+        Set<String> appNotOpenedPackages = new LinkedHashSet<>(appNotOpenedCandidates);
+        appNotOpenedPackages.removeAll(packagesWithProviderStorage);
 
         if (deepScan && Provider.SINGULAR.equals(requestedProvider)) {
             boolean foundSingular = providers.values().stream()
@@ -1461,7 +1554,8 @@ final class RootAttributionScanner {
             traceCandidateDecisions(packages, appFiles, records, deviceGaid, traceLogger);
         }
         return new Report(root, providers, records, scannedPackages.size(), diagnostic,
-                device, timedOut, commandSucceeded, traceLogger == null ? "" : traceLogger.build());
+                device, timedOut, commandSucceeded, traceLogger == null ? "" : traceLogger.build(),
+                appNotOpenedPackages, packagesWithProviderStorage);
     }
 
     static void traceCandidateDecisions(List<String> packages,
@@ -1691,6 +1785,11 @@ final class RootAttributionScanner {
     private static String decodeAppFilePayload(String path, byte[] bytes,
                                                boolean decodeSingularUtf16Le) {
         if (bytes == null) return "";
+        String lowerPath = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
+        if (lowerPath.endsWith(".preferences_pb")) {
+            String preferences = decodeDataStorePreferences(bytes);
+            if (preferences != null && !preferences.isEmpty()) return preferences;
+        }
         String rawUuid = decodeSingularUtf16Le ? findRawUuidNearSingularMarker(bytes) : null;
         String rawEvidence = rawUuid == null ? "" : "\nsingular_sdid=" + rawUuid;
         if (bytes.length >= 4 && bytes[0] == 0x41 && bytes[1] == 0x42
@@ -1706,12 +1805,137 @@ final class RootAttributionScanner {
         return (utf16Le.isEmpty() ? utf8 : utf8 + "\n" + utf16Le) + rawEvidence;
     }
 
+    /**
+     * Reads AndroidX PreferencesProto without adding a protobuf dependency to the APK.
+     * PreferenceMap.preferences is field 1; map entries contain key=1/value=2;
+     * Value.string is field 5 in the AndroidX PreferencesProto schema.
+     */
+    private static String decodeDataStorePreferences(byte[] bytes) {
+        if (bytes == null || bytes.length == 0 || bytes.length > 65536) return null;
+        StringBuilder output = new StringBuilder();
+        int[] cursor = new int[]{0};
+        while (cursor[0] < bytes.length) {
+            long tag = readProtoVarint(bytes, cursor, bytes.length);
+            if (tag <= 0) break;
+            int field = (int) (tag >>> 3);
+            int wire = (int) (tag & 7);
+            if (field <= 0) break;
+            if (wire == 2) {
+                long size = readProtoVarint(bytes, cursor, bytes.length);
+                if (size < 0 || size > bytes.length - cursor[0]) break;
+                int start = cursor[0];
+                int end = start + (int) size;
+                if (field == 1) appendDataStoreEntry(bytes, start, end, output);
+                cursor[0] = end;
+            } else if (!skipProtoValue(bytes, cursor, bytes.length, wire)) {
+                break;
+            }
+        }
+        return output.length() == 0 ? null : output.toString();
+    }
+
+    private static void appendDataStoreEntry(byte[] bytes, int start, int end,
+                                             StringBuilder output) {
+        int[] cursor = new int[]{start};
+        String key = null;
+        byte[] valueMessage = null;
+        while (cursor[0] < end) {
+            long tag = readProtoVarint(bytes, cursor, end);
+            if (tag <= 0) return;
+            int field = (int) (tag >>> 3);
+            int wire = (int) (tag & 7);
+            if (wire == 2) {
+                long size = readProtoVarint(bytes, cursor, end);
+                if (size < 0 || size > end - cursor[0]) return;
+                int valueStart = cursor[0];
+                int valueEnd = valueStart + (int) size;
+                if (field == 1) key = printableProtoString(bytes, valueStart, valueEnd);
+                else if (field == 2) valueMessage = java.util.Arrays.copyOfRange(
+                        bytes, valueStart, valueEnd);
+                cursor[0] = valueEnd;
+            } else if (!skipProtoValue(bytes, cursor, end, wire)) {
+                return;
+            }
+        }
+        if (key == null || key.isEmpty() || valueMessage == null) return;
+        String value = decodeDataStoreStringValue(valueMessage);
+        if (value == null || value.isEmpty()) return;
+        output.append(key).append('=').append(value).append('\n');
+    }
+
+    private static String decodeDataStoreStringValue(byte[] bytes) {
+        int[] cursor = new int[]{0};
+        while (cursor[0] < bytes.length) {
+            long tag = readProtoVarint(bytes, cursor, bytes.length);
+            if (tag <= 0) return null;
+            int field = (int) (tag >>> 3);
+            int wire = (int) (tag & 7);
+            if (wire == 2) {
+                long size = readProtoVarint(bytes, cursor, bytes.length);
+                if (size < 0 || size > bytes.length - cursor[0]) return null;
+                int valueStart = cursor[0];
+                int valueEnd = valueStart + (int) size;
+                if (field == 5) return printableProtoString(bytes, valueStart, valueEnd);
+                cursor[0] = valueEnd;
+            } else if (!skipProtoValue(bytes, cursor, bytes.length, wire)) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static String printableProtoString(byte[] bytes, int start, int end) {
+        if (start < 0 || end > bytes.length || end <= start) return null;
+        String value = new String(bytes, start, end - start, StandardCharsets.UTF_8);
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == 0 || (Character.isISOControl(c) && c != '\r'
+                    && c != '\n' && c != '\t')) return null;
+        }
+        return value.trim();
+    }
+
+    private static long readProtoVarint(byte[] bytes, int[] cursor, int limit) {
+        long value = 0L;
+        int shift = 0;
+        while (cursor[0] < limit && shift < 64) {
+            int next = bytes[cursor[0]++] & 0xff;
+            value |= (long) (next & 0x7f) << shift;
+            if ((next & 0x80) == 0) return value;
+            shift += 7;
+        }
+        return -1L;
+    }
+
+    private static boolean skipProtoValue(byte[] bytes, int[] cursor, int limit, int wire) {
+        switch (wire) {
+            case 0:
+                return readProtoVarint(bytes, cursor, limit) >= 0;
+            case 1:
+                if (limit - cursor[0] < 8) return false;
+                cursor[0] += 8;
+                return true;
+            case 2: {
+                long size = readProtoVarint(bytes, cursor, limit);
+                if (size < 0 || size > limit - cursor[0]) return false;
+                cursor[0] += (int) size;
+                return true;
+            }
+            case 5:
+                if (limit - cursor[0] < 4) return false;
+                cursor[0] += 4;
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /** Finds a 16-byte UUID immediately adjacent to an explicit Singular marker in a binary file. */
     private static String findRawUuidNearSingularMarker(byte[] bytes) {
         if (bytes == null || bytes.length < 20) return null;
         String[] markers = new String[]{
                 "singular_install_id", "singular_sdid", "singular-id",
-                "singular_id", "singular", "install_id", "install_receipt_id",
+                "singular_id", "persisted_asid", "singular", "install_id", "install_receipt_id",
                 "attribution_install_id", "sdid"
         };
         for (String marker : markers) {
@@ -2214,6 +2438,21 @@ final class RootAttributionScanner {
         return null;
     }
 
+    private static boolean hasExplicitSingularInstallStore(Map<String, String> files) {
+        if (files == null || files.isEmpty()) return false;
+        for (String path : files.keySet()) {
+            String normalized = normalizePath(path);
+            if (normalized.endsWith("/files/datastore/pref_persisted_asid.preferences_pb")
+                    || normalized.endsWith("/shared_prefs/pref_persisted_asid.xml")
+                    || normalized.endsWith("/shared_prefs/singular_install_id.xml")
+                    || normalized.endsWith("/shared_prefs/singular-pref-session.xml")
+                    || normalized.endsWith("/files/datastore/singular-pref-session.preferences_pb")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static String firstSingularValue(Map<String, String> files, String[] keys) {
         for (String key : keys) {
             for (Map.Entry<String, String> entry : files.entrySet()) {
@@ -2353,6 +2592,7 @@ final class RootAttributionScanner {
     private static boolean isSingularInstallIdKey(String key) {
         if (key == null) return false;
         switch (key.toLowerCase(java.util.Locale.ROOT)) {
+            case "persisted_asid":
             case "install_id":
             case "singular_install_id":
             case "singular-install-id":
@@ -2506,7 +2746,8 @@ final class RootAttributionScanner {
         return lower.contains("singular") || lower.contains("sdid")
                 || lower.contains("singular_id") || lower.contains("singular-id")
                 || lower.contains("singular_device_id") || lower.contains("singulardeviceid")
-                || lower.contains("singular_sdid") || lower.contains("singular.sdid");
+                || lower.contains("singular_sdid") || lower.contains("singular.sdid")
+                || lower.contains("persisted_asid");
     }
 
     private static boolean isSingularSearchSource(String path, String content) {
@@ -2530,7 +2771,8 @@ final class RootAttributionScanner {
                 || lower.contains("singular_id") || lower.contains("singular-id");
         return singularContext && (lower.contains("__install__")
                 || lower.contains("session_start") || lower.contains("install_id")
-                || lower.contains("singular_install_id") || lowerPath.contains("singular"));
+                || lower.contains("singular_install_id") || lower.contains("persisted_asid")
+                || lowerPath.contains("singular") || lowerPath.contains("persisted_asid"));
     }
 
     private static boolean looksSingularPayload(String path, String content) {

@@ -6,6 +6,7 @@ final class ScanStatus {
     static final String SCANNING = "SCANNING...";
     static final String COMPLETED = "✓ VERIFIED | RENZORETO";
     static final String FAILED = "FAILED • TRY AGAIN";
+    static final String APP_NOT_OPENED = "OPEN GAME FIRST • NOT INITIALIZED";
 
     private ScanStatus() {}
 
