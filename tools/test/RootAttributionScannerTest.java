@@ -1684,7 +1684,7 @@ public final class RootAttributionScannerTest {
             write(new File(prefs, "appsflyer-data.xml"),
                     "<map><string name=\"AF_INSTALLATION\">" + appsFlyerId
                             + "</string></map>");
-            write(new File(prefs, "secondary-session.xml"),
+            write(new File(prefs, "webview-session-prefs.xml"),
                     "<map><string name=\"user_agent\">" + userAgent + "</string></map>");
             write(new File(system, "settings_ssaid.xml"),
                     "<settings>\n"
