@@ -274,7 +274,7 @@ public final class RootAttributionScannerTest {
                         Collections.singletonList(selected)),
                 "a single selected Singular app uses the fast light-first fallback");
         check(RootAttributionScanner.usesLightFirstSingularFallback(
-                        Collections.singletonList("com.example.other-singular")),
+                        Collections.singletonList("com.example.othersingular")),
                 "the light-first fallback applies to other Singular apps without package names");
         check(!RootAttributionScanner.usesLightFirstSingularFallback(
                         Arrays.asList(selected, other)),
