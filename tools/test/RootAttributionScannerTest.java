@@ -200,6 +200,10 @@ public final class RootAttributionScannerTest {
                     "Arrows light stage must filter oversized files and Unity/media extensions");
             check(!command.contains("sqlite3 -readonly") && !command.contains("$d/databases"),
                     "the light stage must not traverse app databases");
+            check(command.contains("grep -aoEi") && command.contains("fastf(){")
+                            && command.contains("*.abx") && command.contains("FILE_TEXT_BEGIN")
+                            && command.contains("exit 23") && !command.contains("dd if="),
+                    "Arrows light pass must grep small text, short-circuit at first hit, and reserve Base64 for ABX");
             RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", command}, 6000L);
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
