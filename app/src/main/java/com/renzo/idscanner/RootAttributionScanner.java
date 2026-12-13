@@ -707,6 +707,7 @@ final class RootAttributionScanner {
                             .append(DEEP_FILE_LIMIT_BYTES).append("c 2>/dev/null | ")
                             .append("while IFS= read -r f; do ed \"$f\"; done; fi; done; ");
             }
+            }
         }
 
         if (!systemFiles.isEmpty()) {
