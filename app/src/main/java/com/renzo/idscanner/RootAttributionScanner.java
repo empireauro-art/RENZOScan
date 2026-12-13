@@ -2592,26 +2592,6 @@ final class RootAttributionScanner {
         return null;
     }
 
-    private static String firstAppsFlyerValue(Map<String, String> files, String[] keys,
-                                              ValueCheck validator) {
-        if (files == null || keys == null) return null;
-        for (String key : keys) {
-            String lowerKey = key == null ? "" : key.toLowerCase(java.util.Locale.ROOT);
-            boolean explicitAfKey = "af_installation".equals(lowerKey)
-                    || "appsflyer_id".equals(lowerKey) || "af_uid".equals(lowerKey)
-                    || "appsflyerid".equals(lowerKey) || "af_id".equals(lowerKey);
-            for (Map.Entry<String, String> entry : files.entrySet()) {
-                String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
-                boolean afPath = path.contains("appsflyer")
-                        || path.endsWith("/af_installation") || path.contains("/databases/af");
-                if (!afPath && !explicitAfKey) continue;
-                String candidate = extractValue(removeNulCharacters(entry.getValue()), key);
-                if (validator.isValid(candidate)) return candidate.trim();
-            }
-        }
-        return null;
-    }
-
     private static String firstFileEnding(Map<String, String> files, String suffix) {
         for (Map.Entry<String, String> entry : files.entrySet()) {
             if (normalizePath(entry.getKey()).endsWith(suffix)) return entry.getValue();
