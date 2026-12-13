@@ -45,7 +45,6 @@ final class RootAttributionScanner {
     private static final long SCAN_TIMEOUT_MS = 3000L;
     private static final long DEEP_SCAN_TIMEOUT_MS = 45000L;
     private static final long SINGULAR_FALLBACK_SCAN_TIMEOUT_MS = 25000L;
-    private static final long ARROWS_LIGHT_SCAN_TIMEOUT_MS = 2500L;
     private static final long INSTALL_ID_SCAN_TIMEOUT_MS = 60000L;
     private static final long DEEP_FILE_LIMIT_BYTES = 4L * 1024L * 1024L;
     private static final long SINGULAR_FALLBACK_FILE_LIMIT_BYTES = 4L * 1024L * 1024L;
@@ -250,7 +249,7 @@ final class RootAttributionScanner {
                     long fallbackStartedNanos = System.nanoTime();
                     String lightCommand = buildSingularFallbackLightCommand(missingSdid);
                     RootShellExecutor.Result lightResult = executeRootCommand(
-                            lightCommand, scriptDirectory, ARROWS_LIGHT_SCAN_TIMEOUT_MS);
+                            lightCommand, scriptDirectory, SINGULAR_FALLBACK_SCAN_TIMEOUT_MS);
                     if (trace != null) trace.command("ARROWS SINGULAR FALLBACK • LIGHT STORAGE",
                             lightCommand, lightResult);
                     Report lightFallback = trace == null
@@ -265,7 +264,8 @@ final class RootAttributionScanner {
                     List<String> stillMissing = packagesMissingSingularSdid(missingSdid, lightFallback);
                     // Phase two restores the comprehensive legacy search when the cheap pass misses.
                     // Large Unity payloads, binary/encoded files, and databases remain available.
-                    if (!stillMissing.isEmpty() && lightFallback.rootAvailable) {
+                    if (!stillMissing.isEmpty() && lightFallback.rootAvailable
+                            && lightFallback.commandSucceeded && !lightFallback.timedOut) {
                         long elapsedMs = Math.max(0L,
                                 (System.nanoTime() - fallbackStartedNanos) / 1_000_000L);
                         long remainingMs = SINGULAR_FALLBACK_SCAN_TIMEOUT_MS - elapsedMs;
@@ -461,53 +461,283 @@ final class RootAttributionScanner {
             command.append("if [ \"$(id -u 2>/dev/null)\" != 0 ]; then ")
                     .append("printf 'RENZO_ROOT_DENIED\\n'; exit 77; fi; ");
         }
-        command.append("printf '").append(ROOT_MARKER).append("\\n'; ");
-        boolean lightFastPass = includeLightFiles && !includeDatabases;
-        if (lightFastPass) {
-            command.append("fastf(){ f=\"$1\"; [ -r \"$f\" ] || return 1; ")
-                    .append("n=$(wc -c < \"$f\" 2>/dev/null); ")
-                    .append("[ -n \"$n\" ] && [ \"$n\" -le 65536 ] 2>/dev/null || return 1; ")
-                    .append("case \"$f\" in *.abx|*.ABX) ")
-                    .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                    .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
-                    .append("printf '\\n").append(FILE_END).append("\\n'; return 0 ;; esac; ")
-                    .append("hit=$(tr -d '\\000' < \"$f\" 2>/dev/null | ")
-                    .append("grep -aoEi '.{0,80}(sdid|singular|install_id|install_receipt_id|attribution_install_id|siid|device_id|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}).{0,100}' 2>/dev/null | head -n 8); ")
-                    .append("[ -n \"$hit\" ] || return 1; ")
-                    .append("printf '\\n").append(FILE_TEXT_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                    .append("printf '%s\\n' \"$hit\"; ")
-                    .append("printf '\\n").append(FILE_END).append("\\n'; return 0; }; ");
-        } else {
-            command.append("rf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
+        command.append("printf '").append(ROOT_MARKER).append("\\n'; ")
+                .append("rf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
+                .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
+                .append("printf '\\n").append(FILE_END).append("\\n'; }\n");
+
+        boolean singularQuick = (Provider.SINGULAR.equals(provider) || "all".equals(provider))
+                && !deepScan;
+        boolean singularTargetQuick = Provider.SINGULAR.equals(provider) && !deepScan;
+
+        boolean appsFlyerQuick = (Provider.APPSFLYER.equals(provider) || "all".equals(provider))
+                && !deepScan;
+        if (singularTargetQuick) {
+            command.append("rs(){ f=\"$1\"; [ -f \"$f\" ] || return; ")
                     .append("n=$(wc -c < \"$f\" 2>/dev/null); ")
                     .append("[ -n \"$n\" ] && [ \"$n\" -le 65536 ] 2>/dev/null || return; ")
-                    .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                    .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
-                    .append("printf '\\n").append(FILE_END).append("\\n'; }; ")
-                    .append("tf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
-                    .append("printf '\\n").append(FILE_TEXT_BEGIN).append("\\t%s\\n' \"$f\"; ")
-                    .append("(tr -d '\\000' < \"$f\" 2>/dev/null | ")
-                    .append("grep -aoEi '.{0,80}(sdid|singular|install_id|install_receipt_id|attribution_install_id|siid|device_id|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}).{0,100}' 2>/dev/null | ")
-                    .append("head -c 16384); ")
-                    .append("printf '\\n").append(FILE_END).append("\\n'; }; ")
-                    .append("bf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
-                    .append("grep -aobEi 'singular|sdid|install_id|install_receipt_id|attribution_install_id|siid|device_id' \"$f\" 2>/dev/null | head -n 8 | ")
-                    .append("while IFS=: read -r off match; do [ -n \"$off\" ] || continue; ")
-                    .append("start=$((off > 32 ? off - 32 : 0)); ")
-                    .append("printf '\\n").append(FILE_HEX_BEGIN).append("\\t%s#raw_%s\\n' \"$f\" \"$off\"; ")
-                    .append("dd if=\"$f\" bs=1 skip=\"$start\" count=256 2>/dev/null | ")
-                    .append("od -An -v -tx1 2>/dev/null | tr -d ' \\r\\n'; ")
-                    .append("printf '\\n").append(FILE_END).append("\\n'; done; }; ");
+                    .append("rf \"$f\"; }; ");
         }
-        if (lightFastPass) {
+
+        if (appsFlyerQuick) {
+            command.append("ua(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
+                    .append("for f in \"$root/\"*appsflyer* \"$root/\"*AppsFlyer* ")
+                    .append("\"$root/\"*webview* \"$root/\"*WebView* ")
+                    .append("\"$root/\"*browser* \"$root/\"*Browser* ")
+                    .append("\"$root/\"*prefs* \"$root/\"*Prefs*; do ")
+                    .append("[ -f \"$f\" ] || continue; ")
+                    .append("case \"$f\" in *google_app_measurement*|*facebook*|*firebase*|*applovin*) continue ;; esac; ")
+                    .append("n=$(wc -c < \"$f\" 2>/dev/null); ")
+                    .append("[ -n \"$n\" ] && [ \"$n\" -lt 32768 ] 2>/dev/null || continue; ")
+                    .append("grep -qaiF 'Mozilla/5.0' \"$f\" 2>/dev/null && rf \"$f\"; done; }\n");
+        }
+
+        if (!packages.isEmpty() && !appBases.isEmpty()
+                && (!relativeFiles.isEmpty() || singularTargetQuick)) {
+            command.append("for p in ");
+            for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
+            command.append("; do for b in ");
+            for (String base : appBases) {
+                if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
+            }
+            command.append("; do d=\"$b/$p\"; [ -d \"$d\" ] || continue; ")
+                    .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; ");
+            if (!relativeFiles.isEmpty()) {
+                command.append("for r in ");
+                for (String relative : relativeFiles) command.append(shellQuote(relative)).append(' ');
+                command.append("; do rf \"$d/$r\"; done; ");
+            }
+            if (Provider.SINGULAR.equals(provider) || "all".equals(provider)) {
+                command.append("rf \"$d/shared_prefs/$p.v2.playerprefs.xml\"; ");
+            }
+            if (singularTargetQuick) {
+                // SharedPreferences are the fast/common Singular source. Read all XML files
+                // regardless of name; defer broad files/no_backup/database traversal to fallback.
+                command.append("for f in \"$d/shared_prefs/\"*.xml; do rs \"$f\"; done; ")
+                        .append("for f in \"$d/shared_prefs/\".*; do rs \"$f\"; done; ")
+                        .append("for f in \"$d/files/\"*singular* \"$d/files/\"*Singular* ")
+                        .append("\"$d/files/\"*sdid* \"$d/files/\"*SDID* ")
+                        .append("\"$d/files/.singular\" \"$d/files/.singular/\"* \"$d/files/.singular/\".* ")
+                        .append("\"$d/no_backup/\"*singular* \"$d/no_backup/\"*Singular* ")
+                        .append("\"$d/no_backup/\"*sdid* \"$d/no_backup/\"*SDID* ")
+                        .append("\"$d/no_backup/.singular\" \"$d/no_backup/.singular/\"* ")
+                        .append("\"$d/no_backup/.singular/\".*; do ")
+                        .append("rs \"$f\"; done; ");
+            } else if (singularQuick) {
+                // Keep the existing lightweight prewarm path unchanged for the all-provider scan.
+                command.append("for f in ")
+                        .append("\"$d/shared_prefs/\"*singular* ")
+                        .append("\"$d/shared_prefs/\"*Singular* ")
+                        .append("\"$d/shared_prefs/\"*UnityPlayer* ")
+                        .append("\"$d/shared_prefs/\"*unityplayer* ")
+                        .append("\"$d/shared_prefs/\"*sdid* ")
+                        .append("\"$d/shared_prefs/\"*SDID* ")
+                        .append("\"$d/files/\"*singular* ")
+                        .append("\"$d/files/\"*Singular* ")
+                        .append("\"$d/files/\"*sdid* ")
+                        .append("\"$d/files/\"*SDID* ")
+                        .append("\"$d/no_backup/\"*singular* ")
+                        .append("\"$d/no_backup/\"*Singular* ")
+                        .append("\"$d/no_backup/\"*UnityPlayer* ")
+                        .append("\"$d/no_backup/\"*unityplayer* ")
+                        .append("\"$d/no_backup/\"*sdid* ")
+                        .append("\"$d/no_backup/\"*SDID*; do ")
+                        .append("[ -f \"$f\" ] || continue; rf \"$f\"; done; ");
+            }
+            command.append("done; ");
+            if (singularQuick && externalAppDataRoots != null
+                    && !externalAppDataRoots.isEmpty()) {
+                List<String> quickExternalRoots = new ArrayList<>();
+                for (String externalRoot : externalAppDataRoots) {
+                    if (externalRoot != null && !externalRoot.trim().isEmpty()) {
+                        String normalized = trimTrailingSlash(externalRoot);
+                        if (!normalized.isEmpty()) quickExternalRoots.add(normalized);
+                    }
+                }
+                if (!quickExternalRoots.isEmpty()) {
+                    command.append("for b in ");
+                    for (String externalRoot : quickExternalRoots) {
+                        command.append(shellQuote(externalRoot)).append(' ');
+                    }
+                    command.append("; do d=\"$b/$p/files\"; ");
+                    command.append("for f in \"$d/\"*singular* \"$d/\"*Singular* ")
+                            .append("\"$d/\"*sdid* \"$d/\"*SDID* ")
+                            .append("\"$d/.singular\" \"$d/.singular/\"* \"$d/.singular/\".*; do ")
+                            .append("rs \"$f\"; done; done; ");
+                }
+            }
+            command.append("done; ");
+        }
+
+        LinkedHashSet<String> systemFiles = new LinkedHashSet<>();
+        String gmsRoot = trimTrailingSlash(gmsDataRoot);
+        if (!gmsRoot.isEmpty()) systemFiles.add(gmsRoot + "/shared_prefs/adid_settings.xml");
+        systemFiles.add("/data/user/0/com.google.android.gms/shared_prefs/adid_settings.xml");
+
+        if (deepScan && !packages.isEmpty()) {
+            command.append("ed(){ f=\"$1\"; case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
+                    .append("if command -v sqlite3 >/dev/null 2>&1; then x=$(sqlite3 -readonly \"$f\" .dump 2>/dev/null); ")
+                    .append("if [ -n \"$x\" ]; then printf '\\n").append(FILE_BEGIN)
+                    .append("\\t%s\\n' \"$f\"; printf '%s\\n' \"$x\"; ")
+                    .append("printf '\\n").append(FILE_END).append("\\n'; return; fi; fi ;; esac; rf \"$f\"; }\n");
+            LinkedHashSet<String> deepBases = new LinkedHashSet<>(appBases);
+            if (externalAppDataRoots != null) {
+                for (String externalRoot : externalAppDataRoots) {
+                    if (externalRoot != null && !externalRoot.trim().isEmpty()) {
+                        deepBases.add(trimTrailingSlash(externalRoot));
+                    }
+                }
+            }
+            if (!deepBases.isEmpty()) {
+                command.append("for p in ");
+                for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
+                command.append("; do for b in ");
+                for (String base : deepBases) {
+                    if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
+                }
+                command.append("; do d=\"$b/$p\"; [ -d \"$d\" ] || continue; ")
+                        .append("find \"$d/shared_prefs\" \"$d/files\" \"$d/no_backup\" ")
+                        .append("\"$d/databases\" \"$d/cache\" -type f -size -")
+                        .append(DEEP_FILE_LIMIT_BYTES).append("c 2>/dev/null | ")
+                        .append("while IFS= read -r f; do ed \"$f\"; done; done; done; ");
+            }
+        }
+
+        if (!systemFiles.isEmpty()) {
+            command.append("for f in ");
+            for (String systemPath : systemFiles) command.append(shellQuote(systemPath)).append(' ');
+            command.append("; do [ -r \"$f\" ] || continue; ")
+                    .append("printf '\\n").append(FILE_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                    .append("cat \"$f\" 2>/dev/null; printf '\\n").append(FILE_END).append("\\n'; done; ");
+        }
+        // Send complete settings_ssaid.xml files to Java; Android 12+ stores them as ABX.
+        // A text grep cannot match package attributes inside the ABX wire format.
+        if (!Provider.SINGULAR.equals(provider) && !packages.isEmpty()) {
+            String ssaidPath = trimTrailingSlash(ssaidFile);
+            if (!ssaidPath.isEmpty()) {
+                String usersRoot = ssaidUsersRoot(ssaidPath);
+                command.append("for f in ");
+                if (!usersRoot.isEmpty()) {
+                    command.append(shellQuote(usersRoot)).append("/*/settings_ssaid.xml ");
+                } else {
+                    command.append(shellQuote(ssaidPath)).append(' ');
+                }
+                command.append("; do [ -r \"$f\" ] || continue; rf \"$f\"; done; ");
+            }
+        }
+        // Fixed ID/GAID/SSAID files have already been read above. Search only candidate
+        // small preference files for User-Agent after those direct reads have completed.
+        if (appsFlyerQuick && !packages.isEmpty() && !appBases.isEmpty()) {
+            command.append("for p in ");
+            for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
+            command.append("; do for b in ");
+            for (String base : appBases) {
+                if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
+            }
+            command.append("; do ua \"$b/$p/shared_prefs\"; done; done; ");
+        }
+        command.append("exit 0");
+        return command.toString();
+    }
+
+    /** Runs only after the fixed-file Singular quick scan failed to return an SDID. */
+    private static String buildSingularFallbackCommand(List<String> packageNames) {
+        return buildSingularFallbackCommandForPaths(packageNames,
+                "/data/user/0", "/data/data", "/data/user_de/0",
+                "/sdcard/Android/data", "/storage/emulated/0/Android/data", true);
+    }
+
+    private static String buildSingularFallbackLightCommand(List<String> packageNames) {
+        return buildSingularFallbackLightCommandForPaths(packageNames,
+                "/data/user/0", "/data/data", "/data/user_de/0",
+                "/sdcard/Android/data", "/storage/emulated/0/Android/data", true);
+    }
+
+    private static String buildSingularFallbackDatabaseCommand(List<String> packageNames) {
+        return buildSingularFallbackDatabaseCommandForPaths(packageNames,
+                "/data/user/0", "/data/data", "/data/user_de/0",
+                "/sdcard/Android/data", "/storage/emulated/0/Android/data", true);
+    }
+
+    /** Compatibility builder: returns both phases for deterministic command tests. */
+    static String buildSingularFallbackCommandForPaths(List<String> packageNames,
+                                                        String userDataRoot,
+                                                        String dataRoot,
+                                                        String userDeRoot,
+                                                        String externalDataRoot,
+                                                        String alternateExternalDataRoot,
+                                                        boolean enforceRoot) {
+        return buildSingularFallbackPhaseCommandForPaths(packageNames, userDataRoot, dataRoot,
+                userDeRoot, externalDataRoot, alternateExternalDataRoot, enforceRoot, true, true);
+    }
+
+    /** Light first pass: shared_prefs, .singular, files, and no_backup only. */
+    static String buildSingularFallbackLightCommandForPaths(List<String> packageNames,
+                                                             String userDataRoot,
+                                                             String dataRoot,
+                                                             String userDeRoot,
+                                                             String externalDataRoot,
+                                                             String alternateExternalDataRoot,
+                                                             boolean enforceRoot) {
+        return buildSingularFallbackPhaseCommandForPaths(packageNames, userDataRoot, dataRoot,
+                userDeRoot, externalDataRoot, alternateExternalDataRoot, enforceRoot, true, false);
+    }
+
+    /** Expensive database pass; called only when the light pass has no valid SDID. */
+    static String buildSingularFallbackDatabaseCommandForPaths(List<String> packageNames,
+                                                                 String userDataRoot,
+                                                                 String dataRoot,
+                                                                 String userDeRoot,
+                                                                 String externalDataRoot,
+                                                                 String alternateExternalDataRoot,
+                                                                 boolean enforceRoot) {
+        return buildSingularFallbackPhaseCommandForPaths(packageNames, userDataRoot, dataRoot,
+                userDeRoot, externalDataRoot, alternateExternalDataRoot, enforceRoot, false, true);
+    }
+
+    private static String buildSingularFallbackPhaseCommandForPaths(
+            List<String> packageNames, String userDataRoot, String dataRoot, String userDeRoot,
+            String externalDataRoot, String alternateExternalDataRoot, boolean enforceRoot,
+            boolean includeLightFiles, boolean includeDatabases) {
+        List<String> packages = validPackages(packageNames);
+        StringBuilder command = new StringBuilder(2200);
+        if (enforceRoot) {
+            command.append("if [ \"$(id -u 2>/dev/null)\" != 0 ]; then ")
+                    .append("printf 'RENZO_ROOT_DENIED\\n'; exit 77; fi; ");
+        }
+        command.append("printf '").append(ROOT_MARKER).append("\\n'; ")
+                .append("rf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
+                .append("n=$(wc -c < \"$f\" 2>/dev/null); ")
+                .append("[ -n \"$n\" ] && [ \"$n\" -le 65536 ] 2>/dev/null || return; ")
+                .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
+                .append("printf '\\n").append(FILE_END).append("\\n'; }; ")
+                .append("tf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
+                .append("printf '\\n").append(FILE_TEXT_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                .append("(tr -d '\\000' < \"$f\" 2>/dev/null | ")
+                .append("grep -aoEi '.{0,80}(sdid|singular|install_id|install_receipt_id|attribution_install_id|siid|device_id|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}).{0,100}' 2>/dev/null | ")
+                .append("head -c 16384); ")
+                .append("printf '\\n").append(FILE_END).append("\\n'; }; ")
+                .append("bf(){ f=\"$1\"; [ -r \"$f\" ] || return; ")
+                .append("grep -aobEi 'singular|sdid|install_id|install_receipt_id|attribution_install_id|siid|device_id' \"$f\" 2>/dev/null | head -n 8 | ")
+                .append("while IFS=: read -r off match; do [ -n \"$off\" ] || continue; ")
+                .append("start=$((off > 32 ? off - 32 : 0)); ")
+                .append("printf '\\n").append(FILE_HEX_BEGIN).append("\\t%s#raw_%s\\n' \"$f\" \"$off\"; ")
+                .append("dd if=\"$f\" bs=1 skip=\"$start\" count=256 2>/dev/null | ")
+                .append("od -An -v -tx1 2>/dev/null | tr -d ' \\r\\n'; ")
+                .append("printf '\\n").append(FILE_END).append("\\n'; done; }; ");
+        if (includeLightFiles && !includeDatabases) {
             command.append("quick(){ f=\"$1\"; lower=$(printf '%s' \"$f\" | tr '[:upper:]' '[:lower:]'); ")
                     .append("case \"$lower\" in *.ogg|*.mp3|*.wav|*.png|*.jpg|*.jpeg|*.webp|*.bundle|*.asset|*.ress|*.obb|*.so|*.apk|*.jar) return 1 ;; esac; return 0; }; ")
-                    .append("sf(){ root=\"$1\"; [ -d \"$root\" ] || return 1; ")
+                    .append("sf(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
                     .append("find \"$root\" -maxdepth 4 -type f -size -65537c 2>/dev/null | while IFS= read -r f; do ")
-                    .append("quick \"$f\" || continue; fastf \"$f\" && exit 23; done; [ \"$?\" -eq 23 ]; }; ")
-                    .append("ff(){ root=\"$1\"; [ -d \"$root\" ] || return 1; ")
+                    .append("quick \"$f\" || continue; rf \"$f\"; done; }; ")
+                    .append("ff(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
                     .append("find \"$root\" -maxdepth 4 -type f -size -65537c 2>/dev/null | while IFS= read -r f; do ")
-                    .append("quick \"$f\" || continue; fastf \"$f\" && exit 23; done; [ \"$?\" -eq 23 ]; }; ");
+                    .append("quick \"$f\" || continue; ")
+                    .append("case \"$f\" in */.*|*/.*/*|*singular*|*sdid*|*install*|*playerprefs*|*UnityPlayer*) rf \"$f\" ;; ")
+                    .append("*) tf \"$f\"; bf \"$f\" ;; esac; done; }; ");
         } else {
             command.append("sf(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
                     .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
@@ -537,7 +767,13 @@ final class RootAttributionScanner {
                     .append("printf '\\n").append(FILE_END).append("\\n'; continue; fi; fi ;; esac; ")
                     .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi; done; }; ");
         }
-        if (!lightFastPass) {
+        if (includeLightFiles && !includeDatabases) {
+            command.append("lf(){ root=\"$1\"; base=\"$2\"; [ -d \"$root\" ] || return; ")
+                    .append("find \"$root\" -maxdepth 4 -type f -size -65537c 2>/dev/null | ")
+                    .append("while IFS= read -r f; do quick \"$f\" || continue; ")
+                    .append("rel=$(printf '%s' \"$f\" | sed \"s#^$base/##\"); ")
+                    .append("printf 'RENZO_SINGULAR_FILE\\t%s\\t%s\\n' \"$p\" \"$rel\"; done; }; ");
+        } else {
             command.append("lf(){ root=\"$1\"; base=\"$2\"; [ -d \"$root\" ] || return; ")
                     .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | head -n 40 | ")
                     .append("while IFS= read -r f; do rel=$(printf '%s' \"$f\" | sed \"s#^$base/##\"); ")
@@ -549,23 +785,10 @@ final class RootAttributionScanner {
             command.append("sf \"$d/shared_prefs\"; lf \"$d/shared_prefs\" \"$d\"; ")
                     .append("ff \"$d/.singular\"; lf \"$d/.singular\" \"$d\"; ")
                     .append("ff \"$d/files\"; lf \"$d/files\" \"$d\"; ")
-                    .append("sf \"$d/no_backup\"; lf \"$d/no_backup\" \"$d\";         command.append("scanapp(){ d=\"$1\"; [ -d \"$d\" ] || return 1; ")
-                .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; ");
-        if (lightFastPass) {
-            command.append("sf \"$d/shared_prefs\" && return 0; ")
-                    .append("ff \"$d/.singular\" && return 0; ")
-                    .append("ff \"$d/files\" && return 0; ")
-                    .append("sf \"$d/no_backup\" && return 0; return 1; ");
-        } else {
-            if (includeLightFiles) {
-                command.append("sf \"$d/shared_prefs\"; lf \"$d/shared_prefs\" \"$d\"; ")
-                        .append("ff \"$d/.singular\"; lf \"$d/.singular\" \"$d\"; ")
-                        .append("ff \"$d/files\"; lf \"$d/files\" \"$d\"; ")
-                        .append("sf \"$d/no_backup\"; lf \"$d/no_backup\" \"$d\"; ");
-            }
-            if (includeDatabases) {
-                command.append("df \"$d/databases\"; lf \"$d/databases\" \"$d\"; ");
-            }
+                    .append("sf \"$d/no_backup\"; lf \"$d/no_backup\" \"$d\"; ");
+        }
+        if (includeDatabases) {
+            command.append("df \"$d/databases\"; lf \"$d/databases\" \"$d\"; ");
         }
         command.append("}; ");
         for (String pkg : packages) {
@@ -573,28 +796,23 @@ final class RootAttributionScanner {
             for (String base : distinctAppDataRoots(userDataRoot, dataRoot, userDeRoot)) {
                 String trimmed = trimTrailingSlash(base);
                 if (!trimmed.isEmpty()) {
-                    if (lightFastPass) {
-                        command.append("if scanapp ").append(shellQuote(trimmed + "/" + pkg))
-                                .append("; then exit 0; fi; ");
-                    } else {
-                        command.append("scanapp ").append(shellQuote(trimmed + "/" + pkg)).append("; ");
-                    }
+                    command.append("scanapp ").append(shellQuote(trimmed + "/" + pkg)).append("; ");
                 }
-                       for (String base : new String[]{externalDataRoot, alternateExternalDataRoot}) {
+            }
+            command.append("real_d=$(dumpsys package \"$p\" 2>/dev/null | ")
+                    .append("grep -m1 'dataDir=' | cut -d= -f2 | tr -d '\\r'); ")
+                    .append("case \"$real_d\" in */\"$p\") scanapp \"$real_d\" ;; esac; ");
+            for (String base : new String[]{externalDataRoot, alternateExternalDataRoot}) {
                 String trimmed = trimTrailingSlash(base);
                 if (trimmed.isEmpty()) continue;
                 command.append("ext=").append(shellQuote(trimmed + "/" + pkg)).append("; ");
-                if (lightFastPass) {
-                    command.append("if scanapp \\\"$ext\\\"; then exit 0; fi; ");
-                } else {
-                    if (includeLightFiles) {
-                        command.append("sf \\\"$ext/shared_prefs\\\"; lf \\\"$ext/shared_prefs\\\" \\\"$ext\\\"; ")
-                                .append("ff \\\"$ext/.singular\\\"; lf \\\"$ext/.singular\\\" \\\"$ext\\\"; ")
-                                .append("ff \\\"$ext/files\\\"; lf \\\"$ext/files\\\" \\\"$ext\\\"; ")
-                                .append("sf \\\"$ext/no_backup\\\"; lf \\\"$ext/no_backup\\\" \\\"$ext\\\"; ");
-                    }
+                if (includeLightFiles) {
+                    command.append("sf \"$ext/shared_prefs\"; lf \"$ext/shared_prefs\" \"$ext\"; ")
+                            .append("ff \"$ext/.singular\"; lf \"$ext/.singular\" \"$ext\"; ")
+                            .append("ff \"$ext/files\"; lf \"$ext/files\" \"$ext\"; ")
+                            .append("sf \"$ext/no_backup\"; lf \"$ext/no_backup\" \"$ext\"; ");
                 }
-                if (includeDatabases) command.append("df \\\"$ext/databases\\\"; lf \\\"$ext/databases\\\" \\\"$ext\\\"; ");
+                if (includeDatabases) command.append("df \"$ext/databases\"; lf \"$ext/databases\" \"$ext\"; ");
             }
         }
         command.append("exit 0");
