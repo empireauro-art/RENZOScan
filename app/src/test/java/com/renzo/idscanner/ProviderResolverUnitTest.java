@@ -16,9 +16,9 @@ public final class ProviderResolverUnitTest {
     private static final String GAID = "55062214-6f9f-47ca-8740-222d6a6e12bb";
 
     @Test
-    public void adjustOnlyDexIsRestoredWhileMixedFirstPartyDexOrderIsUntouched() {
-        assertEquals(Provider.SINGULAR, ProviderResolver.preferred(
-                "com.example.singular",
+    public void adjustOnlyDexIsRestoredWhileMixedFirstPartyDexProbesAppsFlyerFirst() {
+        assertEquals(Provider.APPSFLYER, ProviderResolver.preferred(
+                "com.example.mixedfirstparty",
                 Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER, Provider.ADJUST),
                 Collections.emptyList(), Collections.emptyMap(), null));
         assertEquals(Provider.APPSFLYER, ProviderResolver.preferred(
@@ -36,6 +36,23 @@ public final class ProviderResolverUnitTest {
                 "com.example.mixedadjustsingular",
                 Arrays.asList(Provider.ADJUST, Provider.SINGULAR),
                 Collections.emptyList(), Collections.emptyMap(), null));
+    }
+
+    @Test
+    public void coinMasterUsesRealAppsFlyerIdUnlessSingularHasExportableSdid() {
+        List<String> mixedDex = Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER);
+        Map<String, String> records = new LinkedHashMap<>();
+        records.put(Provider.APPSFLYER,
+                "1796949126029-1637629618168457246|cached-aid-12345678|app-aid-12345678|Mozilla/5.0");
+        records.put(Provider.SINGULAR,
+                "|not-a-promotable-install-id|55062214-6f9f-47ca-8740-222d6a6e12bb");
+
+        assertEquals(Provider.APPSFLYER, ProviderResolver.preferred(
+                "com.moonactive.coinmaster", mixedDex, Collections.emptyList(), records, null));
+
+        records.put(Provider.SINGULAR, "|a0b62465-023e-4499-8c87-b67e070508d8|");
+        assertEquals(Provider.SINGULAR, ProviderResolver.preferred(
+                "com.moonactive.coinmaster", mixedDex, Collections.emptyList(), records, null));
     }
 
     @Test

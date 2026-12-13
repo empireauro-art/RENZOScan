@@ -38,7 +38,8 @@ final class ProviderResolver {
     }
 
     /**
-     * The original clean DEX order remains the generic fallback (Singular/AppsFlyer).
+     * Mixed AppsFlyer + Singular DEX is AppsFlyer-first until real disk IDs resolve it.
+     * Otherwise, clean DEX order remains the generic first-party fallback.
      * Adjust is never promoted from DEX alone: for ordinary packages it needs real
      * root-discovered Adjust files and no extracted first-party Singular/AppsFlyer ID.
      * The explicit PlaySimple package family remains Adjust-first regardless of stale cache.
