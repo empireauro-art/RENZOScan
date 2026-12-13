@@ -161,6 +161,14 @@ final class ProviderResolver {
         return false;
     }
 
+    static boolean shouldRunAppsFlyerFallback(String requestedProvider, boolean manuallyChosen,
+                                                String resolvedPrimary, String appsFlyerRecord,
+                                                String deviceGaid) {
+        if (hasUsableIdentifier(Provider.APPSFLYER, appsFlyerRecord, deviceGaid)) return false;
+        if (manuallyChosen) return Provider.APPSFLYER.equals(requestedProvider);
+        return Provider.APPSFLYER.equals(resolvedPrimary);
+    }
+
     /** Only the selected Singular primary is allowed to enter deep Singular fallback. */
     static boolean shouldRunSingularFallback(String requestedProvider, String resolvedPrimary) {
         if (Provider.SINGULAR.equals(requestedProvider)) return true;

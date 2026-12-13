@@ -16,6 +16,7 @@ public final class ProviderResolverTest {
         mixedFirstPartyDexKeepsItsHighestRankedSdkDuringPrewarm();
         singularOnlyAndAdjustOnlyAppsKeepTheirOriginalClassification();
         singularFallbackRunsOnlyForTheSingularPrimary();
+        appsFlyerFallbackRunsOnlyForTheResolvedOrManuallySelectedProvider();
         adjustDiskEvidenceWinsOnlyWhenFirstPartyIdsAreAbsent();
         realIdentifiersRemainAvailableWithoutChangingTheDexPrimary();
         System.out.println("ProviderResolverTest: OK");
@@ -72,6 +73,27 @@ public final class ProviderResolverTest {
                 "AppsFlyer selection must not start a secondary Singular fallback");
         check(!ProviderResolver.shouldRunSingularFallback(null, Provider.APPSFLYER),
                 "an AppsFlyer primary must never enter Singular fallback");
+    }
+
+    private static void appsFlyerFallbackRunsOnlyForTheResolvedOrManuallySelectedProvider() {
+        check(ProviderResolver.shouldRunAppsFlyerFallback(
+                        null, false, Provider.APPSFLYER, null, GAID),
+                "automatic AppsFlyer primary gets deep rescue only when its ID is absent");
+        check(ProviderResolver.shouldRunAppsFlyerFallback(
+                        Provider.APPSFLYER, true, Provider.ADJUST, null, GAID),
+                "manual AppsFlyer selection can explicitly request its deep rescue");
+        check(!ProviderResolver.shouldRunAppsFlyerFallback(
+                        null, false, Provider.ADJUST, null, GAID),
+                "automatic Adjust primary must not trigger AppsFlyer deep scanning");
+        check(!ProviderResolver.shouldRunAppsFlyerFallback(
+                        null, false, Provider.SINGULAR, null, GAID),
+                "automatic Singular primary must not trigger AppsFlyer deep scanning");
+        check(!ProviderResolver.shouldRunAppsFlyerFallback(
+                        Provider.APPSFLYER, true, Provider.APPSFLYER, AF_RECORD, GAID),
+                "a usable AppsFlyer ID skips deep scanning even when manually selected");
+        check(!ProviderResolver.shouldRunAppsFlyerFallback(
+                        Provider.ADJUST, true, Provider.APPSFLYER, null, GAID),
+                "manual Adjust selection must not trigger AppsFlyer rescue");
     }
 
     private static void adjustDiskEvidenceWinsOnlyWhenFirstPartyIdsAreAbsent() {

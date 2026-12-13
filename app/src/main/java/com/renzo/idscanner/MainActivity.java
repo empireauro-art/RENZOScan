@@ -2203,12 +2203,20 @@ public class MainActivity extends Activity {
                     rootAttempted = true;
                     Item scanTarget = new Item();
                     scanTarget.pkg = pkg;
-                    boolean singularOnly = Provider.SINGULAR.equals(providerForRead)
-                            && (detected.contains(Provider.SINGULAR) || rootProviders.contains(Provider.SINGULAR))
-                            && !detected.contains(Provider.APPSFLYER) && !detected.contains(Provider.ADJUST)
-                            && !rootProviders.contains(Provider.APPSFLYER) && !rootProviders.contains(Provider.ADJUST)
+                    boolean manualOtherProviderSelection = requestedProviderManuallyChosen
+                            && Provider.isSupported(requestedProvider)
+                            && !Provider.SINGULAR.equals(requestedProvider);
+                    boolean singularDexPrimary = !detected.isEmpty()
+                            && Provider.SINGULAR.equals(detected.get(0))
                             && !ProviderResolver.isPlaySimplePackage(pkg);
-                    extractionProvider = manualSingularSelection || singularOnly
+                    boolean singularOnly = Provider.SINGULAR.equals(providerForRead)
+                            && (singularDexPrimary
+                            || (rootProviders.contains(Provider.SINGULAR)
+                            && !rootProviders.contains(Provider.APPSFLYER)
+                            && !rootProviders.contains(Provider.ADJUST))
+                            && !ProviderResolver.isPlaySimplePackage(pkg));
+                    extractionProvider = manualSingularSelection
+                            || (!manualOtherProviderSelection && singularOnly)
                             ? Provider.SINGULAR : "all";
                     rootSucceeded = runRootExtraction(Collections.singletonList(scanTarget),
                             Collections.singletonList(pkg), extractionProvider, false);
@@ -2228,9 +2236,26 @@ public class MainActivity extends Activity {
             if (rootVerified && !Provider.SINGULAR.equals(extractionProvider)) {
                 List<String> singularRootProviders = store.getRootProviders(pkg);
                 Map<String, String> refreshed = store.getForPackage(pkg);
-                String singularRecord = refreshed.get(Provider.SINGULAR);
                 String primary = ProviderResolver.preferred(pkg, detected,
                         singularRootProviders, refreshed, gaidValue);
+                boolean selectedAppsFlyer = ProviderResolver.shouldRunAppsFlyerFallback(
+                        requestedProvider, requestedProviderManuallyChosen, primary,
+                        refreshed.get(Provider.APPSFLYER), gaidValue);
+                if (selectedAppsFlyer) {
+                    rootAttempted = true;
+                    Item appsFlyerTarget = new Item();
+                    appsFlyerTarget.pkg = pkg;
+                    appsFlyerTarget.label = item.label;
+                    appsFlyerTarget.detectedProviders = new ArrayList<>(detected);
+                    boolean fallbackOk = runRootExtraction(Collections.singletonList(appsFlyerTarget),
+                            Collections.singletonList(pkg), Provider.APPSFLYER, false);
+                    rootSucceeded = fallbackOk || rootSucceeded;
+                    singularRootProviders = store.getRootProviders(pkg);
+                    refreshed = store.getForPackage(pkg);
+                    primary = ProviderResolver.preferred(pkg, detected,
+                            singularRootProviders, refreshed, gaidValue);
+                }
+                String singularRecord = refreshed.get(Provider.SINGULAR);
                 boolean selectedSingular = ProviderResolver.shouldRunSingularFallback(
                         requestedProvider, primary);
                 if (selectedSingular && !ProviderResolver.hasUsableIdentifier(

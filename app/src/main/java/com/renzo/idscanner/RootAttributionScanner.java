@@ -239,8 +239,7 @@ final class RootAttributionScanner {
                 packageNames, onlyProvider, deepScan, false)
                 : parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
                 packageNames, onlyProvider, deepScan, false, false, trace);
-        if (!deepScan && primary.rootAvailable
-                && (Provider.APPSFLYER.equals(onlyProvider) || "all".equals(onlyProvider))) {
+        if (shouldRunAppsFlyerFallback(onlyProvider, deepScan) && primary.rootAvailable) {
             List<String> missingAppsFlyerIds = appsFlyerFallbackTargets(packageNames, primary);
             if (!missingAppsFlyerIds.isEmpty()) {
                 if (trace != null) {
@@ -657,7 +656,7 @@ final class RootAttributionScanner {
                     command.append("for f in \"$d/databases/\"AF* \"$d/databases/\"af*; do ")
                             .append("[ -f \"$f\" ] || continue; ")
                             .append("printf 'RENZO_APPSFLYER_FILE\\t%s\\t%s\\n' \"$p\" \"$f\"; ")
-                            .append("rs \"$f\"; done; ua \"$d/shared_prefs\"; ");
+                            .append("rs \"$f\"; done; ua \"$d/shared_prefs\"; ua \"$d/files\"; ");
                 }
                 command.append("fi; ");
             }
@@ -741,7 +740,7 @@ final class RootAttributionScanner {
             for (String base : appBases) {
                 if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
             }
-            command.append("; do ua \"$b/$p/shared_prefs\"; done; done; ");
+            command.append("; do ua \"$b/$p/shared_prefs\"; ua \"$b/$p/files\"; done; done; ");
         }
         command.append("exit 0");
         return command.toString();
@@ -955,7 +954,8 @@ final class RootAttributionScanner {
             command.append("sf \"$d/shared_prefs\"; lf \"$d/shared_prefs\" \"$d\"; ")
                     .append("ff \"$d/.singular\"; lf \"$d/.singular\" \"$d\"; ")
                     .append("ff \"$d/files\"; lf \"$d/files\" \"$d\"; ")
-                    .append("sf \"$d/no_backup\"; lf \"$d/no_backup\" \"$d\"; ");
+                    .append("sf \"$d/no_backup\"; lf \"$d/no_backup\" \"$d\"; ")
+                    .append("ff \"$d/cache\"; lf \"$d/cache\" \"$d\"; ");
         }
         if (includeDatabases) {
             command.append("df \"$d/databases\"; lf \"$d/databases\" \"$d\"; ");
@@ -980,7 +980,8 @@ final class RootAttributionScanner {
                     command.append("sf \"$ext/shared_prefs\"; lf \"$ext/shared_prefs\" \"$ext\"; ")
                             .append("ff \"$ext/.singular\"; lf \"$ext/.singular\" \"$ext\"; ")
                             .append("ff \"$ext/files\"; lf \"$ext/files\" \"$ext\"; ")
-                            .append("sf \"$ext/no_backup\"; lf \"$ext/no_backup\" \"$ext\"; ");
+                            .append("sf \"$ext/no_backup\"; lf \"$ext/no_backup\" \"$ext\"; ")
+                            .append("ff \"$ext/cache\"; lf \"$ext/cache\" \"$ext\"; ");
                 }
                 if (includeDatabases) command.append("df \"$ext/databases\"; lf \"$ext/databases\" \"$ext\"; ");
             }
@@ -1002,6 +1003,10 @@ final class RootAttributionScanner {
         String deviceEncrypted = trimTrailingSlash(userDeRoot);
         if (!deviceEncrypted.isEmpty()) roots.add(deviceEncrypted);
         return new ArrayList<>(roots);
+    }
+
+    static boolean shouldRunAppsFlyerFallback(String onlyProvider, boolean deepScan) {
+        return !deepScan && Provider.APPSFLYER.equals(onlyProvider);
     }
 
     static boolean usesArrowsLightFirstFallback(List<String> packageNames) {

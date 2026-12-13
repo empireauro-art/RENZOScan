@@ -19,6 +19,7 @@ public final class RootAttributionScannerTest {
         testArrowsLightFilterKeepsFullRescueForLargeState();
         testGeneratedShellCommandsPassSyntaxCheck();
         testProviderSpecificStoreCoverage();
+        testAppsFlyerFallbackIsRestrictedToExplicitSelection();
         testAppsFlyerStoragePathsAreTrackedForFallback();
         testQuickSingularReadDoesNotExtractInstallId();
         testQuickSingularReadsOnlyTargetedFiles();
@@ -2159,7 +2160,8 @@ public final class RootAttributionScannerTest {
                         && appsFlyer.contains("settings_ssaid.xml")
                         && appsFlyer.contains("32768") && appsFlyer.contains("dataDir=")
                         && appsFlyer.contains("RENZO_APPSFLYER_FILE")
-                        && appsFlyer.contains("-lt 65536"),
+                        && appsFlyer.contains("-lt 65536")
+                        && appsFlyer.contains("ua \"$d/files\""),
                 "AppsFlyer quick scan must cover AF storage, databases, SSAID, UA and fixed dataDir paths");
         assertShellSyntax("AppsFlyer quick", appsFlyer);
 
@@ -2197,6 +2199,7 @@ public final class RootAttributionScannerTest {
                         && singularDeep.contains("/fixture/sdcard/Android/data")
                         && singularDeep.contains("/fixture/storage/emulated/0/Android/data")
                         && singularDeep.contains("databases") && singularDeep.contains("no_backup")
+                        && singularDeep.contains("\"$d/cache\"")
                         && singularDeep.contains("events sessions attributes")
                         && singularDeep.contains("SELECT * FROM singular_events LIMIT 50;"),
                 "Singular rescue must include DE/external/dataDir plus SQLite event tables");
@@ -2210,6 +2213,17 @@ public final class RootAttributionScannerTest {
                         && appsFlyerDeep.contains("/fixture/sdcard/Android/data"),
                 "AppsFlyer deep fallback must include dataDir/external/database paths");
         assertShellSyntax("AppsFlyer deep", appsFlyerDeep);
+    }
+
+    private static void testAppsFlyerFallbackIsRestrictedToExplicitSelection() {
+        check(RootAttributionScanner.shouldRunAppsFlyerFallback(Provider.APPSFLYER, false),
+                "a selected AppsFlyer fast scan may enter its deep fallback");
+        check(!RootAttributionScanner.shouldRunAppsFlyerFallback("all", false),
+                "the all-provider background prewarm must remain fast and skip AppsFlyer deep traversal");
+        check(!RootAttributionScanner.shouldRunAppsFlyerFallback(Provider.SINGULAR, false),
+                "a Singular fast scan must not start AppsFlyer deep traversal");
+        check(!RootAttributionScanner.shouldRunAppsFlyerFallback(Provider.APPSFLYER, true),
+                "a deep AppsFlyer scan must not recursively start the fallback again");
     }
 
     private static void testAppsFlyerStoragePathsAreTrackedForFallback() throws Exception {
