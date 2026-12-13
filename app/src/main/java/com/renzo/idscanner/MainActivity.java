@@ -2128,12 +2128,10 @@ public class MainActivity extends Activity {
                     scanTarget.pkg = packageName;
                     List<String> packagesToRead = Collections.singletonList(packageName);
                     // A missing cache is filled by the fixed-path fast read, not recursive traversal.
-                    // Automatic classification must inspect all private-data providers.
-                    // This is required to discover Adjust files only after first-party
-                    // AppsFlyer/Singular extraction has been attempted.
-                    // Explicit manual provider choices keep their targeted read behavior.
-                    String extractionProvider = selectedProviderManuallyChosen
-                            && Provider.isSupported(providerForRead) ? providerForRead : "all";
+                    // Always inspect all private-data providers in this selection pass.
+                    // The selected/manual SDK remains selected in the UI, but the complete
+                    // disk result is needed to classify Adjust only after first-party IDs fail.
+                    String extractionProvider = "all";
                     rootScanSucceeded = runRootExtraction(
                             Collections.singletonList(scanTarget), packagesToRead,
                             extractionProvider, false);
