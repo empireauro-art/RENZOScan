@@ -23,19 +23,29 @@ final class ProviderSignatureDetector {
     static {
         Map<String, String[]> markers = new LinkedHashMap<>();
         markers.put(Provider.APPSFLYER, new String[]{
-                "Lcom/appsflyer/",
                 "Lcom/appsflyer/AppsFlyerLib;",
-                "Lcom/appsflyer/internal/"
+                "Lcom/appsflyer/AppsFlyerConversionListener;",
+                "Lcom/appsflyer/AppsFlyerTrackingRequestListener;",
+                "Lcom/appsflyer/DeepLinkListener;",
+                "Lcom/appsflyer/DeepLink;",
+                "Lcom/appsflyer/DeepLinkResult;",
+                "Lcom/appsflyer/share/ShareInviteHelper;"
         });
         markers.put(Provider.ADJUST, new String[]{
-                "Lcom/adjust/sdk/",
                 "Lcom/adjust/sdk/Adjust;",
-                "Lcom/adjust/sdk/AdjustConfig;"
+                "Lcom/adjust/sdk/AdjustConfig;",
+                "Lcom/adjust/sdk/AdjustEvent;",
+                "Lcom/adjust/sdk/AdjustAttribution;",
+                "Lcom/adjust/sdk/OnAttributionChangedListener;",
+                "Lcom/adjust/sdk/AdjustSessionSuccess;",
+                "Lcom/adjust/sdk/AdjustSessionFailure;"
         });
         markers.put(Provider.SINGULAR, new String[]{
-                "Lcom/singular/sdk/",
                 "Lcom/singular/sdk/Singular;",
-                "Lcom/singular/sdk/SingularConfig;"
+                "Lcom/singular/sdk/SingularConfig;",
+                "Lcom/singular/sdk/SingularLinkHandler;",
+                "Lcom/singular/sdk/SingularEvent;",
+                "Lcom/singular/sdk/SingularLinkParams;"
         });
         SIGNATURES = Collections.unmodifiableMap(markers);
 
@@ -108,11 +118,10 @@ final class ProviderSignatureDetector {
     private static int signatureWeight(String signature) {
         if (signature.endsWith("AppsFlyerLib;")
                 || signature.endsWith("Adjust;")
-                || signature.endsWith("Singular;")) return 6;
+                || signature.endsWith("Singular;")) return 12;
         if (signature.endsWith("AdjustConfig;")
-                || signature.endsWith("SingularConfig;")) return 4;
-        if (signature.contains("/internal/")) return 2;
-        return 1;
+                || signature.endsWith("SingularConfig;")) return 7;
+        return 3;
     }
 
     private static int primaryTieBreak(String provider) {

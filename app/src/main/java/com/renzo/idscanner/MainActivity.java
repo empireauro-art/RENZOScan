@@ -65,7 +65,7 @@ public class MainActivity extends Activity {
     private static final String STATE_PREFS = "renzo_state";
     private static final String ROOT_VERIFIED = "root_verified";
     private static final String INTRO_SHOWN = "team_cashauro_intro_shown";
-    private static final String SDK_CACHE_PREFIX = "sdk_scan::";
+    private static final String SDK_CACHE_PREFIX = "sdk_scan_v2::";
 
     private static final class Item {
         String label;
