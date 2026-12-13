@@ -2149,6 +2149,33 @@ public class MainActivity extends Activity {
                 persistDebugLogSnapshot(lastDebugLog);
             }
 
+            // The all-provider fast pass does not enter RootAttributionScanner's
+            // package-scoped Singular fallback. Re-run Singular only when this app
+            // is known to use it and no SDID/promotable Install ID was recovered.
+            if (rootWasVerified) {
+                List<String> singularRootProviders = store.getRootProviders(packageName);
+                Map<String, String> refreshedRecords = store.getForPackage(packageName);
+                String singularRecord = refreshedRecords.get(Provider.SINGULAR);
+                String detectedPrimary = ProviderResolver.preferred(
+                        packageName, detected, singularRootProviders, refreshedRecords, gaidValue);
+                boolean singularKnown = Provider.SINGULAR.equals(providerForRootScan)
+                        || Provider.SINGULAR.equals(detectedPrimary)
+                        || detected.contains(Provider.SINGULAR)
+                        || singularRootProviders.contains(Provider.SINGULAR);
+                if (singularKnown && !hasExtractedIdentifier(Provider.SINGULAR, singularRecord)) {
+                    rootScanAttempted = true;
+                    Item singularTarget = new Item();
+                    singularTarget.pkg = packageName;
+                    singularTarget.label = item.label;
+                    singularTarget.detectedProviders = new ArrayList<>(detected);
+                    boolean singularFallbackSucceeded = runRootExtraction(
+                            Collections.singletonList(singularTarget),
+                            Collections.singletonList(packageName),
+                            Provider.SINGULAR, false);
+                    rootScanSucceeded = singularFallbackSucceeded || rootScanSucceeded;
+                }
+            }
+
             if (rootScanSucceeded && !lastRootDiagnostic.contains("TIME LIMIT")) {
                 for (String provider : new String[]{
                         Provider.APPSFLYER, Provider.SINGULAR}) {
