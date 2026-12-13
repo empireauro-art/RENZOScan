@@ -262,27 +262,27 @@ final class RootAttributionScanner {
 
                     Report fallback = lightFallback;
                     List<String> stillMissing = packagesMissingSingularSdid(missingSdid, lightFallback);
-                    // Arrows reads SQLite only when Java validates that light folders
-                    // contain neither an SDID nor an Install ID eligible for promotion.
+                    // Phase two restores the comprehensive legacy search when the cheap pass misses.
+                    // Large Unity payloads, binary/encoded files, and databases remain available.
                     if (!stillMissing.isEmpty() && lightFallback.rootAvailable
                             && lightFallback.commandSucceeded && !lightFallback.timedOut) {
                         long elapsedMs = Math.max(0L,
                                 (System.nanoTime() - fallbackStartedNanos) / 1_000_000L);
                         long remainingMs = SINGULAR_FALLBACK_SCAN_TIMEOUT_MS - elapsedMs;
                         if (remainingMs > 0L) {
-                            String databaseCommand = buildSingularFallbackDatabaseCommand(stillMissing);
-                            RootShellExecutor.Result databaseResult = executeRootCommand(
-                                    databaseCommand, scriptDirectory, remainingMs);
-                            if (trace != null) trace.command("ARROWS SINGULAR FALLBACK • DATABASES",
-                                    databaseCommand, databaseResult);
-                            Report databaseFallback = trace == null
-                                    ? parseOutput(databaseResult.stdout, databaseResult.stderr,
-                                    databaseResult.exitCode, databaseResult.timedOut,
+                            String rescueCommand = buildSingularFallbackCommand(stillMissing);
+                            RootShellExecutor.Result rescueResult = executeRootCommand(
+                                    rescueCommand, scriptDirectory, remainingMs);
+                            if (trace != null) trace.command("ARROWS SINGULAR FALLBACK • COMPLETE STORAGE RESCUE",
+                                    rescueCommand, rescueResult);
+                            Report rescueFallback = trace == null
+                                    ? parseOutput(rescueResult.stdout, rescueResult.stderr,
+                                    rescueResult.exitCode, rescueResult.timedOut,
                                     stillMissing, Provider.SINGULAR, false, false, true)
-                                    : parseOutput(databaseResult.stdout, databaseResult.stderr,
-                                    databaseResult.exitCode, databaseResult.timedOut,
+                                    : parseOutput(rescueResult.stdout, rescueResult.stderr,
+                                    rescueResult.exitCode, rescueResult.timedOut,
                                     stillMissing, Provider.SINGULAR, false, false, true, trace);
-                            fallback = mergeSingularFallback(lightFallback, databaseFallback);
+                            fallback = mergeSingularFallback(lightFallback, rescueFallback);
                         }
                     }
                     primary = mergeSingularFallback(primary, fallback);
@@ -689,7 +689,7 @@ final class RootAttributionScanner {
             String externalDataRoot, String alternateExternalDataRoot, boolean enforceRoot,
             boolean includeLightFiles, boolean includeDatabases) {
         List<String> packages = validPackages(packageNames);
-        StringBuilder command = new StringBuilder(1800);
+        StringBuilder command = new StringBuilder(2200);
         if (enforceRoot) {
             command.append("if [ \"$(id -u 2>/dev/null)\" != 0 ]; then ")
                     .append("printf 'RENZO_ROOT_DENIED\\n'; exit 77; fi; ");
@@ -714,22 +714,35 @@ final class RootAttributionScanner {
                 .append("printf '\\n").append(FILE_HEX_BEGIN).append("\\t%s#raw_%s\\n' \"$f\" \"$off\"; ")
                 .append("dd if=\"$f\" bs=1 skip=\"$start\" count=256 2>/dev/null | ")
                 .append("od -An -v -tx1 2>/dev/null | tr -d ' \\r\\n'; ")
-                .append("printf '\\n").append(FILE_END).append("\\n'; done; }; ")
-                .append("sf(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
-                .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
-                .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; fi; done; }; ")
-                .append("ff(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
-                .append("case \"$f\" in */.*|*/.*/*|*singular*|*sdid*|*install*|*playerprefs*|*UnityPlayer*|*.xml|*.json|*.txt|*.conf|*.properties|*.db*|*.sqlite*) ")
-                .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
-                .append("if [ \"$n\" -le 65536 ] 2>/dev/null && ")
-                .append("case \"$f\" in */.*|*/.*/*|*singular*|*sdid*|*install*|*playerprefs*|*UnityPlayer*) true ;; *) false ;; esac; ")
-                .append("then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi ;; esac; done; ")
-                .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
-                .append("case \"$f\" in */.*|*/.*/*|*singular*|*sdid*|*install*|*playerprefs*|*UnityPlayer*|*.xml|*.json|*.txt|*.conf|*.properties|*.db*|*.sqlite*) continue ;; esac; ")
-                .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
-                .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi; done; }; ");
+                .append("printf '\\n").append(FILE_END).append("\\n'; done; }; ");
+        if (includeLightFiles && !includeDatabases) {
+            command.append("quick(){ f=\"$1\"; lower=$(printf '%s' \"$f\" | tr '[:upper:]' '[:lower:]'); ")
+                    .append("case \"$lower\" in *.ogg|*.mp3|*.wav|*.png|*.jpg|*.jpeg|*.webp|*.bundle|*.asset|*.ress|*.obb|*.so|*.apk|*.jar) return 1 ;; esac; return 0; }; ")
+                    .append("sf(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
+                    .append("find \"$root\" -maxdepth 4 -type f -size -65537c 2>/dev/null | while IFS= read -r f; do ")
+                    .append("quick \"$f\" || continue; rf \"$f\"; done; }; ")
+                    .append("ff(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
+                    .append("find \"$root\" -maxdepth 4 -type f -size -65537c 2>/dev/null | while IFS= read -r f; do ")
+                    .append("quick \"$f\" || continue; ")
+                    .append("case \"$f\" in */.*|*/.*/*|*singular*|*sdid*|*install*|*playerprefs*|*UnityPlayer*) rf \"$f\" ;; ")
+                    .append("*) tf \"$f\"; bf \"$f\" ;; esac; done; }; ");
+        } else {
+            command.append("sf(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
+                    .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
+                    .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
+                    .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; fi; done; }; ")
+                    .append("ff(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
+                    .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
+                    .append("case \"$f\" in */.*|*/.*/*|*singular*|*sdid*|*install*|*playerprefs*|*UnityPlayer*|*.xml|*.json|*.txt|*.conf|*.properties|*.db*|*.sqlite*) ")
+                    .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
+                    .append("if [ \"$n\" -le 65536 ] 2>/dev/null && ")
+                    .append("case \"$f\" in */.*|*/.*/*|*singular*|*sdid*|*install*|*playerprefs*|*UnityPlayer*) true ;; *) false ;; esac; ")
+                    .append("then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi ;; esac; done; ")
+                    .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
+                    .append("case \"$f\" in */.*|*/.*/*|*singular*|*sdid*|*install*|*playerprefs*|*UnityPlayer*|*.xml|*.json|*.txt|*.conf|*.properties|*.db*|*.sqlite*) continue ;; esac; ")
+                    .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
+                    .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi; done; }; ");
+        }
         if (includeDatabases) {
             command.append("df(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
                     .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
@@ -742,11 +755,18 @@ final class RootAttributionScanner {
                     .append("printf '\\n").append(FILE_END).append("\\n'; continue; fi; fi ;; esac; ")
                     .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi; done; }; ");
         }
-        command.append("lf(){ root=\"$1\"; base=\"$2\"; [ -d \"$root\" ] || return; ")
-                .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | head -n 40 | ")
-                .append("while IFS= read -r f; do rel=$(printf '%s' \"$f\" | sed \"s#^$base/##\"); ")
-                .append("printf 'RENZO_SINGULAR_FILE\\t%s\\t%s\\n' \"$p\" \"$rel\"; ")
-                .append("done; }; ");
+        if (includeLightFiles && !includeDatabases) {
+            command.append("lf(){ root=\"$1\"; base=\"$2\"; [ -d \"$root\" ] || return; ")
+                    .append("find \"$root\" -maxdepth 4 -type f -size -65537c 2>/dev/null | ")
+                    .append("while IFS= read -r f; do quick \"$f\" || continue; ")
+                    .append("rel=$(printf '%s' \"$f\" | sed \"s#^$base/##\"); ")
+                    .append("printf 'RENZO_SINGULAR_FILE\\t%s\\t%s\\n' \"$p\" \"$rel\"; done; }; ");
+        } else {
+            command.append("lf(){ root=\"$1\"; base=\"$2\"; [ -d \"$root\" ] || return; ")
+                    .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | head -n 40 | ")
+                    .append("while IFS= read -r f; do rel=$(printf '%s' \"$f\" | sed \"s#^$base/##\"); ")
+                    .append("printf 'RENZO_SINGULAR_FILE\\t%s\\t%s\\n' \"$p\" \"$rel\"; done; }; ");
+        }
         command.append("scanapp(){ d=\"$1\"; [ -d \"$d\" ] || return; ")
                 .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; ");
         if (includeLightFiles) {
@@ -759,33 +779,28 @@ final class RootAttributionScanner {
             command.append("df \"$d/databases\"; lf \"$d/databases\" \"$d\"; ");
         }
         command.append("}; ");
-
         for (String pkg : packages) {
             command.append("p=").append(shellQuote(pkg)).append("; ");
             for (String base : distinctAppDataRoots(userDataRoot, dataRoot, userDeRoot)) {
                 String trimmed = trimTrailingSlash(base);
-                if (trimmed.isEmpty()) continue;
-                command.append("scanapp ")
-                        .append(shellQuote(trimmed + "/" + pkg)).append("; ");
+                if (!trimmed.isEmpty()) {
+                    command.append("scanapp ").append(shellQuote(trimmed + "/" + pkg)).append("; ");
+                }
             }
-            // Resolve Android's authoritative package data directory only in fallback.
             command.append("real_d=$(dumpsys package \"$p\" 2>/dev/null | ")
                     .append("grep -m1 'dataDir=' | cut -d= -f2 | tr -d '\\r'); ")
                     .append("case \"$real_d\" in */\"$p\") scanapp \"$real_d\" ;; esac; ");
             for (String base : new String[]{externalDataRoot, alternateExternalDataRoot}) {
                 String trimmed = trimTrailingSlash(base);
                 if (trimmed.isEmpty()) continue;
-                command.append("ext=")
-                        .append(shellQuote(trimmed + "/" + pkg)).append("; ");
+                command.append("ext=").append(shellQuote(trimmed + "/" + pkg)).append("; ");
                 if (includeLightFiles) {
                     command.append("sf \"$ext/shared_prefs\"; lf \"$ext/shared_prefs\" \"$ext\"; ")
                             .append("ff \"$ext/.singular\"; lf \"$ext/.singular\" \"$ext\"; ")
                             .append("ff \"$ext/files\"; lf \"$ext/files\" \"$ext\"; ")
                             .append("sf \"$ext/no_backup\"; lf \"$ext/no_backup\" \"$ext\"; ");
                 }
-                if (includeDatabases) {
-                    command.append("df \"$ext/databases\"; lf \"$ext/databases\" \"$ext\"; ");
-                }
+                if (includeDatabases) command.append("df \"$ext/databases\"; lf \"$ext/databases\" \"$ext\"; ");
             }
         }
         command.append("exit 0");

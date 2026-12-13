@@ -62,6 +62,8 @@ import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** RENZO ID Scanner. GAID and APK SDK detection work without root; private-data extraction is optional. */
 public class MainActivity extends Activity {
@@ -233,8 +235,11 @@ public class MainActivity extends Activity {
     private final ExecutorService workers = Executors.newFixedThreadPool(2);
     // Keep package-manager refreshes isolated from root/DEX scans so UPDATE APPS stays responsive.
     private final ExecutorService appListWorker = Executors.newSingleThreadExecutor();
-    // Serialize extraction; each new tap supersedes stale queued selection results.
-    private final ExecutorService selectionWorker = Executors.newSingleThreadExecutor();
+    // Separate package scans survive navigation; duplicate requests for one package are coalesced.
+    private final ExecutorService selectionWorker = Executors.newFixedThreadPool(2);
+    private final ConcurrentHashMap<String, Future<?>> activeSelectionTasksByPackage =
+            new ConcurrentHashMap<>();
+    private final Object selectionRootScanLock = new Object();
     // Full package inventories are serialized to avoid overlapping long root file walks.
     private final ExecutorService diagnosticInventoryWorker = Executors.newSingleThreadExecutor();
     // Root pre-warming runs silently and serially; a foreground selection cancels it immediately.
@@ -2024,67 +2029,113 @@ public class MainActivity extends Activity {
     private void startSelectedAppScan(Item item, long requestId) {
         if (item == null || !appScreenVisible) return;
         pauseBackgroundPrewarm();
-
-        // Cancel any older one-game task before deciding whether this selection has
-        // already been covered by the all-app startup/update sweep.
-        Future<?> previousTask = activeSelectionTask;
-        if (previousTask != null) previousTask.cancel(true);
-        activeSelectionTask = null;
-        SessionLogEntry previousLog = activeSessionLogEntry;
-        if (previousLog != null && "RUNNING".equals(previousLog.status)) {
-            finishSessionLog(previousLog, "CANCELLED",
-                    "A newer app selection superseded this scan.", previousLog.report);
+        final String pkg = item.pkg;
+        Future<?> inFlight = activeSelectionTasksByPackage.get(pkg);
+        if (inFlight != null && !inFlight.isDone()) {
+            activeSelectionTask = inFlight;
+            return;
         }
+        if (inFlight != null) activeSelectionTasksByPackage.remove(pkg, inFlight);
 
-        final String packageName = item.pkg;
-        if (!item.scanComplete) cancelSdkScanForPackage(packageName);
-        final long scanStartedNanos = System.nanoTime();
-        lastDebugLog = ScanTraceLogger.selectionHeader(item.label, packageName,
+        if (!item.scanComplete) cancelSdkScanForPackage(pkg);
+        final long started = System.nanoTime();
+        final String header = ScanTraceLogger.selectionHeader(item.label, pkg,
                 Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, item.detectedProviders,
                 selectedProvider, state.getBoolean(ROOT_VERIFIED, false));
         final String sourceDir = item.sourceDir;
-        final String[] splitDirs = item.splitSourceDirs == null
-                ? null : item.splitSourceDirs.clone();
-        final boolean rootWasVerified = state.getBoolean(ROOT_VERIFIED, false);
-        final String providerForRootScan = selectedProvider;
-        final boolean dexAlreadyScanned = item.scanComplete;
-        final List<String> cachedDetection = new ArrayList<>(item.detectedProviders);
-        final SessionLogEntry sessionEntry = beginSessionLog(item.label, packageName,
-                providerForRootScan, "DEX scan started; root extraction pending.", lastDebugLog);
-        activeSessionLogEntry = sessionEntry;
+        final String[] splitDirs = item.splitSourceDirs == null ? null : item.splitSourceDirs.clone();
+        final boolean rootVerified = state.getBoolean(ROOT_VERIFIED, false);
+        final String requestedProvider = selectedProvider;
+        final boolean dexScanned = item.scanComplete;
+        final List<String> cachedDex = new ArrayList<>(item.detectedProviders);
+        final SessionLogEntry log = beginSessionLog(item.label, pkg, requestedProvider,
+                "DEX scan started; root extraction pending.", header);
+        activeSessionLogEntry = log;
 
-        activeSelectionTask = selectionWorker.submit(() -> {
-            if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
-
-            List<String> detected;
+        FutureTask<Void> task = new FutureTask<Void>(() -> {
             try {
-                // APK signatures are stable until the app is updated; private IDs are not.
-                detected = dexAlreadyScanned
-                        ? cachedDetection : SdkScanner.scan(sourceDir, splitDirs);
+                runSelectedAppScan(item, started, pkg, sourceDir, splitDirs, rootVerified,
+                        requestedProvider, dexScanned, cachedDex, log, header);
             } catch (RuntimeException error) {
-                detected = Collections.emptyList();
+                String failedReport = ScanTraceLogger.append(header, "BACKGROUND SCAN EXCEPTION",
+                        error.getClass().getSimpleName() + ": " + error.getMessage());
+                runOnUiThread(() -> {
+                    if (!appScreenVisible || isFinishing() || isDestroyed()) return;
+                    if (isSelectedPackage(pkg)) setScanStatus(ScanStatus.FAILED);
+                    finishSessionLog(log, "FAILED",
+                            "Background scan failed: " + error.getClass().getSimpleName(),
+                            failedReport,
+                            Math.max(0L, (System.nanoTime() - started) / 1_000_000L));
+                    if (activeSessionLogEntry == log) activeSessionLogEntry = null;
+                });
             }
-            if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
-            writeSdkScanCache(packageName, item.firstInstallTime, item.lastUpdateTime, detected);
-            lastDebugLog = ScanTraceLogger.selectionHeader(item.label, packageName,
-                    Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, detected,
-                    providerForRootScan, rootWasVerified);
-            persistDebugLogSnapshot(lastDebugLog);
+            return null;
+        }) {
+            @Override protected void done() {
+                activeSelectionTasksByPackage.remove(pkg, this);
+                if (activeSelectionTask == this) activeSelectionTask = null;
+                if (isCancelled()) {
+                    runOnUiThread(() -> {
+                        if ("RUNNING".equals(log.status)) {
+                            finishSessionLog(log, "CANCELLED",
+                                    "Background scan was cancelled by an explicit lifecycle action.",
+                                    log.report);
+                        }
+                    });
+                }
+                runOnUiThread(() -> {
+                    if (activeSelectionTasksByPackage.isEmpty()) resumeBackgroundPrewarm();
+                });
+            }
+        };
 
-            // Publish provider detection as soon as the APK scan finishes. Do not make
-            // the user wait for the slower private-data/root read just to switch layouts.
-            final List<String> detectedNow = new ArrayList<>(detected);
-            runOnUiThread(() -> {
-                if (requestId != selectionGeneration || !appScreenVisible
-                        || isFinishing() || isDestroyed()) return;
-                Item current = findItem(packageName);
-                if (current == null) return;
-                current.detectedProviders = detectedNow;
-                current.scanComplete = true;
+        synchronized (activeSelectionTasksByPackage) {
+            Future<?> existing = activeSelectionTasksByPackage.get(pkg);
+            if (existing != null && !existing.isDone()) {
+                activeSelectionTask = existing;
+                finishSessionLog(log, "CANCELLED",
+                        "An existing background scan already covers this package.", header);
+                if (activeSessionLogEntry == log) activeSessionLogEntry = null;
+                return;
+            }
+            if (existing != null) activeSelectionTasksByPackage.remove(pkg, existing);
+            activeSelectionTasksByPackage.put(pkg, task);
+            activeSelectionTask = task;
+        }
+        selectionWorker.execute(task);
+    }
+
+    private boolean isSelectedPackage(String pkg) {
+        return selectedItem != null && pkg != null && pkg.equals(selectedItem.pkg);
+    }
+
+    private void runSelectedAppScan(Item item, long started, String pkg,
+                                    String sourceDir, String[] splitDirs, boolean rootVerified,
+                                    String requestedProvider, boolean dexScanned,
+                                    List<String> cachedDex, SessionLogEntry log, String header) {
+        if (Thread.currentThread().isInterrupted()) return;
+        List<String> detected;
+        try {
+            detected = dexScanned ? cachedDex : SdkScanner.scan(sourceDir, splitDirs);
+        } catch (RuntimeException error) {
+            detected = Collections.emptyList();
+        }
+        if (Thread.currentThread().isInterrupted()) return;
+        writeSdkScanCache(pkg, item.firstInstallTime, item.lastUpdateTime, detected);
+
+        final List<String> dexResult = new ArrayList<>(detected);
+        runOnUiThread(() -> {
+            if (!appScreenVisible || isFinishing() || isDestroyed()) return;
+            Item current = findItem(pkg);
+            if (current == null) return;
+            current.detectedProviders = dexResult;
+            current.scanComplete = true;
+            boolean selectedNow = isSelectedPackage(pkg);
+            applyTileVisual(pkg, selectedNow);
+            if (selectedNow) {
                 if (!selectedProviderManuallyChosen) {
-                    String remembered = state.getString("primary_provider::" + packageName, null);
-                    if (Provider.isSupported(remembered)
-                            && detectedNow.contains(remembered)) {
+                    String remembered = state.getString("primary_provider::" + pkg, null);
+                    if (Provider.isSupported(remembered) && dexResult.contains(remembered)) {
                         selectedProvider = remembered;
                         selectedProviderManuallyChosen = true;
                     } else {
@@ -2093,165 +2144,150 @@ public class MainActivity extends Activity {
                 }
                 renderSelection();
                 updateTileVisuals();
-            });
+            }
+        });
 
-            boolean rootScanSucceeded = false;
-            boolean rootScanAttempted = false;
-            if (rootWasVerified) {
-                List<String> rootProviders = store.getRootProviders(packageName);
-                Map<String, String> records = store.getForPackage(packageName);
-                List<String> activeProviders = ProviderResolver.activeProviders(
-                        packageName, detected, rootProviders, records, gaidValue);
-                String rememberedProvider = state.getString("primary_provider::" + packageName, null);
-                String providerForRead = providerForRootScan;
+        boolean rootSucceeded = false;
+        boolean rootAttempted = false;
+        String rootDiagnostic;
+        String debugReport;
+        synchronized (selectionRootScanLock) {
+            lastDebugLog = ScanTraceLogger.selectionHeader(item.label, pkg,
+                    Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, detected,
+                    requestedProvider, rootVerified);
+            persistDebugLogSnapshot(lastDebugLog);
+            String extractionProvider = "all";
+            if (rootVerified) {
+                List<String> rootProviders = store.getRootProviders(pkg);
+                Map<String, String> records = store.getForPackage(pkg);
+                List<String> active = ProviderResolver.activeProviders(pkg, detected,
+                        rootProviders, records, gaidValue);
+                String remembered = state.getString("primary_provider::" + pkg, null);
+                String providerForRead = requestedProvider;
                 if (TextUtils.isEmpty(providerForRead)) {
-                    providerForRead = Provider.isSupported(rememberedProvider)
-                            && activeProviders.contains(rememberedProvider)
-                            ? rememberedProvider
-                            : ProviderResolver.preferred(packageName, detected, rootProviders, records, gaidValue);
+                    providerForRead = Provider.isSupported(remembered) && active.contains(remembered)
+                            ? remembered
+                            : ProviderResolver.preferred(pkg, detected, rootProviders, records, gaidValue);
                 }
-
-                String savedRecord = providerForRead == null
-                        ? null : store.get(packageName, providerForRead);
+                String saved = providerForRead == null ? null : store.get(pkg, providerForRead);
                 boolean cachedReady = Provider.ADJUST.equals(providerForRead)
                         ? SingularValueValidator.isValidGaid(gaidValue)
                         : Provider.APPSFLYER.equals(providerForRead)
-                        ? !TextUtils.isEmpty(SelectionExport.build(gaidValue, savedRecord))
-                        : hasExtractedIdentifier(providerForRead, savedRecord);
-
+                        ? !TextUtils.isEmpty(SelectionExport.build(gaidValue, saved))
+                        : hasExtractedIdentifier(providerForRead, saved);
                 if (Provider.ADJUST.equals(providerForRead)) {
-                    // Adjust uses the device-wide advertising ID; never start a per-app spinner.
-                    rootScanSucceeded = SingularValueValidator.isValidGaid(gaidValue);
+                    rootSucceeded = SingularValueValidator.isValidGaid(gaidValue);
                 } else if (!cachedReady) {
-                    rootScanAttempted = true;
+                    rootAttempted = true;
                     Item scanTarget = new Item();
-                    scanTarget.pkg = packageName;
-                    List<String> packagesToRead = Collections.singletonList(packageName);
-                    // A missing cache is filled by the fixed-path fast read, not recursive traversal.
-                    // Always inspect all private-data providers in this selection pass.
-                    // The selected/manual SDK remains selected in the UI, but the complete
-                    // disk result is needed to classify Adjust only after first-party IDs fail.
-                    String extractionProvider = "all";
-                    rootScanSucceeded = runRootExtraction(
-                            Collections.singletonList(scanTarget), packagesToRead,
-                            extractionProvider, false);
+                    scanTarget.pkg = pkg;
+                    boolean singularOnly = Provider.SINGULAR.equals(providerForRead)
+                            && (detected.contains(Provider.SINGULAR) || rootProviders.contains(Provider.SINGULAR))
+                            && !detected.contains(Provider.APPSFLYER) && !detected.contains(Provider.ADJUST)
+                            && !rootProviders.contains(Provider.APPSFLYER) && !rootProviders.contains(Provider.ADJUST)
+                            && !ProviderResolver.isPlaySimplePackage(pkg);
+                    extractionProvider = singularOnly ? Provider.SINGULAR : "all";
+                    rootSucceeded = runRootExtraction(Collections.singletonList(scanTarget),
+                            Collections.singletonList(pkg), extractionProvider, false);
                 } else {
-                    rootScanSucceeded = true;
+                    rootSucceeded = true;
                 }
             }
-
-            if (!rootScanAttempted) {
-                String skipped = !rootWasVerified
+            if (!rootAttempted) {
+                String skipped = !rootVerified
                         ? "Root extraction not attempted: UID 0 has not been verified."
-                        : (rootScanSucceeded ? "Per-app root extraction skipped: valid cached/device identifier already available."
+                        : (rootSucceeded
+                        ? "Per-app root extraction skipped: valid cached/device identifier already available."
                         : "Per-app root extraction not attempted for the selected provider.");
                 lastDebugLog = ScanTraceLogger.append(lastDebugLog, "ROOT EXTRACTION", skipped);
                 persistDebugLogSnapshot(lastDebugLog);
             }
-
-            // The all-provider fast pass does not enter RootAttributionScanner's
-            // package-scoped Singular fallback. Re-run Singular only when this app
-            // is known to use it and no SDID/promotable Install ID was recovered.
-            if (rootWasVerified) {
-                List<String> singularRootProviders = store.getRootProviders(packageName);
-                Map<String, String> refreshedRecords = store.getForPackage(packageName);
-                String singularRecord = refreshedRecords.get(Provider.SINGULAR);
-                String detectedPrimary = ProviderResolver.preferred(
-                        packageName, detected, singularRootProviders, refreshedRecords, gaidValue);
-                boolean singularKnown = Provider.SINGULAR.equals(providerForRootScan)
-                        || Provider.SINGULAR.equals(detectedPrimary)
-                        || detected.contains(Provider.SINGULAR)
+            if (rootVerified && !Provider.SINGULAR.equals(extractionProvider)) {
+                List<String> singularRootProviders = store.getRootProviders(pkg);
+                Map<String, String> refreshed = store.getForPackage(pkg);
+                String singularRecord = refreshed.get(Provider.SINGULAR);
+                String primary = ProviderResolver.preferred(pkg, detected,
+                        singularRootProviders, refreshed, gaidValue);
+                boolean singularKnown = Provider.SINGULAR.equals(requestedProvider)
+                        || Provider.SINGULAR.equals(primary) || detected.contains(Provider.SINGULAR)
                         || singularRootProviders.contains(Provider.SINGULAR);
                 if (singularKnown && !hasExtractedIdentifier(Provider.SINGULAR, singularRecord)) {
-                    rootScanAttempted = true;
+                    rootAttempted = true;
                     Item singularTarget = new Item();
-                    singularTarget.pkg = packageName;
+                    singularTarget.pkg = pkg;
                     singularTarget.label = item.label;
                     singularTarget.detectedProviders = new ArrayList<>(detected);
-                    String diagnosticBeforeFallback = lastRootDiagnostic;
-                    boolean singularFallbackSucceeded = runRootExtraction(
-                            Collections.singletonList(singularTarget),
-                            Collections.singletonList(packageName),
-                            Provider.SINGULAR, false);
-                    // A secondary Singular rescue must not turn a successful AppsFlyer/Adjust
-                    // selection into FAILED merely because the optional fallback shell failed.
-                    boolean singularIsSelectedResult = Provider.SINGULAR.equals(providerForRootScan)
-                            || (TextUtils.isEmpty(providerForRootScan)
-                            && Provider.SINGULAR.equals(detectedPrimary));
-                    if (!singularIsSelectedResult) lastRootDiagnostic = diagnosticBeforeFallback;
-                    rootScanSucceeded = singularFallbackSucceeded || rootScanSucceeded;
+                    String diagnosticBefore = lastRootDiagnostic;
+                    boolean fallbackOk = runRootExtraction(Collections.singletonList(singularTarget),
+                            Collections.singletonList(pkg), Provider.SINGULAR, false);
+                    boolean selectedResult = Provider.SINGULAR.equals(requestedProvider)
+                            || (TextUtils.isEmpty(requestedProvider) && Provider.SINGULAR.equals(primary));
+                    if (!selectedResult) lastRootDiagnostic = diagnosticBefore;
+                    rootSucceeded = fallbackOk || rootSucceeded;
                 }
             }
+            rootDiagnostic = lastRootDiagnostic == null ? "" : lastRootDiagnostic;
+            debugReport = lastDebugLog == null ? header : lastDebugLog;
+        }
+        if (rootSucceeded && !rootDiagnostic.contains("TIME LIMIT")) {
+            prewarmedProviderKeys.add(prewarmKey(item, Provider.APPSFLYER));
+            prewarmedProviderKeys.add(prewarmKey(item, Provider.SINGULAR));
+        }
 
-            if (rootScanSucceeded && !lastRootDiagnostic.contains("TIME LIMIT")) {
-                for (String provider : new String[]{
-                        Provider.APPSFLYER, Provider.SINGULAR}) {
-                    prewarmedProviderKeys.add(prewarmKey(item, provider));
-                }
+        final boolean succeeded = rootSucceeded;
+        final String diagnostic = rootDiagnostic;
+        final String report = debugReport;
+        runOnUiThread(() -> {
+            if (!appScreenVisible || isFinishing() || isDestroyed()) return;
+            Item current = findItem(pkg);
+            if (current != null) {
+                current.detectedProviders = dexResult;
+                current.rootProviders = store.getRootProviders(pkg);
+                current.scanComplete = true;
             }
-
-            final List<String> detectedResult = detected;
-            final boolean rootAttemptedResult = rootScanAttempted;
-            final boolean rootSucceededResult = rootScanSucceeded;
-            runOnUiThread(() -> {
-                if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()
-                        || !appScreenVisible || isFinishing() || isDestroyed()) return;
-
+            boolean selectedNow = current != null && isSelectedPackage(pkg);
+            if (current != null) applyTileVisual(pkg, selectedNow);
+            if (selectedNow) {
                 stopRefreshingAnimation(true);
-                Item current = findItem(packageName);
-                if (current != null) {
-                    current.detectedProviders = detectedResult;
-                    current.rootProviders = store.getRootProviders(packageName);
-                    current.scanComplete = true;
-                    selectedItem = current;
-                    if (!selectedProviderManuallyChosen
-                            || !candidateProviders(current).contains(selectedProvider)) {
-                        selectedProvider = preferredProvider(current);
-                        selectedProviderManuallyChosen = false;
-                    }
-                    renderSelection();
-                    updateTileVisuals();
+                selectedItem = current;
+                if (TextUtils.isEmpty(selectedProvider)
+                        || !candidateProviders(current).contains(selectedProvider)) {
+                    selectedProvider = preferredProvider(current);
+                    selectedProviderManuallyChosen = false;
                 }
                 if (!TextUtils.isEmpty(gaidValue)) {
                     setTextWithFade(gaidCard.value, gaidValue);
                     gaidCard.value.setTextColor(0xFFD4AF37);
-                    renderSelection();
                 }
-
-                String selectedRecord = current == null || selectedProvider == null
-                        ? null : store.get(packageName, selectedProvider);
-                boolean selectedHasData = current != null && selectedProvider != null
+                renderSelection();
+                updateTileVisuals();
+                String selectedRecord = selectedProvider == null ? null : store.get(pkg, selectedProvider);
+                boolean hasData = selectedProvider != null
                         && (Provider.ADJUST.equals(selectedProvider)
                         ? SingularValueValidator.isValidGaid(gaidValue)
                         : hasExtractedIdentifier(selectedProvider, selectedRecord));
                 if (Provider.ADJUST.equals(selectedProvider)) {
                     setScanStatus(ScanStatus.adjustResult(gaidValue));
                 } else {
-                    boolean scanCompleted = rootSucceededResult
-                            && !lastRootDiagnostic.contains("TIME LIMIT")
-                            && !lastRootDiagnostic.contains("SHELL EXIT");
-                    setScanStatus(scanCompleted && selectedHasData
-                            ? ScanStatus.COMPLETED : ScanStatus.FAILED);
+                    boolean completed = succeeded && !diagnostic.contains("TIME LIMIT")
+                            && !diagnostic.contains("SHELL EXIT");
+                    setScanStatus(completed && hasData ? ScanStatus.COMPLETED : ScanStatus.FAILED);
                 }
                 renderSecondaryProviderAction();
-                String operationProvider = selectedProvider == null
-                        ? providerForRootScan : selectedProvider;
-                boolean operationSucceeded = Provider.ADJUST.equals(operationProvider)
-                        ? SingularValueValidator.isValidGaid(gaidValue)
-                        : rootSucceededResult && selectedHasData
-                        && !lastRootDiagnostic.contains("TIME LIMIT")
-                        && !lastRootDiagnostic.contains("SHELL EXIT");
-                String operationSummary = !rootWasVerified
-                        ? "FAILED: root access has not been verified."
-                        : sessionValueSummary(
-                        operationProvider, packageName, selectedRecord, operationSucceeded);
-                sessionEntry.provider = operationProvider == null ? "unknown" : operationProvider;
-                finishSessionLog(sessionEntry,
-                        operationSucceeded ? "SUCCESS" : "FAILED",
-                        operationSummary, lastDebugLog,
-                        Math.max(0L, (System.nanoTime() - scanStartedNanos) / 1_000_000L));
-                resumeBackgroundPrewarm();
-            });
+            }
+            String operationProvider = Provider.isSupported(requestedProvider)
+                    ? requestedProvider : (selectedNow ? selectedProvider : null);
+            String operationRecord = operationProvider == null ? null : store.get(pkg, operationProvider);
+            boolean operationOk = Provider.ADJUST.equals(operationProvider)
+                    ? SingularValueValidator.isValidGaid(gaidValue)
+                    : succeeded && hasExtractedIdentifier(operationProvider, operationRecord)
+                    && !diagnostic.contains("TIME LIMIT") && !diagnostic.contains("SHELL EXIT");
+            String summary = !rootVerified ? "FAILED: root access has not been verified."
+                    : sessionValueSummary(operationProvider, pkg, operationRecord, operationOk);
+            log.provider = operationProvider == null ? "unknown" : operationProvider;
+            finishSessionLog(log, operationOk ? "SUCCESS" : "FAILED", summary, report,
+                    Math.max(0L, (System.nanoTime() - started) / 1_000_000L));
+            if (activeSessionLogEntry == log) activeSessionLogEntry = null;
         });
     }
 
@@ -2261,7 +2297,8 @@ public class MainActivity extends Activity {
 
     /** Called on the UI thread after SDK classification or a foreground scan completes. */
     private void requestBackgroundPrewarm() {
-        if (prewarmPauseRequested || !appScreenVisible || isFinishing() || isDestroyed()
+        if (prewarmPauseRequested || !activeSelectionTasksByPackage.isEmpty()
+                || !appScreenVisible || isFinishing() || isDestroyed()
                 || state == null || !state.getBoolean(ROOT_VERIFIED, false) || items.isEmpty()) return;
         Future<?> running = activePrewarmTask;
         if (running != null && !running.isDone()) return;
@@ -2322,51 +2359,45 @@ public class MainActivity extends Activity {
         for (Item item : snapshot) {
             if (shouldPauseBackgroundPrewarm()) return;
             try {
-                RootAttributionScanner.Report report = RootAttributionScanner.scan(
-                        Collections.singletonList(item.pkg), "all", false);
-                if (!report.rootAvailable) {
-                    prewarmPauseRequested = true;
-                    return;
-                }
-                if (!report.commandSucceeded || report.timedOut) {
-                    // Do not retry forever in the background; selecting the app retries it.
+                final RootAttributionScanner.Report report;
+                synchronized (selectionRootScanLock) {
+                    if (shouldPauseBackgroundPrewarm()) return;
+                    report = RootAttributionScanner.scan(Collections.singletonList(item.pkg), "all", false);
+                    if (!report.rootAvailable) {
+                        prewarmPauseRequested = true;
+                        return;
+                    }
+                    if (!report.commandSucceeded || report.timedOut) {
+                        prewarmedProviderKeys.add(prewarmKey(item, Provider.APPSFLYER));
+                        prewarmedProviderKeys.add(prewarmKey(item, Provider.SINGULAR));
+                        continue;
+                    }
+                    store.clearRootProviders(item.pkg);
+                    for (String provider : Provider.ORDERED) store.clearRecord(item.pkg, provider);
+                    Set<String> foundProviders = report.providersByPackage.get(item.pkg);
+                    if (foundProviders != null) {
+                        for (String found : foundProviders) store.markRootProvider(item.pkg, found);
+                    }
+                    Map<String, String> records = report.recordsByPackage.get(item.pkg);
+                    if (records != null) {
+                        for (Map.Entry<String, String> entry : records.entrySet()) {
+                            String value = completeAppsFlyerUserAgent(entry.getKey(), entry.getValue());
+                            store.save(item.pkg, entry.getKey(), value);
+                        }
+                    }
                     prewarmedProviderKeys.add(prewarmKey(item, Provider.APPSFLYER));
                     prewarmedProviderKeys.add(prewarmKey(item, Provider.SINGULAR));
-                    continue;
                 }
-
-                // A complete successful read replaces old classification evidence and stale IDs.
-                store.clearRootProviders(item.pkg);
-                for (String provider : Provider.ORDERED) store.clearRecord(item.pkg, provider);
-
-                Set<String> foundProviders = report.providersByPackage.get(item.pkg);
-                if (foundProviders != null) {
-                    for (String found : foundProviders) store.markRootProvider(item.pkg, found);
-                }
-                Map<String, String> records = report.recordsByPackage.get(item.pkg);
-                if (records != null) {
-                    for (Map.Entry<String, String> entry : records.entrySet()) {
-                        String value = completeAppsFlyerUserAgent(entry.getKey(), entry.getValue());
-                        store.save(item.pkg, entry.getKey(), value);
-                    }
-                }
-                prewarmedProviderKeys.add(prewarmKey(item, Provider.APPSFLYER));
-                prewarmedProviderKeys.add(prewarmKey(item, Provider.SINGULAR));
-
                 if (!TextUtils.isEmpty(report.deviceGaid)) {
                     gaidValue = report.deviceGaid;
                     runOnUiThread(() -> {
-                        if (!appScreenVisible || isFinishing() || isDestroyed()
-                                || gaidCard == null) return;
+                        if (!appScreenVisible || isFinishing() || isDestroyed() || gaidCard == null) return;
                         setTextWithFade(gaidCard.value, gaidValue);
                         gaidCard.value.setTextColor(0xFFD4AF37);
-                        if (selectedItem != null && item.pkg.equals(selectedItem.pkg)) {
-                            renderSelection();
-                        }
+                        if (selectedItem != null && item.pkg.equals(selectedItem.pkg)) renderSelection();
                         updateTileVisuals();
                     });
                 }
-
                 runOnUiThread(() -> {
                     if (!appScreenVisible || isFinishing() || isDestroyed()) return;
                     Item current = findItem(item.pkg);
@@ -2605,64 +2636,75 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             return;
         }
-
         final Item target = selectedItem;
-        final String packageName = target.pkg;
-        final long requestId = ++selectionGeneration;
-        final long installScanStarted = System.nanoTime();
+        final String pkg = target.pkg;
+        Future<?> inFlight = activeSelectionTasksByPackage.get(pkg);
+        if (inFlight != null && !inFlight.isDone()) return;
+        final long started = System.nanoTime();
         pauseBackgroundPrewarm();
-        Future<?> previousTask = activeSelectionTask;
-        if (previousTask != null) previousTask.cancel(true);
-        SessionLogEntry previousLog = activeSessionLogEntry;
-        if (previousLog != null && "RUNNING".equals(previousLog.status)) {
-            finishSessionLog(previousLog, "CANCELLED",
-                    "Install-ID request superseded by a new scan.", previousLog.report);
-        }
-        final SessionLogEntry installEntry = beginSessionLog(
-                target.label, packageName, Provider.SINGULAR,
+        final SessionLogEntry log = beginSessionLog(target.label, pkg, Provider.SINGULAR,
                 "Extracting Singular Install ID.", lastDebugLog);
-        activeSessionLogEntry = installEntry;
-
+        activeSessionLogEntry = log;
         setScanStatus(ScanStatus.SCANNING);
         singularInstallValue.setText(ScanStatus.SCANNING);
-        activeSelectionTask = selectionWorker.submit(() -> {
-            if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()) return;
-            boolean rootRead = runRootExtraction(Collections.singletonList(target),
-                    Collections.singletonList(packageName), Provider.SINGULAR, true,
-                    RootAttributionScanner.installIdScanTimeoutMs(), true);
-            String updatedRecord = store.get(packageName, Provider.SINGULAR);
-            String installId = SelectionExport.singularInstallId(updatedRecord);
-            boolean completed = rootRead && !lastRootDiagnostic.contains("TIME LIMIT");
-            if (completed) singularInstallScanAttempted.add(packageName);
-
+        FutureTask<Void> task = new FutureTask<Void>(() -> {
+            final String installId;
+            final boolean completed;
+            final String diagnostic;
+            final String report;
+            synchronized (selectionRootScanLock) {
+                boolean rootRead = runRootExtraction(Collections.singletonList(target),
+                        Collections.singletonList(pkg), Provider.SINGULAR, true,
+                        RootAttributionScanner.installIdScanTimeoutMs(), true);
+                installId = SelectionExport.singularInstallId(store.get(pkg, Provider.SINGULAR));
+                completed = rootRead && !lastRootDiagnostic.contains("TIME LIMIT");
+                if (completed) singularInstallScanAttempted.add(pkg);
+                diagnostic = lastRootDiagnostic == null ? "" : lastRootDiagnostic;
+                report = lastDebugLog == null ? "" : lastDebugLog;
+            }
             runOnUiThread(() -> {
-                if (requestId != selectionGeneration || !appScreenVisible
-                        || isFinishing() || isDestroyed()) return;
-                Item current = findItem(packageName);
+                if (!appScreenVisible || isFinishing() || isDestroyed()) return;
+                Item current = findItem(pkg);
                 if (current != null) {
-                    current.rootProviders = store.getRootProviders(packageName);
+                    current.rootProviders = store.getRootProviders(pkg);
+                    applyTileVisual(pkg, isSelectedPackage(pkg));
+                }
+                boolean selectedNow = current != null && isSelectedPackage(pkg);
+                if (selectedNow) {
                     selectedItem = current;
+                    selectedSingularInstallId = installId;
+                    renderSelection();
+                    singularInstallValue.setText(TextUtils.isEmpty(installId)
+                            ? (completed ? "NOT STORED BY SDK" : "TAP TO EXTRACT INSTALL ID")
+                            : installId);
+                    setScanStatus(!TextUtils.isEmpty(installId)
+                            ? ScanStatus.COMPLETED : ScanStatus.FAILED);
+                    updateTileVisuals();
                 }
-                selectedSingularInstallId = installId;
-                renderSelection();
-                if (TextUtils.isEmpty(installId)) {
-                    singularInstallValue.setText(completed
-                            ? "NOT STORED BY SDK" : "TAP TO EXTRACT INSTALL ID");
-                } else {
-                    singularInstallValue.setText(installId);
-                }
-                boolean installFound = !TextUtils.isEmpty(installId);
-                setScanStatus(installFound ? ScanStatus.COMPLETED : ScanStatus.FAILED);
-                updateTileVisuals();
-                finishSessionLog(installEntry, installFound ? "SUCCESS" : "FAILED",
-                        installFound ? "Singular INSTALL_ID: " + installId
-                                : (completed ? "SDK did not expose an Install ID."
-                                : "FAILED: " + lastRootDiagnostic),
-                        lastDebugLog, Math.max(0L,
-                        (System.nanoTime() - installScanStarted) / 1_000_000L));
-                resumeBackgroundPrewarm();
+                boolean found = !TextUtils.isEmpty(installId);
+                finishSessionLog(log, found ? "SUCCESS" : "FAILED",
+                        found ? "Singular INSTALL_ID: " + installId
+                                : (completed ? "SDK did not expose an Install ID." : "FAILED: " + diagnostic),
+                        report, Math.max(0L, (System.nanoTime() - started) / 1_000_000L));
+                if (activeSessionLogEntry == log) activeSessionLogEntry = null;
             });
-        });
+            return null;
+        }) {
+            @Override protected void done() {
+                activeSelectionTasksByPackage.remove(pkg, this);
+                if (activeSelectionTask == this) activeSelectionTask = null;
+                runOnUiThread(() -> {
+                    if (activeSelectionTasksByPackage.isEmpty()) resumeBackgroundPrewarm();
+                });
+            }
+        };
+        synchronized (activeSelectionTasksByPackage) {
+            Future<?> existing = activeSelectionTasksByPackage.get(pkg);
+            if (existing != null && !existing.isDone()) return;
+            activeSelectionTasksByPackage.put(pkg, task);
+            activeSelectionTask = task;
+        }
+        selectionWorker.execute(task);
     }
 
     private Item findItem(String pkg) {
@@ -2884,10 +2926,6 @@ public class MainActivity extends Activity {
         selectedProvider = nextProvider;
         selectedProviderManuallyChosen = true;
         state.edit().putString("primary_provider::" + selectedItem.pkg, nextProvider).apply();
-
-        Future<?> previousTask = activeSelectionTask;
-        if (previousTask != null) previousTask.cancel(true);
-        activeSelectionTask = null;
 
         long requestId = ++selectionGeneration;
         showSelectedAppOrScan(selectedItem, requestId);

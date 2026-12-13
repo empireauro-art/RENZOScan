@@ -15,6 +15,8 @@ public final class RootAttributionScannerTest {
         testCommandIsShortAndReadsCompleteFiles();
         testArrowsQuickAndDeepCommandsStayCompact();
         testSingularFallbackIsScopedToOneSelectedApp();
+        testArrowsLightPassSkipsLargeAndMediaFiles();
+        testArrowsLightFilterKeepsFullRescueForLargeState();
         testGeneratedShellCommandsPassSyntaxCheck();
         testQuickSingularReadDoesNotExtractInstallId();
         testQuickSingularReadsOnlyTargetedFiles();
@@ -163,6 +165,91 @@ public final class RootAttributionScannerTest {
                         && databaseOnly.contains("sqlite3 -readonly")
                         && !databaseOnly.contains("$d/files"),
                 "SQLite traversal must be isolated to the second pass after light extraction fails");
+    }
+
+
+    private static void testArrowsLightPassSkipsLargeAndMediaFiles() throws Exception {
+        File root = Files.createTempDirectory("renzo-arrows-light-filter").toFile();
+        try {
+            String pkg = "com.ecffri.arrows";
+            String accepted = "8f7d9c31-1e3b-4f45-a9b0-4e245aa32c18";
+            String largeRejected = "4b7ac8d4-5f11-4f26-9a1d-8c2a0d3e7b91";
+            String mediaRejected = "3caf7b4b-e84b-4c2a-911a-26a1fdc192dc";
+            File filesDir = new File(new File(new File(root, "data"), pkg), "files");
+            check(filesDir.mkdirs(), "Arrows files folder should be created for light filter test");
+            write(new File(filesDir, "singular_state.json"),
+                    "{\"provider\":\"singular\",\"sdid\":\"" + accepted + "\"}");
+            StringBuilder large = new StringBuilder(
+                    "{\"provider\":\"singular\",\"sdid\":\"" + largeRejected + "\",\"padding\":\"");
+            while (large.length() <= 70000) large.append('x');
+            large.append("\"}");
+            write(new File(filesDir, "unity-cache.json"), large.toString());
+            write(new File(filesDir, "music.ogg"),
+                    "{\"provider\":\"singular\",\"sdid\":\"" + mediaRejected + "\"}");
+            String command = RootAttributionScanner.buildSingularFallbackLightCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(root, "user").getAbsolutePath(), new File(root, "data").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(), new File(root, "Android/data").getAbsolutePath(),
+                    new File(root, "storage/emulated/0/Android/data").getAbsolutePath(), false);
+            check(command.contains("-size -65537c") && command.contains("*.ogg")
+                            && command.contains("*.mp3") && command.contains("*.png")
+                            && command.contains("*.bundle") && command.contains("*.ress")
+                            && command.contains("*.obb") && command.contains("*.so")
+                            && command.contains("*.apk") && command.contains("*.jar"),
+                    "Arrows light stage must filter oversized files and Unity/media extensions");
+            check(!command.contains("sqlite3 -readonly") && !command.contains("$d/databases"),
+                    "the light stage must not traverse app databases");
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", command}, 6000L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), Provider.SINGULAR, false);
+            Map<String, String> records = report.recordsByPackage.get(pkg);
+            String record = records == null ? null : records.get(Provider.SINGULAR);
+            check(accepted.equals(SelectionExport.singularSdid(record)),
+                    "small valid Singular data must be read in the filtered first stage");
+            check(!largeRejected.equals(SelectionExport.singularSdid(record))
+                            && !mediaRejected.equals(SelectionExport.singularSdid(record)),
+                    "large Unity and excluded media files must not be parsed in the light stage");
+        } finally { deleteTree(root); }
+    }
+
+    private static void testArrowsLightFilterKeepsFullRescueForLargeState() throws Exception {
+        File root = Files.createTempDirectory("renzo-arrows-large-rescue").toFile();
+        try {
+            String pkg = "com.ecffri.arrows";
+            String largeSdid = "4b7ac8d4-5f11-4f26-9a1d-8c2a0d3e7b91";
+            File filesDir = new File(new File(new File(root, "data"), pkg), "files");
+            check(filesDir.mkdirs(), "Arrows files folder should be created for comprehensive rescue test");
+            StringBuilder large = new StringBuilder(
+                    "{\"provider\":\"singular\",\"sdid\":\"" + largeSdid + "\",\"padding\":\"");
+            while (large.length() <= 70000) large.append('x');
+            large.append("\"}");
+            write(new File(filesDir, "singular-large-state.json"), large.toString());
+            String light = RootAttributionScanner.buildSingularFallbackLightCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(root, "user").getAbsolutePath(), new File(root, "data").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(), new File(root, "Android/data").getAbsolutePath(),
+                    new File(root, "storage/emulated/0/Android/data").getAbsolutePath(), false);
+            check(light.contains("-size -65537c"), "first-stage Arrows command must skip >64KB files");
+            String rescue = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(root, "user").getAbsolutePath(), new File(root, "data").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(), new File(root, "Android/data").getAbsolutePath(),
+                    new File(root, "storage/emulated/0/Android/data").getAbsolutePath(), false);
+            check(rescue.contains("tf(){") && rescue.contains("bf(){")
+                            && rescue.contains("databases") && !rescue.contains("-size -65537c"),
+                    "comprehensive rescue must retain legacy text/binary and database traversal");
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", rescue}, 8000L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), Provider.SINGULAR, false, false, true);
+            Map<String, String> records = report.recordsByPackage.get(pkg);
+            String record = records == null ? null : records.get(Provider.SINGULAR);
+            check(largeSdid.equals(SelectionExport.singularSdid(record)),
+                    "the comprehensive second stage must recover IDs stored in >64KB Unity files");
+        } finally { deleteTree(root); }
     }
 
     private static void testSingularFallbackIsScopedToOneSelectedApp() {
