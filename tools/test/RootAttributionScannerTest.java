@@ -2130,13 +2130,19 @@ public final class RootAttributionScannerTest {
         String singularQuick = RootAttributionScanner.buildCommandForPaths(
                 packages, dataRoot, userRoot, userDeRoot, ssaid, gms, secure,
                 false, Provider.SINGULAR, false, external);
-        check(singularQuick.contains("\"$d/shared_prefs/\"*.xml")
-                        && singularQuick.contains("$p.v2.playerprefs.xml")
-                        && singularQuick.contains("files/.singular/")
-                        && singularQuick.contains("no_backup/.singular/")
-                        && singularQuick.contains("-lt 65536")
+        check(singularQuick.contains("files/datastore/pref-singular-id.preferences_pb")
+                        && singularQuick.contains("shared_prefs/pref-singular-id.xml")
+                        && singularQuick.contains("no_backup/pref-singular-id.xml")
+                        && singularQuick.contains("files/datastore/pref_persisted_asid.preferences_pb")
+                        && singularQuick.contains("shared_prefs/pref_persisted_asid.xml")
+                        && singularQuick.contains("shared_prefs/singular_install_id.xml")
+                        && singularQuick.contains("shared_prefs/singular-pref-session.xml")
+                        && singularQuick.contains("files/datastore/singular-pref-session.preferences_pb")
+                        && !singularQuick.contains("\"$d/shared_prefs/\"*.xml")
+                        && !singularQuick.contains("$p.v2.playerprefs.xml")
+                        && !singularQuick.contains("UnityPlayer.xml")
                         && !singularQuick.contains("find "),
-                "Singular fast scan must cover XML/Unity/hidden folders under 64KB without recursive traversal");
+                "Singular fast scan must use only the eight explicit persistence files");
         assertShellSyntax("Singular quick", singularQuick);
 
         String singularDeep = RootAttributionScanner.buildSingularFallbackCommandForPaths(
