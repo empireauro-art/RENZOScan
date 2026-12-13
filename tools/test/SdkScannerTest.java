@@ -24,7 +24,7 @@ public final class SdkScannerTest {
             List<String> found = SdkScanner.scan(baseApk.getAbsolutePath(),
                     new String[]{splitApk.getAbsolutePath()});
             List<String> expected = List.of(
-                    Provider.APPSFLYER, Provider.ADJUST, Provider.SINGULAR);
+                    Provider.ADJUST, Provider.APPSFLYER, Provider.SINGULAR);
             if (!expected.equals(found)) {
                 throw new AssertionError("expected " + expected + " but got " + found);
             }
