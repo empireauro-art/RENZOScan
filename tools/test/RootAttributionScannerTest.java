@@ -861,9 +861,9 @@ public final class RootAttributionScannerTest {
                             && fallbackCommand.contains("grep -aobEi")
                             && fallbackCommand.contains("head -c 16384")
                             && !fallbackCommand.contains("4194305c")
-                            && !fallbackCommand.contains("/cache")
+                            && fallbackCommand.contains("/cache")
                             && fallbackCommand.contains("databases"),
-                    "fallback must use small-file Base64 and bounded grep/hex snippets for large Unity and SQLite stores");
+                    "fallback must include cache and keep Base64/grep/hex payloads bounded for large Unity and SQLite stores");
             RootShellExecutor.Result fallbackShell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", fallbackCommand}, 15000L);
             RootAttributionScanner.Report fallback = RootAttributionScanner.parseOutput(
@@ -1165,8 +1165,8 @@ public final class RootAttributionScannerTest {
             check(command.contains("-maxdepth 4") && command.contains("65536")
                             && command.contains("grep -aoEi") && command.contains("grep -aobEi")
                             && command.contains("head -c 16384")
-                            && !command.contains("4194305c") && !command.contains("/cache"),
-                    "fallback must use hidden traversal, <=64KB Base64, bounded grep/hex and no cache");
+                            && !command.contains("4194305c") && command.contains("/cache"),
+                    "fallback must include cache and retain hidden traversal, <=64KB Base64, bounded grep/hex");
 
             String fakeDumpsys = "dumpsys(){ case \"$2\" in "
                     + "'" + unityPkg + "') printf 'dataDir=%s\\n' '" + unityDir.getAbsolutePath() + "' ;; "
