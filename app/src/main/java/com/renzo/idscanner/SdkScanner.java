@@ -3,7 +3,6 @@ package com.renzo.idscanner;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
@@ -29,7 +28,6 @@ final class SdkScanner {
         }
         ordered.sort(Comparator.<String>comparingInt(scores::get).reversed()
                 .thenComparingInt(SdkScanner::primaryTieBreak));
-        prioritizeSingular(ordered);
         return ordered;
     }
 
@@ -41,24 +39,14 @@ final class SdkScanner {
                 ZipEntry entry = entries.nextElement();
                 if (entry.isDirectory() || !isDexFile(entry.getName())) continue;
                 try (InputStream input = apk.getInputStream(entry)) {
-                    ProviderSignatureDetector.DetectionResult detection =
-                            ProviderSignatureDetector.detectDetailed(input);
-                    for (Map.Entry<String, Integer> score : detection.scores.entrySet()) {
+                    Map<String, Integer> fileScores = ProviderSignatureDetector.detectScores(input);
+                    for (Map.Entry<String, Integer> score : fileScores.entrySet()) {
                         scores.put(score.getKey(), scores.get(score.getKey()) + score.getValue());
                     }
                 }
             }
         } catch (IOException | SecurityException ignored) {
             // Some vendor packages may restrict access to their installed APK path.
-        }
-    }
-
-    private static void prioritizeSingular(List<String> providers) {
-        int singularIndex = providers.indexOf(Provider.SINGULAR);
-        int appsFlyerIndex = providers.indexOf(Provider.APPSFLYER);
-        if (singularIndex >= 0 && appsFlyerIndex >= 0 && appsFlyerIndex < singularIndex) {
-            // Keep Adjust's score-based slot; only first-party display priority is normalized.
-            Collections.swap(providers, singularIndex, appsFlyerIndex);
         }
     }
 

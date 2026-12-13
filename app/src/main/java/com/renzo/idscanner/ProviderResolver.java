@@ -38,8 +38,7 @@ final class ProviderResolver {
     }
 
     /**
-     * Mixed AppsFlyer + Singular DEX starts as Singular until real disk IDs resolve it.
-     * A valid AF_INSTALLATION wins only when no exportable Singular SDID exists.
+     * The original clean DEX order remains the generic fallback (Singular/AppsFlyer).
      * Adjust is never promoted from DEX alone: for ordinary packages it needs real
      * root-discovered Adjust files and no extracted first-party Singular/AppsFlyer ID.
      * The explicit PlaySimple package family remains Adjust-first regardless of stale cache.
@@ -51,20 +50,23 @@ final class ProviderResolver {
             return Collections.singletonList(Provider.ADJUST);
         }
 
+        // Keep the strongest first-party DEX result stable during automatic root prewarm.
+        // A secondary SDK record remains available for manual switching, not relabelling.
+        if (detected != null) {
+            for (String provider : detected) {
+                if (Provider.SINGULAR.equals(provider) || Provider.APPSFLYER.equals(provider)) {
+                    return Collections.singletonList(provider);
+                }
+            }
+        }
+
         String singularRecord = records == null ? null : records.get(Provider.SINGULAR);
         String appsFlyerRecord = records == null ? null : records.get(Provider.APPSFLYER);
         boolean hasSingularId = hasUsableIdentifier(Provider.SINGULAR, singularRecord, deviceGaid);
         boolean hasAppsFlyerId = hasUsableIdentifier(Provider.APPSFLYER, appsFlyerRecord, deviceGaid);
-        // Only a valid ID in the current RecordStore snapshot is AppsFlyer disk evidence.
-        // A stale root-provider marker without AF_INSTALLATION must not beat Adjust.
-        boolean hasAppsFlyerDiskEvidence = hasAppsFlyerId;
 
-        // A real AppsFlyer ID on disk/cache wins unless Singular has an exportable SDID.
-        if (hasAppsFlyerDiskEvidence && !hasSingularId) {
-            return Collections.singletonList(Provider.APPSFLYER);
-        }
         if (hasSingularId) return Collections.singletonList(Provider.SINGULAR);
-        if (hasAppsFlyerDiskEvidence) return Collections.singletonList(Provider.APPSFLYER);
+        if (hasAppsFlyerId) return Collections.singletonList(Provider.APPSFLYER);
 
         // Restore the initial Adjust-only DEX classification. Mixed SDK APKs retain the
         // original Singular/AppsFlyer order and can resolve to Adjust only from real disk files.
@@ -81,13 +83,6 @@ final class ProviderResolver {
         // RootAttributionScanner reports Adjust here only when Adjust storage was found on disk.
         boolean hasAdjustFiles = rootProviders != null && rootProviders.contains(Provider.ADJUST);
         if (hasAdjustFiles) return Collections.singletonList(Provider.ADJUST);
-
-        // Mixed first-party DEX defaults to Singular regardless of class-score ordering.
-        // Only the real AF_INSTALLATION / exportable SDID checks above may override this.
-        if (detected != null && detected.contains(Provider.APPSFLYER)
-                && detected.contains(Provider.SINGULAR)) {
-            return Collections.singletonList(Provider.SINGULAR);
-        }
 
         // Preserve the original root-evidence order, excluding Adjust unless its files exist.
         if (rootProviders != null && !rootProviders.isEmpty()) {
@@ -156,13 +151,21 @@ final class ProviderResolver {
     static boolean hasUsableIdentifier(String provider, String record, String deviceGaid) {
         if (Provider.APPSFLYER.equals(provider)) return SelectionExport.appsFlyerId(record) != null;
         if (Provider.SINGULAR.equals(provider)) {
-            return SelectionExport.singularSdid(record) != null;
+            return SelectionExport.singularSdid(record) != null
+                    || SelectionExport.singularInstallId(record) != null;
         }
         if (Provider.ADJUST.equals(provider)) {
             // Adjust mode and copy/export are intentionally GAID-only.
             return SingularValueValidator.isValidGaid(deviceGaid);
         }
         return false;
+    }
+
+    /** Only the selected Singular primary is allowed to enter deep Singular fallback. */
+    static boolean shouldRunSingularFallback(String requestedProvider, String resolvedPrimary) {
+        if (Provider.SINGULAR.equals(requestedProvider)) return true;
+        return (requestedProvider == null || requestedProvider.isEmpty())
+                && Provider.SINGULAR.equals(resolvedPrimary);
     }
 
     static List<String> secondaryCandidates(List<String> detected, List<String> rootProviders,

@@ -50,16 +50,8 @@ final class ProviderSignatureDetector {
 
     private ProviderSignatureDetector() {}
 
-    static final class DetectionResult {
-        final Map<String, Integer> scores;
-
-        DetectionResult(Map<String, Integer> scores) {
-            this.scores = scores;
-        }
-    }
-
     static List<String> detect(InputStream dexStream) throws IOException {
-        Map<String, Integer> scores = detectDetailed(dexStream).scores;
+        Map<String, Integer> scores = detectScores(dexStream);
         List<String> providers = new ArrayList<>(scores.keySet());
         providers.sort((left, right) -> {
             int scoreOrder = Integer.compare(scores.get(right), scores.get(left));
@@ -67,15 +59,10 @@ final class ProviderSignatureDetector {
             return Integer.compare(primaryTieBreak(left), primaryTieBreak(right));
         });
         providers.removeIf(provider -> scores.get(provider) <= 0);
-        prioritizeSingular(providers);
         return providers;
     }
 
     static Map<String, Integer> detectScores(InputStream dexStream) throws IOException {
-        return detectDetailed(dexStream).scores;
-    }
-
-    static DetectionResult detectDetailed(InputStream dexStream) throws IOException {
         Map<String, Integer> scores = new LinkedHashMap<>();
         Map<String, Set<String>> seen = new LinkedHashMap<>();
         int markerCount = 0;
@@ -115,16 +102,7 @@ final class ProviderSignatureDetector {
                 System.arraycopy(window, window.length - tailLength, tail, 0, tailLength);
             }
         }
-        return new DetectionResult(scores);
-    }
-
-    private static void prioritizeSingular(List<String> providers) {
-        int singularIndex = providers.indexOf(Provider.SINGULAR);
-        int appsFlyerIndex = providers.indexOf(Provider.APPSFLYER);
-        if (singularIndex >= 0 && appsFlyerIndex >= 0 && appsFlyerIndex < singularIndex) {
-            // Singular is the initial first-party classification; disk IDs resolve real conflicts.
-            Collections.swap(providers, singularIndex, appsFlyerIndex);
-        }
+        return scores;
     }
 
     private static int signatureWeight(String signature) {
