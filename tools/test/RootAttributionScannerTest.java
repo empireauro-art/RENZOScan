@@ -157,6 +157,9 @@ public final class RootAttributionScannerTest {
                 "Arrows fallback must scan the small Singular folders before anything else");
         check(!light.contains("$d/databases") && !light.contains("sqlite3 -readonly"),
                 "the first pass must exit without traversing or querying app databases");
+            check(light.contains("grep -aoEi") && !light.contains("dd if=")
+                            && light.contains("*.abx"),
+                    "the light command must use grep for text and retain ABX-only Base64");
 
         String databaseOnly = RootAttributionScanner.buildSingularFallbackDatabaseCommandForPaths(
                 Collections.singletonList("com.ecffri.arrows"),
@@ -200,6 +203,11 @@ public final class RootAttributionScannerTest {
                     "Arrows light stage must filter oversized files and Unity/media extensions");
             check(!command.contains("sqlite3 -readonly") && !command.contains("$d/databases"),
                     "the light stage must not traverse app databases");
+            check(command.contains("grep -aoEi") && command.contains("fastf(){")
+                            && command.contains("*.abx") && command.contains("FILE_TEXT_BEGIN")
+                            && command.contains("exit 23") && command.contains("then exit 0")
+                            && !command.contains("dd if="),
+                    "Arrows light pass must grep small text, stop at its first hit, and reserve Base64 for ABX");
             RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", command}, 6000L);
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
