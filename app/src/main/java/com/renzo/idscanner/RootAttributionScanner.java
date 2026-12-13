@@ -400,17 +400,12 @@ final class RootAttributionScanner {
             relativeFiles.add("shared_prefs/com.singular.sdk.prefs.xml");
         }
 
-        // Probe the small Adjust preference files during every targeted scan as well.
-        // A DEX-first AppsFlyer/Singular result must not hide real Adjust evidence on disk.
-        relativeFiles.add("shared_prefs/adjust_preferences.xml");
-        relativeFiles.add("shared_prefs/AdjustIoPreferences.xml");
-        relativeFiles.add("shared_prefs/AdjustIoPreferences");
-        relativeFiles.add("shared_prefs/AdjustIoActivityState.xml");
-        relativeFiles.add("shared_prefs/AdjustIoActivityState");
-        relativeFiles.add("shared_prefs/AdjustIoPackageQueue.xml");
-        relativeFiles.add("shared_prefs/AdjustIoPackageQueue");
-        relativeFiles.add("shared_prefs/AdjustAttribution.xml");
-        relativeFiles.add("shared_prefs/adjust.xml");
+        if (Provider.ADJUST.equals(provider) || "all".equals(provider)) {
+            relativeFiles.add("shared_prefs/AdjustIoActivityState.xml");
+            relativeFiles.add("shared_prefs/AdjustIoPackageQueue.xml");
+            relativeFiles.add("shared_prefs/AdjustAttribution.xml");
+            relativeFiles.add("shared_prefs/adjust.xml");
+        }
 
         StringBuilder command = new StringBuilder(1500);
         if (enforceRoot) {
@@ -1035,9 +1030,8 @@ final class RootAttributionScanner {
                     && activeRecords.containsKey(Provider.APPSFLYER);
             boolean activeSingular = activeRecords != null
                     && activeRecords.containsKey(Provider.SINGULAR);
-            // Real Adjust storage is stronger than incidental DEX/Singular markers when
-            // this package has no usable AppsFlyer installation ID.
-            if (hasAdjustStorage && !activeAppsFlyer) {
+            // An Adjust adapter must not lose to empty/leftover first-party preference files.
+            if (hasAdjustStorage && !activeAppsFlyer && !activeSingular) {
                 addProvider(providers, pkg, Provider.ADJUST);
             }
         }
