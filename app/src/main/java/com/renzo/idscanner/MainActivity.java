@@ -27,6 +27,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.text.InputType;
 import android.view.Gravity;
@@ -67,6 +69,7 @@ public class MainActivity extends Activity {
     private static final int WHITE = Color.rgb(250, 250, 252);
     private static final int MUTED = Color.rgb(184, 190, 201);
     private static final int PANEL_TEXT = Color.rgb(238, 241, 247);
+    private static final int REFRESHING_TEXT = 0xFF9E9E9E;
     private static final String STATE_PREFS = "renzo_state";
     private static final String ROOT_VERIFIED = "root_verified";
     private static final String INTRO_SHOWN = "team_cashauro_intro_shown";
@@ -214,6 +217,18 @@ public class MainActivity extends Activity {
             this.value = value;
         }
     }
+
+    private final Handler refreshHandler = new Handler(Looper.getMainLooper());
+    private boolean isScanning;
+    private int refreshDots = 1;
+    private final Runnable refreshTicker = new Runnable() {
+        @Override public void run() {
+            if (!isScanning || !appScreenVisible || isFinishing() || isDestroyed()) return;
+            refreshDots = ScanStatus.nextRefreshFrame(refreshDots);
+            renderRefreshingIndicator();
+            refreshHandler.postDelayed(this, 350L);
+        }
+    };
 
     private final ExecutorService workers = Executors.newFixedThreadPool(2);
     // Keep package-manager refreshes isolated from root/DEX scans so UPDATE APPS stays responsive.
@@ -737,8 +752,7 @@ public class MainActivity extends Activity {
                             }
                             renderSelection();
                             if (Provider.ADJUST.equals(selectedProvider)) {
-                                setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
-                                        ? ScanStatus.COMPLETED : ScanStatus.READY);
+                                setScanStatus(ScanStatus.adjustResult(gaidValue));
                             } else {
                                 setScanStatus(ScanStatus.SCANNING);
                             }
@@ -870,6 +884,7 @@ public class MainActivity extends Activity {
     private void showRootGate() {
         rootGateVisible = true;
         appScreenVisible = false;
+        stopRefreshingAnimation(true);
         View outgoing = host.getChildCount() > 1
                 ? host.getChildAt(host.getChildCount() - 1) : null;
         if (host.getChildCount() > 2) host.removeViews(1, host.getChildCount() - 2);
@@ -1312,11 +1327,7 @@ public class MainActivity extends Activity {
 
     private void setScanStatus(String value) {
         if (scanStatus == null || statusPanel == null || scanStatusIcon == null) return;
-        String status = value == null ? ScanStatus.READY : value;
-        // A provider failure must never overwrite VERIFIED while its valid ID remains visible.
-        if (ScanStatus.FAILED.equals(status) && hasValidDisplayedProviderId()) {
-            status = ScanStatus.COMPLETED;
-        }
+        String status = ScanStatus.normalize(value, isScanning, hasValidDisplayedProviderId());
         boolean completed = ScanStatus.COMPLETED.equals(status);
         int background;
         int border;
@@ -1432,7 +1443,7 @@ public class MainActivity extends Activity {
         selectedAppText.setEllipsize(TextUtils.TruncateAt.END);
         selectedAppText.setPadding(dp(9), dp(2), dp(9), dp(2));
         selectedAppText.setBackground(glassDrawable(false));
-        selectedAppText.setOnClickListener(v -> cyclePlaySimpleProviderFromTitle());
+        selectedAppText.setOnClickListener(v -> cycleSelectedProviderFromTitle());
         selectedRow.addView(selectedAppText, new LinearLayout.LayoutParams(
                 0, dp(36), 1f));
 
@@ -1694,8 +1705,7 @@ public class MainActivity extends Activity {
                 renderSelection();
                 updateTileVisuals();
                 if (selectedItem != null && Provider.ADJUST.equals(selectedProvider)) {
-                    setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
-                            ? ScanStatus.COMPLETED : ScanStatus.READY);
+                    setScanStatus(ScanStatus.adjustResult(gaidValue));
                 }
             });
         });
@@ -2073,8 +2083,7 @@ public class MainActivity extends Activity {
                 current.scanComplete = true;
                 if (!selectedProviderManuallyChosen) {
                     String remembered = state.getString("primary_provider::" + packageName, null);
-                    if (ProviderResolver.isPlaySimplePackage(packageName)
-                            && Provider.isSupported(remembered)
+                    if (Provider.isSupported(remembered)
                             && detectedNow.contains(remembered)) {
                         selectedProvider = remembered;
                         selectedProviderManuallyChosen = true;
@@ -2092,14 +2101,14 @@ public class MainActivity extends Activity {
                 List<String> rootProviders = store.getRootProviders(packageName);
                 Map<String, String> records = store.getForPackage(packageName);
                 List<String> activeProviders = ProviderResolver.activeProviders(
-                        packageName, detected, rootProviders, records, gaidValue);
+                        detected, rootProviders, records, gaidValue);
                 String rememberedProvider = state.getString("primary_provider::" + packageName, null);
                 String providerForRead = providerForRootScan;
                 if (TextUtils.isEmpty(providerForRead)) {
                     providerForRead = Provider.isSupported(rememberedProvider)
                             && activeProviders.contains(rememberedProvider)
                             ? rememberedProvider
-                            : ProviderResolver.preferred(packageName, detected, rootProviders, records, gaidValue);
+                            : ProviderResolver.preferred(detected, rootProviders, records, gaidValue);
                 }
 
                 String savedRecord = providerForRead == null
@@ -2150,6 +2159,7 @@ public class MainActivity extends Activity {
                 if (requestId != selectionGeneration || Thread.currentThread().isInterrupted()
                         || !appScreenVisible || isFinishing() || isDestroyed()) return;
 
+                stopRefreshingAnimation(true);
                 Item current = findItem(packageName);
                 if (current != null) {
                     current.detectedProviders = detectedResult;
@@ -2157,8 +2167,7 @@ public class MainActivity extends Activity {
                     current.scanComplete = true;
                     selectedItem = current;
                     if (!selectedProviderManuallyChosen
-                            || (!ProviderResolver.isPlaySimplePackage(packageName)
-                            && !availableProviders(current).contains(selectedProvider))) {
+                            || !candidateProviders(current).contains(selectedProvider)) {
                         selectedProvider = preferredProvider(current);
                         selectedProviderManuallyChosen = false;
                     }
@@ -2178,8 +2187,7 @@ public class MainActivity extends Activity {
                         ? SingularValueValidator.isValidGaid(gaidValue)
                         : hasExtractedIdentifier(selectedProvider, selectedRecord));
                 if (Provider.ADJUST.equals(selectedProvider)) {
-                    setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
-                            ? ScanStatus.COMPLETED : ScanStatus.READY);
+                    setScanStatus(ScanStatus.adjustResult(gaidValue));
                 } else {
                     boolean scanCompleted = rootSucceededResult
                             && !lastRootDiagnostic.contains("TIME LIMIT")
@@ -2332,8 +2340,7 @@ public class MainActivity extends Activity {
                                     ? selectedProvider : preferredProvider(current);
                             renderSelection();
                             if (Provider.ADJUST.equals(selectedProvider)) {
-                                setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
-                                        ? ScanStatus.COMPLETED : ScanStatus.READY);
+                                setScanStatus(ScanStatus.adjustResult(gaidValue));
                             } else {
                                 setScanStatus(hasImmediateSelectionData(current)
                                         ? ScanStatus.COMPLETED : ScanStatus.FAILED);
@@ -2426,10 +2433,9 @@ public class MainActivity extends Activity {
         Map<String, String> records = store.getForPackage(item.pkg);
         String savedPrimary = state.getString("primary_provider::" + item.pkg, null);
         List<String> active = ProviderResolver.activeProviders(
-                item.pkg, item.detectedProviders, item.rootProviders, records, gaidValue);
+                item.detectedProviders, item.rootProviders, records, gaidValue);
         if (Provider.isSupported(savedPrimary) && active.contains(savedPrimary)) return savedPrimary;
-        return ProviderResolver.preferred(
-                item.pkg, item.detectedProviders, item.rootProviders, records, gaidValue);
+        return ProviderResolver.preferred(item.detectedProviders, item.rootProviders, records, gaidValue);
     }
 
 
@@ -2804,12 +2810,10 @@ public class MainActivity extends Activity {
         List<String> detectedCandidates = selectedItem.detectedProviders == null
                 ? Collections.emptyList() : selectedItem.detectedProviders;
         boolean keepManualChoice = item.pkg.equals(previousPackage) && previousManualChoice
-                && (ProviderResolver.isPlaySimplePackage(item.pkg)
-                ? detectedCandidates.contains(previousProvider)
-                : availableProviders(selectedItem).contains(previousProvider));
+                && detectedCandidates.contains(previousProvider);
         String savedProvider = state.getString("primary_provider::" + item.pkg, null);
-        boolean restoreSavedChoice = ProviderResolver.isPlaySimplePackage(item.pkg)
-                && Provider.isSupported(savedProvider) && detectedCandidates.contains(savedProvider);
+        boolean restoreSavedChoice = Provider.isSupported(savedProvider)
+                && detectedCandidates.contains(savedProvider);
         selectedProviderManuallyChosen = keepManualChoice || restoreSavedChoice;
         selectedProvider = keepManualChoice ? previousProvider
                 : (restoreSavedChoice ? savedProvider : preferredProvider(selectedItem));
@@ -2820,10 +2824,9 @@ public class MainActivity extends Activity {
         showSelectedAppOrScan(selectedItem, requestId);
     }
 
-    /** Cycles only PlaySimple's DEX-discovered SDKs from the existing title strip. */
-    private void cyclePlaySimpleProviderFromTitle() {
-        if (selectedItem == null || !appScreenVisible
-                || !ProviderResolver.isPlaySimplePackage(selectedItem.pkg)) return;
+    /** Cycles the selected app's DEX-discovered SDKs from the existing title strip. */
+    private void cycleSelectedProviderFromTitle() {
+        if (selectedItem == null || !appScreenVisible) return;
         List<String> detected = selectedItem.detectedProviders == null
                 ? Collections.emptyList() : selectedItem.detectedProviders;
         if (detected.size() < 2) return;
@@ -2862,6 +2865,7 @@ public class MainActivity extends Activity {
                 selectedProvider, state.getBoolean(ROOT_VERIFIED, false));
         persistDebugLogSnapshot(lastDebugLog);
         if (Provider.ADJUST.equals(selectedProvider)) {
+            stopRefreshingAnimation(true);
             lastDebugLog = ScanTraceLogger.append(lastDebugLog, "SCAN RESULT",
                     "Adjust uses the device GAID. No per-app root storage extraction was requested.");
             persistDebugLogSnapshot(lastDebugLog);
@@ -2879,6 +2883,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (hasImmediateSelectionData(item)) {
+            stopRefreshingAnimation(true);
             lastDebugLog = ScanTraceLogger.append(lastDebugLog, "SCAN RESULT",
                     "Valid identifier already available in the local RecordStore cache; no new root command was executed.");
             lastDebugLog = ScanTraceLogger.append(lastDebugLog, "CACHED FILE PROVIDERS",
@@ -2903,43 +2908,71 @@ public class MainActivity extends Activity {
 
     private void renderSelectionLoading() {
         if (providerCard == null || selectedAppText == null || selectedItem == null) return;
-
-        // Keep any already-known IDs visible immediately. A fresh read runs in the
-        // background and replaces these values only when newer data is actually found.
+        startRefreshingAnimation();
         renderSelection();
-        if (selectedProvider != null) {
-            providerCard.value.setTextColor(0xFFFFD86B);
-            fullExportCard.value.setTextColor(0xFFFFD86B);
-            if (Provider.APPSFLYER.equals(selectedProvider)) {
-                if (TextUtils.isEmpty(selectedProviderId)) setTextWithFade(providerCard.value, "REFRESHING…");
-                if (TextUtils.isEmpty(selectedFullExport)) setTextWithFade(fullExportCard.value, "CHECKING FULL EXPORT…");
-            } else if (Provider.SINGULAR.equals(selectedProvider)) {
-                if (TextUtils.isEmpty(selectedSingularInstallId)) singularInstallValue.setText("REFRESHING…");
-                if (TextUtils.isEmpty(selectedSingularSdid)) singularSdidValue.setText("REFRESHING…");
-            } else if (Provider.ADJUST.equals(selectedProvider)
-                    && TextUtils.isEmpty(selectedGaidValue)) {
-                setTextWithFade(adjustGaidCard.value, "READING GAID…");
-            }
-        }
+        renderRefreshingIndicator();
 
         selectedAppText.setText(selectedItem.label + "  •  "
-                + (selectedProvider == null ? "SCANNING SDK" :
-                Provider.displayName(selectedProvider).toUpperCase() + " • UPDATING"));
+                + (selectedProvider == null ? "SCANNING SDK"
+                : Provider.displayName(selectedProvider).toUpperCase() + " • UPDATING"));
         selectedAppText.setTextColor(0xFFFFD86B);
         renderSecondaryProviderAction();
-        if (scanStatus != null) {
-            if (Provider.ADJUST.equals(selectedProvider)) {
-                setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
-                        ? ScanStatus.COMPLETED : ScanStatus.READY);
-            } else if (selectedProvider == null) {
-                setScanStatus(ScanStatus.READY);
+        setScanStatus(ScanStatus.SCANNING);
+    }
+
+    private void startRefreshingAnimation() {
+        isScanning = true;
+        refreshDots = 1;
+        refreshHandler.removeCallbacks(refreshTicker);
+        renderRefreshingIndicator();
+        refreshHandler.postDelayed(refreshTicker, 350L);
+    }
+
+    private void stopRefreshingAnimation(boolean finishScan) {
+        refreshHandler.removeCallbacks(refreshTicker);
+        if (finishScan) isScanning = false;
+    }
+
+    private void renderRefreshingIndicator() {
+        if (!isScanning) return;
+        String refreshing = ScanStatus.refreshing(refreshDots);
+
+        if (providerCard != null) {
+            if (TextUtils.isEmpty(selectedProviderId)) {
+                setTextWithFade(providerCard.value, refreshing);
+                providerCard.value.setTextColor(REFRESHING_TEXT);
             } else {
-                setScanStatus(ScanStatus.SCANNING);
+                setTextWithFade(providerCard.value, selectedProviderId);
+                providerCard.value.setTextColor(0xFFD4AF37);
             }
+        }
+        if (fullExportCard != null) {
+            if (TextUtils.isEmpty(selectedFullExport)) {
+                setTextWithFade(fullExportCard.value, refreshing);
+                fullExportCard.value.setTextColor(REFRESHING_TEXT);
+            } else {
+                setTextWithFade(fullExportCard.value, compact(selectedFullExport, 36));
+                fullExportCard.value.setTextColor(0xFFD4AF37);
+            }
+        }
+        if (Provider.SINGULAR.equals(selectedProvider)) {
+            if (TextUtils.isEmpty(selectedSingularInstallId) && singularInstallValue != null) {
+                singularInstallValue.setText(refreshing);
+                singularInstallValue.setTextColor(REFRESHING_TEXT);
+            }
+            if (TextUtils.isEmpty(selectedSingularSdid) && singularSdidValue != null) {
+                singularSdidValue.setText(refreshing);
+                singularSdidValue.setTextColor(REFRESHING_TEXT);
+            }
+        } else if (Provider.ADJUST.equals(selectedProvider)
+                && adjustGaidCard != null && adjustGaidCard.root.getVisibility() == View.VISIBLE
+                && !SingularValueValidator.isValidGaid(selectedGaidValue)) {
+            setTextWithFade(adjustGaidCard.value, refreshing);
+            adjustGaidCard.value.setTextColor(REFRESHING_TEXT);
         }
     }
 
-    private void renderProviderSelector(List<String> available) {
+        private void renderProviderSelector(List<String> available) {
         if (providerSelectorRow == null) return;
         providerSelectorRow.removeAllViews();
         if (available == null || available.size() <= 1) {
@@ -3017,11 +3050,8 @@ public class MainActivity extends Activity {
             return;
         }
 
-        List<String> available = availableProviders(selectedItem);
         String primaryProvider = preferredProvider(selectedItem);
         if (selectedProvider == null || !candidateProviders(selectedItem).contains(selectedProvider)
-                || (selectedProviderManuallyChosen && !available.contains(selectedProvider)
-                && !ProviderResolver.isPlaySimplePackage(selectedItem.pkg))
                 || (!selectedProviderManuallyChosen && !selectedProvider.equals(primaryProvider))) {
             selectedProvider = primaryProvider;
             selectedProviderManuallyChosen = false;
@@ -3031,6 +3061,15 @@ public class MainActivity extends Activity {
             setSingularPanelVisible(false);
             metricsRow.setVisibility(View.VISIBLE);
             adjustGaidCard.root.setVisibility(View.GONE);
+            if (isScanning) {
+                providerCard.heading.setText("02  PROVIDER ID");
+                selectedAppText.setText(selectedItem.label + "  •  SCANNING");
+                selectedAppText.setTextColor(REFRESHING_TEXT);
+                renderRefreshingIndicator();
+                renderSecondaryProviderAction();
+                refreshMetricCardGlows();
+                return;
+            }
             boolean hasCandidates = !candidateProviders(selectedItem).isEmpty();
             providerCard.heading.setText(hasCandidates ? "02  PROVIDER ID" : "02  APPS ID ****");
             setTextWithFade(providerCard.value, hasCandidates
@@ -3087,19 +3126,30 @@ public class MainActivity extends Activity {
             adjustGaidCard.root.setVisibility(View.VISIBLE);
             adjustGaidCard.heading.setText("GAID  •  ADVERTISING ID");
             setTextWithFade(adjustGaidCard.value, TextUtils.isEmpty(selectedGaidValue)
-                    ? "GAID NOT AVAILABLE" : selectedGaidValue);
+                    ? (isScanning ? ScanStatus.refreshing(refreshDots) : "GAID NOT AVAILABLE")
+                    : selectedGaidValue);
             adjustGaidCard.value.setTextColor(TextUtils.isEmpty(selectedGaidValue)
-                    ? MUTED : 0xFFD4AF37);
+                    ? (isScanning ? REFRESHING_TEXT : MUTED) : 0xFFD4AF37);
             selectedProviderId = selectedGaidValue;
             selectedFullExport = null;
             selectedAppText.setText(selectedItem.label + "  •  ADJUST");
             selectedAppText.setTextColor(WHITE);
             renderSecondaryProviderAction();
+            if (isScanning && !SingularValueValidator.isValidGaid(selectedGaidValue)) {
+                renderRefreshingIndicator();
+            }
             refreshMetricCardGlows();
             return;
         } else {
             setSingularPanelVisible(false);
             selectedAppText.setText(selectedItem.label);
+        }
+
+        if (isScanning) {
+            renderRefreshingIndicator();
+            renderSecondaryProviderAction();
+            refreshMetricCardGlows();
+            return;
         }
 
         if (!TextUtils.isEmpty(selectedProviderId)) {
@@ -3169,8 +3219,7 @@ public class MainActivity extends Activity {
                     renderSelection();
                     updateTileVisuals();
                     if (selectedItem != null && Provider.ADJUST.equals(selectedProvider)) {
-                        setScanStatus(SingularValueValidator.isValidGaid(gaidValue)
-                                ? ScanStatus.COMPLETED : ScanStatus.READY);
+                        setScanStatus(ScanStatus.adjustResult(gaidValue));
                     } else if (scanStatus != null && selectedItem == null) {
                         setScanStatus(ScanStatus.READY);
                     }
@@ -3192,7 +3241,11 @@ public class MainActivity extends Activity {
     }
 
     private void copyFullExport() {
-        String label = Provider.SINGULAR.equals(selectedProvider)
+        if (Provider.ADJUST.equals(selectedProvider)) {
+            copyValue("GAID", selectedGaidValue, "GAID is not available on this device");
+            return;
+        }
+        String label = Provider.SINGULAR.equals(selectedProvider);
                 ? (selectedFullExport != null && selectedFullExport.split("\\|", -1).length >= 3
                 ? "GAID|SDID|Install ID" : "GAID|SDID")
                 : Provider.APPSFLYER.equals(selectedProvider)
@@ -3828,7 +3881,23 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (isScanning && appScreenVisible) {
+            refreshHandler.removeCallbacks(refreshTicker);
+            refreshHandler.post(refreshTicker);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        refreshHandler.removeCallbacks(refreshTicker);
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
+        stopRefreshingAnimation(true);
         super.onDestroy();
         cancelActiveSdkScans();
         sdkScanWorkers.shutdownNow();
