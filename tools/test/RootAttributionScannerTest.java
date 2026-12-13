@@ -98,10 +98,13 @@ public final class RootAttributionScannerTest {
         check(quick.contains("base64") && !quick.contains("grep -aoE")
                         && !quick.contains("head -c") && !quick.contains("find "),
                 "quick scan must transport whole known files without shell discovery");
-        check(quick.contains("$d/shared_prefs/$p.v2.playerprefs.xml")
+        check(quick.contains("files/datastore/pref-singular-id.preferences_pb")
+                        && quick.contains("files/datastore/pref_persisted_asid.preferences_pb")
+                        && !quick.contains("UnityPlayer.xml")
+                        && !quick.contains("$d/shared_prefs/$p.v2.playerprefs.xml")
                         && !quick.contains("settings_ssaid.xml")
                         && !quick.contains("abx2xml"),
-                "Singular quick scan must read exact Unity prefs without system binary conversion");
+                "Singular quick scan must read only explicit preference files, leaving Unity to deep rescue");
         check(RootAttributionScanner.installIdScanTimeoutMs() == 60000L,
                 "Install ID scan must use the 60-second timeout");
 
