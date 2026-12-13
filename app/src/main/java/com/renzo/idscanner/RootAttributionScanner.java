@@ -688,34 +688,34 @@ final class RootAttributionScanner {
 
         StringBuilder command = new StringBuilder(2400);
         if (enforceRoot) {
-            command.append("if [ \\\"$(id -u 2>/dev/null)\\\" != 0 ]; then ")
-                    .append("printf 'RENZO_ROOT_DENIED\\\\n'; exit 77; fi; ");
+            command.append("if [ \"$(id -u 2>/dev/null)\" != 0 ]; then ")
+                    .append("printf 'RENZO_ROOT_DENIED\\n'; exit 77; fi; ");
         }
-        command.append("printf '").append(ROOT_MARKER).append("\\\\n'; ")
-                .append("fastf(){ f=\\\"$1\\\"; [ -r \\\"$f\\\" ] || return 1; ")
-                .append("n=$(wc -c < \\\"$f\\\" 2>/dev/null); ")
-                .append("[ -n \\\"$n\\\" ] && [ \\\"$n\\\" -le 65536 ] 2>/dev/null || return 1; ")
-                .append("case \\\"$f\\\" in *.abx|*.ABX) ")
-                .append("printf '\\\\n").append(FILE_BASE64_BEGIN).append("\\\\t%s\\\\n' \\\"$f\\\"; ")
-                .append("base64 \\\"$f\\\" 2>/dev/null | tr -d '\\\\r\\\\n'; ")
-                .append("printf '\\\\n").append(FILE_END).append("\\\\n'; return 0 ;; esac; ")
-                .append("hit=$(tr -d '\\\\000' < \\\"$f\\\" 2>/dev/null | ")
+        command.append("printf '").append(ROOT_MARKER).append("\\n'; ")
+                .append("fastf(){ f=\"$1\"; [ -r \"$f\" ] || return 1; ")
+                .append("n=$(wc -c < \"$f\" 2>/dev/null); ")
+                .append("[ -n \"$n\" ] && [ \"$n\" -le 65536 ] 2>/dev/null || return 1; ")
+                .append("case \"$f\" in *.abx|*.ABX) ")
+                .append("printf '\\n").append(FILE_BASE64_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                .append("base64 \"$f\" 2>/dev/null | tr -d '\\r\\n'; ")
+                .append("printf '\\n").append(FILE_END).append("\\n'; return 0 ;; esac; ")
+                .append("hit=$(tr -d '\\000' < \"$f\" 2>/dev/null | ")
                 .append("grep -aoEi '.{0,80}(sdid|singular|install_id|install_receipt_id|attribution_install_id|siid|device_id|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}).{0,100}' 2>/dev/null | head -n 8); ")
-                .append("[ -n \\\"$hit\\\" ] || return 1; ")
-                .append("printf '\\\\n").append(FILE_TEXT_BEGIN).append("\\\\t%s\\\\n' \\\"$f\\\"; ")
-                .append("printf '%s\\\\n' \\\"$hit\\\"; ")
-                .append("printf '\\\\n").append(FILE_END).append("\\\\n'; return 0; }; ")
-                .append("quick(){ f=\\\"$1\\\"; lower=$(printf '%s' \\\"$f\\\" | tr '[:upper:]' '[:lower:]'); ")
-                .append("case \\\"$lower\\\" in *.ogg|*.mp3|*.wav|*.png|*.jpg|*.jpeg|*.webp|*.bundle|*.asset|*.ress|*.obb|*.so|*.apk|*.jar) return 1 ;; esac; return 0; }; ")
-                .append("scan_dir(){ root=\\\"$1\\\"; [ -d \\\"$root\\\" ] || return 1; ")
-                .append("find \\\"$root\\\" -maxdepth 4 -type f -size -65537c 2>/dev/null | while IFS= read -r f; do ")
-                .append("quick \\\"$f\\\" || continue; fastf \\\"$f\\\" && exit 23; done; [ \\\"$?\\\" -eq 23 ]; }; ")
-                .append("scan_app(){ d=\\\"$1\\\"; [ -d \\\"$d\\\" ] || return 1; ")
-                .append("printf 'RENZO_APP_DIR\\\\t%s\\\\n' \\\"$p\\\"; ")
-                .append("scan_dir \\\"$d/shared_prefs\\\" && return 0; ")
-                .append("scan_dir \\\"$d/.singular\\\" && return 0; ")
-                .append("scan_dir \\\"$d/files\\\" && return 0; ")
-                .append("scan_dir \\\"$d/no_backup\\\" && return 0; return 1; }; ");
+                .append("[ -n \"$hit\" ] || return 1; ")
+                .append("printf '\\n").append(FILE_TEXT_BEGIN).append("\\t%s\\n' \"$f\"; ")
+                .append("printf '%s\\n' \"$hit\"; ")
+                .append("printf '\\n").append(FILE_END).append("\\n'; return 0; }; ")
+                .append("quick(){ f=\"$1\"; lower=$(printf '%s' \"$f\" | tr '[:upper:]' '[:lower:]'); ")
+                .append("case \"$lower\" in *.ogg|*.mp3|*.wav|*.png|*.jpg|*.jpeg|*.webp|*.bundle|*.asset|*.ress|*.obb|*.so|*.apk|*.jar) return 1 ;; esac; return 0; }; ")
+                .append("scan_dir(){ root=\"$1\"; [ -d \"$root\" ] || return 1; ")
+                .append("find \"$root\" -maxdepth 4 -type f -size -65537c 2>/dev/null | while IFS= read -r f; do ")
+                .append("quick \"$f\" || continue; fastf \"$f\" && exit 23; done; [ \"$?\" -eq 23 ]; }; ")
+                .append("scan_app(){ d=\"$1\"; [ -d \"$d\" ] || return 1; ")
+                .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; ")
+                .append("scan_dir \"$d/shared_prefs\" && return 0; ")
+                .append("scan_dir \"$d/.singular\" && return 0; ")
+                .append("scan_dir \"$d/files\" && return 0; ")
+                .append("scan_dir \"$d/no_backup\" && return 0; return 1; }; ");
 
         for (String pkg : packages) {
             command.append("p=").append(shellQuote(pkg)).append("; ");
@@ -727,15 +727,15 @@ final class RootAttributionScanner {
                             .append("; then exit 0; fi; ");
                 }
             }
-            command.append("real_d=$(dumpsys package \\\"$p\\\" 2>/dev/null | ")
-                    .append("grep -m1 'dataDir=' | cut -d= -f2 | tr -d '\\\\r'); ")
-                    .append("case \\\"$real_d\\\" in */\\\"$p\\\") if scan_app \\\"$real_d\\\"; then exit 0; fi ;; esac; ");
+            command.append("real_d=$(dumpsys package \"$p\" 2>/dev/null | ")
+                    .append("grep -m1 'dataDir=' | cut -d= -f2 | tr -d '\\r'); ")
+                    .append("case \"$real_d\" in */\"$p\") if scan_app \"$real_d\"; then exit 0; fi ;; esac; ");
             for (String base : new String[]{externalDataRoot, alternateExternalDataRoot}) {
                 String trimmed = trimTrailingSlash(base);
                 if (trimmed.isEmpty()) continue;
                 command.append("ext=").append(shellQuote(trimmed + "/" + pkg)).append("; ")
-                        .append("[ -d \\\\\\\"$ext/.singular\\\\\\\" ] 2>/dev/null || true; ")
-                        .append("if scan_app \\\\\\\"$ext\\\\\\\"; then exit 0; fi; ");
+                        .append("[ -d \"$ext/.singular\" ] 2>/dev/null || true; ")
+                        .append("if scan_app \"$ext\"; then exit 0; fi; ");
             }
         }
         command.append("exit 0");
