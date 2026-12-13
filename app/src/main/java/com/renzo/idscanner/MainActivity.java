@@ -2239,7 +2239,7 @@ public class MainActivity extends Activity {
                 Map<String, String> refreshed = store.getForPackage(pkg);
                 String primary = ProviderResolver.preferred(pkg, detected,
                         singularRootProviders, refreshed, gaidValue);
-                boolean selectedAppsFlyer = ProviderResolver.shouldRunAppsFlyerFallback(
+                boolean selectedAppsFlyer = ProviderFallbackPolicy.shouldRunAppsFlyerFallback(
                         requestedProvider, requestedProviderManuallyChosen, primary,
                         refreshed.get(Provider.APPSFLYER), gaidValue);
                 if (selectedAppsFlyer) {

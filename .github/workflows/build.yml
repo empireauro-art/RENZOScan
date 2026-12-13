@@ -48,6 +48,7 @@ jobs:
             app/src/main/java/com/renzo/idscanner/ScanStatus.java \
             app/src/main/java/com/renzo/idscanner/ScanTraceLogger.java \
             app/src/main/java/com/renzo/idscanner/ProviderResolver.java \
+            app/src/main/java/com/renzo/idscanner/ProviderFallbackPolicy.java \
             app/src/main/java/com/renzo/idscanner/SingularValueValidator.java \
             app/src/main/java/com/renzo/idscanner/ProviderRecordMerger.java \
             tools/test/ProviderRecordMergerTest.java \

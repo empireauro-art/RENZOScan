@@ -110,22 +110,22 @@ public final class ProviderResolverTest {
     }
 
     private static void appsFlyerFallbackRunsOnlyForTheResolvedOrManuallySelectedProvider() {
-        check(ProviderResolver.shouldRunAppsFlyerFallback(
+        check(ProviderFallbackPolicy.shouldRunAppsFlyerFallback(
                         null, false, Provider.APPSFLYER, null, GAID),
                 "automatic AppsFlyer primary gets deep rescue only when its ID is absent");
-        check(ProviderResolver.shouldRunAppsFlyerFallback(
+        check(ProviderFallbackPolicy.shouldRunAppsFlyerFallback(
                         Provider.APPSFLYER, true, Provider.ADJUST, null, GAID),
                 "manual AppsFlyer selection can explicitly request its deep rescue");
-        check(!ProviderResolver.shouldRunAppsFlyerFallback(
+        check(!ProviderFallbackPolicy.shouldRunAppsFlyerFallback(
                         null, false, Provider.ADJUST, null, GAID),
                 "automatic Adjust primary must not trigger AppsFlyer deep scanning");
-        check(!ProviderResolver.shouldRunAppsFlyerFallback(
+        check(!ProviderFallbackPolicy.shouldRunAppsFlyerFallback(
                         null, false, Provider.SINGULAR, null, GAID),
                 "automatic Singular primary must not trigger AppsFlyer deep scanning");
-        check(!ProviderResolver.shouldRunAppsFlyerFallback(
+        check(!ProviderFallbackPolicy.shouldRunAppsFlyerFallback(
                         Provider.APPSFLYER, true, Provider.APPSFLYER, AF_RECORD, GAID),
                 "a usable AppsFlyer ID skips deep scanning even when manually selected");
-        check(!ProviderResolver.shouldRunAppsFlyerFallback(
+        check(!ProviderFallbackPolicy.shouldRunAppsFlyerFallback(
                         Provider.ADJUST, true, Provider.APPSFLYER, null, GAID),
                 "manual Adjust selection must not trigger AppsFlyer rescue");
     }
