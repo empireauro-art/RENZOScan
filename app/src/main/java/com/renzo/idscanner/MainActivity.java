@@ -294,6 +294,9 @@ public class MainActivity extends Activity {
     private boolean appScreenVisible;
     private boolean appListRefreshRunning;
     private boolean appListRefreshQueued;
+    // Prevent duplicate APK-only SDK classification while a refreshed grid is being published.
+    private final Set<String> refreshSdkScanPackages =
+            Collections.synchronizedSet(new HashSet<>());
     private volatile long selectionGeneration;
     private volatile boolean rootCheckInProgress;
     private volatile String lastRootDiagnostic = "ROOT NOT CHECKED";
@@ -1700,77 +1703,122 @@ public class MainActivity extends Activity {
     private void refreshInstalledApps() {
         if (!appScreenVisible) return;
         if (appListRefreshRunning) {
-            // Coalesce rapid taps into one more refresh instead of dropping the user's request.
+            // Coalesce rapid taps; the button itself stays enabled and never waits for APK scans.
             appListRefreshQueued = true;
             return;
         }
-
-        // Give the user's refresh and later foreground selection priority over background root reads.
-        pauseBackgroundPrewarm();
-
-        // UPDATE APPS supersedes an in-flight selection so stale results cannot repaint
-        // the screen while the refreshed package catalog is being applied.
-        selectionGeneration++;
-        Future<?> previousSelection = activeSelectionTask;
-        if (previousSelection != null) previousSelection.cancel(true);
-        activeSelectionTask = null;
-        Future<?> startupDex = startupDexTask;
-        if (startupDex != null && !startupDex.isDone()) startupDex.cancel(true);
-        cancelActiveSdkScans();
 
         appListRefreshRunning = true;
         if (updateAppsButton != null) {
             updateAppsButton.setEnabled(true);
             updateAppsButton.setAlpha(1f);
-            updateAppsButton.setText("⟳  UPDATE APPS");
         }
-        if (scanStatus != null) setScanStatus(ScanStatus.SCANNING);
 
-        // Snapshot existing tiles on the UI thread. Existing icons and SDK findings are reused.
+        // Preserve the current selection by package name. No scan generation, identifier,
+        // card, provider, root-prewarm or selected-session state is touched by this action.
+        final String selectedPackage = selectedItem == null ? null : selectedItem.pkg;
         Map<String, Item> previous = new HashMap<>();
         for (Item item : items) previous.put(item.pkg, item);
 
-        appListWorker.execute(() -> {
-            List<Item> loaded;
-            try {
-                loaded = queryLauncherApps(previous);
-            } catch (RuntimeException error) {
-                loaded = null;
-            }
-            final List<Item> result = loaded;
-            runOnUiThread(() -> {
-                if (!appScreenVisible || isFinishing() || isDestroyed()) {
+        try {
+            appListWorker.execute(() -> {
+                List<Item> loaded;
+                try {
+                    loaded = queryLauncherAppsForRefresh(previous);
+                } catch (RuntimeException error) {
+                    loaded = null;
+                }
+                final List<Item> result = loaded;
+                runOnUiThread(() -> {
                     appListRefreshRunning = false;
-                    return;
-                }
-                if (result != null) {
-                    String selectedPackage = selectedItem == null ? null : selectedItem.pkg;
-                    items.clear();
-                    items.addAll(result);
-                    selectedItem = selectedPackage == null ? null : findItem(selectedPackage);
-                    if (selectedItem == null) selectedProvider = null;
-                    appCount.setText(items.size() + " APPS");
-                    rebuildGrid();
-                    renderSelection();
-                    // Classify every launcher app in the background immediately after the
-                    // list appears; users should not have to tap each tile to discover its SDK.
-                    scanProvidersForAllApps(new ArrayList<>(items));
-                    if (scanStatus != null && selectedItem == null) setScanStatus(ScanStatus.READY);
-                } else {
-                    if (scanStatus != null) {
-                        setScanStatus(ScanStatus.FAILED);
+                    if (!appScreenVisible || isFinishing() || isDestroyed()) {
+                        appListRefreshQueued = false;
+                        return;
                     }
-                    resumeBackgroundPrewarm();
-                }
 
-                appListRefreshRunning = false;
-                if (appListRefreshQueued) {
-                    appListRefreshQueued = false;
-                    refreshInstalledApps();
-                }
+                    if (result != null) {
+                        items.clear();
+                        items.addAll(result);
+
+                        // Retain the selected app even if it was uninstalled; if it remains
+                        // installed, refresh only its package metadata without clearing IDs.
+                        if (!TextUtils.isEmpty(selectedPackage)) {
+                            Item refreshedSelection = findItem(selectedPackage);
+                            if (refreshedSelection != null) selectedItem = refreshedSelection;
+                        }
+
+                        appCount.setText(items.size() + " APPS");
+                        rebuildGrid();
+
+                        // New/updated APKs are classified independently. This path only updates
+                        // their grid labels and never invokes root scanning or pre-warming.
+                        classifyRefreshedAppsForGrid(result);
+                        loadAppIconsInBackground(result);
+                    }
+
+                    if (updateAppsButton != null) {
+                        updateAppsButton.setEnabled(true);
+                        updateAppsButton.setAlpha(1f);
+                        updateAppsButton.setText("⟳  UPDATE APPS");
+                    }
+
+                    if (appListRefreshQueued) {
+                        appListRefreshQueued = false;
+                        refreshInstalledApps();
+                    }
+                });
             });
-            if (result != null) loadAppIconsInBackground(result);
-        });
+        } catch (RuntimeException error) {
+            appListRefreshRunning = false;
+            if (updateAppsButton != null) {
+                updateAppsButton.setEnabled(true);
+                updateAppsButton.setAlpha(1f);
+                updateAppsButton.setText("⟳  UPDATE APPS");
+            }
+        }
+    }
+
+    /**
+     * APK-only provider classification for newly installed or updated launcher apps.
+     * Deliberately does not share the all-app startup classifier because that classifier
+     * also schedules root pre-warming and can repaint the selected identifier cards.
+     */
+    private void classifyRefreshedAppsForGrid(List<Item> snapshot) {
+        if (snapshot == null || snapshot.isEmpty()) return;
+        for (Item item : snapshot) {
+            if (item == null || item.scanComplete || TextUtils.isEmpty(item.sourceDir)
+                    || TextUtils.isEmpty(item.pkg)) continue;
+            if (!refreshSdkScanPackages.add(item.pkg)) continue;
+
+            try {
+                sdkScanWorkers.execute(() -> {
+                    List<String> providers;
+                    try {
+                        // SdkScanner reads DEX entries from the installed base/split APKs and
+                        // delegates signature matching to ProviderSignatureDetector.
+                        providers = SdkScanner.scan(item.sourceDir,
+                                item.splitSourceDirs == null ? null : item.splitSourceDirs.clone());
+                    } catch (RuntimeException error) {
+                        providers = Collections.emptyList();
+                    }
+                    writeSdkScanCache(item.pkg, item.firstInstallTime,
+                            item.lastUpdateTime, providers);
+                    final List<String> detected = new ArrayList<>(providers);
+                    runOnUiThread(() -> {
+                        refreshSdkScanPackages.remove(item.pkg);
+                        if (!appScreenVisible || isFinishing() || isDestroyed()) return;
+                        Item current = findItem(item.pkg);
+                        if (current == null || current.lastUpdateTime != item.lastUpdateTime) return;
+                        current.detectedProviders = detected;
+                        current.scanComplete = true;
+                        applyTileVisual(current.pkg, selectedItem != null
+                                && current.pkg.equals(selectedItem.pkg));
+                    });
+                });
+            } catch (RuntimeException error) {
+                refreshSdkScanPackages.remove(item.pkg);
+            }
+        }
     }
 
     private void loadAppIconsInBackground(List<Item> snapshot) {
@@ -1878,6 +1926,16 @@ public class MainActivity extends Activity {
     }
 
     private List<Item> queryLauncherApps(Map<String, Item> previous) {
+        return queryLauncherApps(previous, false);
+    }
+
+    /** UPDATE APPS must preserve every stored identifier/root-provider record. */
+    private List<Item> queryLauncherAppsForRefresh(Map<String, Item> previous) {
+        return queryLauncherApps(previous, true);
+    }
+
+    private List<Item> queryLauncherApps(Map<String, Item> previous,
+                                         boolean preserveStoredProviderState) {
         PackageManager pm = getPackageManager();
         Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> results = pm.queryIntentActivities(query, 0);
@@ -1908,13 +1966,12 @@ public class MainActivity extends Activity {
                     item.label = String.valueOf(ri.loadLabel(pm));
                     // Defer potentially slow icon decoding until after app names render.
                     item.icon = pm.getDefaultActivityIcon();
-                    // A changed APK can ship a different attribution SDK. Discard cached
-                    // provider records from the previous installation version so the UI
-                    // cannot keep showing the old SDK after UPDATE APPS.
-                    if (old != null) {
+                    // During UPDATE APPS, never clear persisted root-provider evidence or IDs.
+                    if (old != null && !preserveStoredProviderState) {
                         store.clearRootProviders(pkg);
                     }
-                    List<String> cachedProviders = readSdkScanCache(pkg, item.firstInstallTime, packageUpdateTime);
+                    List<String> cachedProviders = readSdkScanCache(pkg,
+                            item.firstInstallTime, packageUpdateTime);
                     item.detectedProviders = cachedProviders == null
                             ? Collections.emptyList() : cachedProviders;
                     item.scanComplete = cachedProviders != null;
