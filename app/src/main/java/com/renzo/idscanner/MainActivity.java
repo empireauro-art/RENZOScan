@@ -1476,6 +1476,21 @@ public class MainActivity extends Activity {
         searchLp.leftMargin = dp(6);
         selectedRow.addView(searchButton, searchLp);
         page.addView(selectedRow);
+        providerSelectorRow = new LinearLayout(this);
+        providerSelectorRow.setOrientation(LinearLayout.HORIZONTAL);
+        providerSelectorRow.setGravity(Gravity.CENTER);
+        providerSelectorRow.setVisibility(View.GONE);
+        providerSelectorRow.setPadding(0, dp(4), 0, dp(2));
+        page.addView(providerSelectorRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        secondaryProviderRow = new LinearLayout(this);
+        secondaryProviderRow.setOrientation(LinearLayout.HORIZONTAL);
+        secondaryProviderRow.setGravity(Gravity.CENTER_VERTICAL);
+        secondaryProviderRow.setPadding(0, dp(2), 0, dp(3));
+        secondaryProviderRow.setVisibility(View.GONE);
+        page.addView(secondaryProviderRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private void buildAppNotOpenedBanner() {
@@ -1537,23 +1552,6 @@ public class MainActivity extends Activity {
             appNotOpenedBanner.setAlpha(1f);
             appNotOpenedBanner.setVisibility(View.GONE);
         }
-    }
-
-        providerSelectorRow = new LinearLayout(this);
-        providerSelectorRow.setOrientation(LinearLayout.HORIZONTAL);
-        providerSelectorRow.setGravity(Gravity.CENTER);
-        providerSelectorRow.setVisibility(View.GONE);
-        providerSelectorRow.setPadding(0, dp(4), 0, dp(2));
-        page.addView(providerSelectorRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        secondaryProviderRow = new LinearLayout(this);
-        secondaryProviderRow.setOrientation(LinearLayout.HORIZONTAL);
-        secondaryProviderRow.setGravity(Gravity.CENTER_VERTICAL);
-        secondaryProviderRow.setPadding(0, dp(2), 0, dp(3));
-        secondaryProviderRow.setVisibility(View.GONE);
-        page.addView(secondaryProviderRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private void showAppSearchDialog() {
