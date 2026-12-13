@@ -1308,7 +1308,6 @@ final class RootAttributionScanner {
                 if (looksAdjustStorage(normalized)) hasAdjustStorage = true;
             }
 
-            if (hasAppsFlyerStorage) addProvider(providers, pkg, Provider.APPSFLYER);
             if (hasAppsFlyerStorage || deepScan) {
                 String appsFlyerId = firstAppsFlyerValue(files,
                         new String[]{"AF_INSTALLATION", "appsflyer_id", "af_uid",
