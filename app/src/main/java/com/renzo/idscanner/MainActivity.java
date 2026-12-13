@@ -2168,10 +2168,17 @@ public class MainActivity extends Activity {
                     singularTarget.pkg = packageName;
                     singularTarget.label = item.label;
                     singularTarget.detectedProviders = new ArrayList<>(detected);
+                    String diagnosticBeforeFallback = lastRootDiagnostic;
                     boolean singularFallbackSucceeded = runRootExtraction(
                             Collections.singletonList(singularTarget),
                             Collections.singletonList(packageName),
                             Provider.SINGULAR, false);
+                    // A secondary Singular rescue must not turn a successful AppsFlyer/Adjust
+                    // selection into FAILED merely because the optional fallback shell failed.
+                    boolean singularIsSelectedResult = Provider.SINGULAR.equals(providerForRootScan)
+                            || (TextUtils.isEmpty(providerForRootScan)
+                            && Provider.SINGULAR.equals(detectedPrimary));
+                    if (!singularIsSelectedResult) lastRootDiagnostic = diagnosticBeforeFallback;
                     rootScanSucceeded = singularFallbackSucceeded || rootScanSucceeded;
                 }
             }
