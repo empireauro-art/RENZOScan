@@ -27,6 +27,12 @@ final class ProviderResolver {
     static List<String> displayProviders(List<String> detected, List<String> rootProviders,
                                          Map<String, String> records, String deviceGaid) {
         if (rootProviders != null && !rootProviders.isEmpty()) {
+            boolean hasAppsFlyerId = hasUsableIdentifier(Provider.APPSFLYER,
+                    records == null ? null : records.get(Provider.APPSFLYER), deviceGaid);
+            // Adjust's app-private preferences outrank incidental SDK namespaces in DEX.
+            if (rootProviders.contains(Provider.ADJUST) && !hasAppsFlyerId) {
+                return Collections.singletonList(Provider.ADJUST);
+            }
             for (String provider : PRIMARY_ORDER) {
                 if (rootProviders.contains(provider)
                         && hasUsableIdentifier(provider, records == null ? null : records.get(provider),

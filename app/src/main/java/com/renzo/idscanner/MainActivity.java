@@ -1432,6 +1432,9 @@ public class MainActivity extends Activity {
         selectedAppText.setEllipsize(TextUtils.TruncateAt.END);
         selectedAppText.setPadding(dp(9), dp(2), dp(9), dp(2));
         selectedAppText.setBackground(glassDrawable(false));
+        selectedAppText.setClickable(true);
+        selectedAppText.setFocusable(true);
+        selectedAppText.setOnClickListener(v -> cycleSelectedProviderFromTitle());
         selectedRow.addView(selectedAppText, new LinearLayout.LayoutParams(
                 0, dp(36), 1f));
 
@@ -2070,7 +2073,16 @@ public class MainActivity extends Activity {
                 if (current == null) return;
                 current.detectedProviders = detectedNow;
                 current.scanComplete = true;
-                if (!selectedProviderManuallyChosen) selectedProvider = preferredProvider(current);
+                if (!selectedProviderManuallyChosen) {
+                    String remembered = state.getString("primary_provider::" + packageName, null);
+                    if (Provider.isSupported(remembered)
+                            && candidateProviders(current).contains(remembered)) {
+                        selectedProvider = remembered;
+                        selectedProviderManuallyChosen = true;
+                    } else {
+                        selectedProvider = preferredProvider(current);
+                    }
+                }
                 renderSelection();
                 updateTileVisuals();
             });
@@ -2146,8 +2158,16 @@ public class MainActivity extends Activity {
                     current.scanComplete = true;
                     selectedItem = current;
                     if (!selectedProviderManuallyChosen
-                            || !availableProviders(current).contains(selectedProvider)) {
-                        selectedProvider = preferredProvider(current);
+                            || !candidateProviders(current).contains(selectedProvider)) {
+                        String remembered = state.getString("primary_provider::" + packageName, null);
+                        if (Provider.isSupported(remembered)
+                                && candidateProviders(current).contains(remembered)) {
+                            selectedProvider = remembered;
+                            selectedProviderManuallyChosen = true;
+                        } else {
+                            selectedProvider = preferredProvider(current);
+                            selectedProviderManuallyChosen = false;
+                        }
                     }
                     renderSelection();
                     updateTileVisuals();
@@ -2787,14 +2807,41 @@ public class MainActivity extends Activity {
         Item current = findItem(item.pkg);
         selectedItem = current == null ? item : current;
 
+        List<String> candidates = candidateProviders(selectedItem);
+        String rememberedProvider = state.getString("primary_provider::" + item.pkg, null);
         boolean keepManualChoice = item.pkg.equals(previousPackage) && previousManualChoice
-                && availableProviders(selectedItem).contains(previousProvider);
-        selectedProviderManuallyChosen = keepManualChoice;
-        selectedProvider = keepManualChoice ? previousProvider : preferredProvider(selectedItem);
+                && candidates.contains(previousProvider);
+        boolean restoreSavedChoice = Provider.isSupported(rememberedProvider)
+                && candidates.contains(rememberedProvider);
+        selectedProviderManuallyChosen = keepManualChoice || restoreSavedChoice;
+        selectedProvider = keepManualChoice ? previousProvider
+                : (restoreSavedChoice ? rememberedProvider : preferredProvider(selectedItem));
         long requestId = ++selectionGeneration;
 
         updateTileVisuals();
         animateSelectedTile();
+        showSelectedAppOrScan(selectedItem, requestId);
+    }
+
+    /** Cycles through every SDK signature found in the selected APK from the title bar. */
+    private void cycleSelectedProviderFromTitle() {
+        if (selectedItem == null || !appScreenVisible) return;
+        List<String> candidates = candidateProviders(selectedItem);
+        if (candidates.size() < 2) return;
+
+        int currentIndex = candidates.indexOf(selectedProvider);
+        String nextProvider = candidates.get((currentIndex + 1 + candidates.size()) % candidates.size());
+        selectedProvider = nextProvider;
+        selectedProviderManuallyChosen = true;
+        state.edit().putString("primary_provider::" + selectedItem.pkg, nextProvider).apply();
+
+        Future<?> previousTask = activeSelectionTask;
+        if (previousTask != null) previousTask.cancel(true);
+        activeSelectionTask = null;
+
+        long requestId = ++selectionGeneration;
+        renderSelection();
+        updateTileVisuals();
         showSelectedAppOrScan(selectedItem, requestId);
     }
 
@@ -2973,10 +3020,8 @@ public class MainActivity extends Activity {
             return;
         }
 
-        List<String> available = availableProviders(selectedItem);
         String primaryProvider = preferredProvider(selectedItem);
         if (selectedProvider == null || !candidateProviders(selectedItem).contains(selectedProvider)
-                || (selectedProviderManuallyChosen && !available.contains(selectedProvider))
                 || (!selectedProviderManuallyChosen && !selectedProvider.equals(primaryProvider))) {
             selectedProvider = primaryProvider;
             selectedProviderManuallyChosen = false;

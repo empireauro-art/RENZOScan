@@ -1772,24 +1772,37 @@ public final class RootAttributionScannerTest {
     private static void testAdjustArtifactsAreDetectedWithoutFirstPartyIds() throws Exception {
         File root = Files.createTempDirectory("renzo-adjust-storage").toFile();
         try {
-            String pkg = "com.example.adjustonly";
+            String pkg = "in.playsimple.triple.tile";
             File prefs = new File(new File(new File(root, "data"), pkg), "shared_prefs");
             check(prefs.mkdirs(), "Adjust shared preferences should be created");
+            write(new File(prefs, "adjust_preferences.xml"),
+                    "<map><string name=\"adid\">adjust-adid-value</string>"
+                            + "<string name=\"gps_adid\">12345678-1234-1234-1234-123456789abc</string></map>");
+            write(new File(prefs, "AdjustIoPreferences.xml"),
+                    "<map><string name=\"gps_adid\">12345678-1234-1234-1234-123456789abc</string></map>");
             write(new File(prefs, "AdjustIoActivityState.xml"),
                     "<map><string name=\"trackerEnabled\">true</string></map>");
+            write(new File(prefs, "AdjustIoPackageQueue.xml"),
+                    "<map><string name=\"queue\">[]</string></map>");
+
+            // Even with AppsFlyer as the requested DEX candidate, scan its small Adjust file set.
             String command = RootAttributionScanner.buildCommandForPaths(
                     Collections.singletonList(pkg), new File(root, "data").getAbsolutePath(),
                     new File(root, "user").getAbsolutePath(), new File(root, "user_de").getAbsolutePath(),
                     new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
                     new File(root, "gms").getAbsolutePath(), new File(root, "secure.xml").getAbsolutePath(),
-                    false, "all", false);
+                    false, Provider.APPSFLYER, false);
+            check(command.contains("adjust_preferences.xml")
+                            && command.contains("AdjustIoPreferences.xml")
+                            && command.contains("AdjustIoPackageQueue.xml"),
+                    "targeted AppsFlyer scans must also read the known Adjust preference files");
             RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", command}, 5000L);
             RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
                     shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
-                    Collections.singletonList(pkg), "all", false);
+                    Collections.singletonList(pkg), Provider.APPSFLYER, false);
             check(report.providersByPackage.get(pkg).contains(Provider.ADJUST),
-                    "Adjust app-private files must identify Adjust without DEX signatures");
+                    "Adjust app-private files must identify Adjust without an AppsFlyer ID");
             check(!report.providersByPackage.get(pkg).contains(Provider.APPSFLYER)
                             && !report.providersByPackage.get(pkg).contains(Provider.SINGULAR),
                     "Adjust-only storage must not be mislabeled as first-party providers");

@@ -33,6 +33,20 @@ public final class ProviderResolverTest {
                         records, "55062214-6f9f-47ca-8740-222d6a6e12bb")
                         .equals(Collections.singletonList(Provider.ADJUST)),
                 "actual Adjust files must override incidental AppsFlyer/Singular DEX adapters");
+
+        records.put(Provider.SINGULAR, "sdid-123|install-456|gaid-789");
+        check(ProviderResolver.displayProviders(detected,
+                        Arrays.asList(Provider.SINGULAR, Provider.ADJUST),
+                        records, "55062214-6f9f-47ca-8740-222d6a6e12bb")
+                        .equals(Collections.singletonList(Provider.ADJUST)),
+                "Adjust disk evidence must win when no usable AppsFlyer installation ID exists");
+        records.put(Provider.APPSFLYER, "af-123|cached-aid|app-aid|Mozilla/5.0");
+        check(ProviderResolver.displayProviders(detected,
+                        Arrays.asList(Provider.APPSFLYER, Provider.ADJUST),
+                        records, "55062214-6f9f-47ca-8740-222d6a6e12bb")
+                        .equals(Collections.singletonList(Provider.APPSFLYER)),
+                "a real AppsFlyer installation ID must prevent Adjust storage from overriding it");
+        records.clear();
         List<String> fallback = ProviderResolver.displayProviders(detected,
                 Collections.emptyList(), records, null);
         check(fallback.size() == 1 && Provider.SINGULAR.equals(fallback.get(0)),
