@@ -130,6 +130,35 @@ public final class RootAttributionScannerTest {
                         && fallback.contains("grep -aoEi")
                         && !fallback.contains(".dump"),
                 "targeted fallback must query at most 50 Singular events and retain the 16KB grep fallback");
+
+        String light = RootAttributionScanner.buildSingularFallbackLightCommandForPaths(
+                Collections.singletonList("com.ecffri.arrows"),
+                "/data/user/0", "/data/data", "/data/user_de/0",
+                "/sdcard/Android/data", "/storage/emulated/0/Android/data", false);
+        check(light.contains("/data/user/0/com.ecffri.arrows/shared_prefs")
+                        && light.contains("/data/user_de/0/com.ecffri.arrows/.singular")
+                        && light.contains("/sdcard/Android/data/com.ecffri.arrows/files")
+                        && light.contains("/storage/emulated/0/Android/data/com.ecffri.arrows/no_backup"),
+                "Arrows light pass must cover shared_prefs, .singular, files, and no_backup across private, DE, and external roots");
+        check(light.indexOf("sf \\"$d/shared_prefs\\"")
+                        < light.indexOf("ff \\"$d/.singular\\"")
+                        && light.indexOf("ff \\"$d/.singular\\"")
+                        < light.indexOf("ff \\"$d/files\\"")
+                        && light.indexOf("ff \\"$d/files\\"")
+                        < light.indexOf("sf \\"$d/no_backup\\""),
+                "Arrows fallback must scan the small Singular folders before anything else");
+        check(!light.contains("df \\"$d/databases\\"")
+                        && !light.contains("sqlite3 -readonly"),
+                "the first pass must exit without traversing or querying app databases");
+
+        String databaseOnly = RootAttributionScanner.buildSingularFallbackDatabaseCommandForPaths(
+                Collections.singletonList("com.ecffri.arrows"),
+                "/data/user/0", "/data/data", "/data/user_de/0",
+                "/sdcard/Android/data", "/storage/emulated/0/Android/data", false);
+        check(databaseOnly.contains("df \\"$d/databases\\"")
+                        && databaseOnly.contains("sqlite3 -readonly")
+                        && !databaseOnly.contains("ff \\"$d/files\\""),
+                "SQLite traversal must be isolated to the second pass after light extraction fails");
     }
 
     private static void testSingularFallbackIsScopedToOneSelectedApp() {

@@ -245,17 +245,45 @@ final class RootAttributionScanner {
                     trace.section("FALLBACK DECISION");
                     trace.add("Missing SDID packages", ScanTraceLogger.joinValues(missingSdid));
                 }
-                String fallbackCommand = buildSingularFallbackCommand(missingSdid);
-                RootShellExecutor.Result fallbackResult = executeRootCommand(
-                        fallbackCommand, scriptDirectory, SINGULAR_FALLBACK_SCAN_TIMEOUT_MS);
-                if (trace != null) trace.command("SINGULAR FALLBACK", fallbackCommand, fallbackResult);
-                Report fallback = trace == null
-                        ? parseOutput(fallbackResult.stdout, fallbackResult.stderr,
-                        fallbackResult.exitCode, fallbackResult.timedOut,
+                long fallbackStartedNanos = System.nanoTime();
+                String lightCommand = buildSingularFallbackLightCommand(missingSdid);
+                RootShellExecutor.Result lightResult = executeRootCommand(
+                        lightCommand, scriptDirectory, SINGULAR_FALLBACK_SCAN_TIMEOUT_MS);
+                if (trace != null) trace.command("SINGULAR FALLBACK • LIGHT STORAGE",
+                        lightCommand, lightResult);
+                Report lightFallback = trace == null
+                        ? parseOutput(lightResult.stdout, lightResult.stderr,
+                        lightResult.exitCode, lightResult.timedOut,
                         missingSdid, Provider.SINGULAR, false, false, true)
-                        : parseOutput(fallbackResult.stdout, fallbackResult.stderr,
-                        fallbackResult.exitCode, fallbackResult.timedOut,
+                        : parseOutput(lightResult.stdout, lightResult.stderr,
+                        lightResult.exitCode, lightResult.timedOut,
                         missingSdid, Provider.SINGULAR, false, false, true, trace);
+
+                Report fallback = lightFallback;
+                List<String> stillMissing = packagesMissingSingularSdid(missingSdid, lightFallback);
+                // Do not walk SQLite/databases unless the lightweight folders produced
+                // no valid SDID or promotable Install ID for the selected package.
+                if (!stillMissing.isEmpty() && lightFallback.rootAvailable
+                        && lightFallback.commandSucceeded && !lightFallback.timedOut) {
+                    long elapsedMs = Math.max(0L,
+                            (System.nanoTime() - fallbackStartedNanos) / 1_000_000L);
+                    long remainingMs = SINGULAR_FALLBACK_SCAN_TIMEOUT_MS - elapsedMs;
+                    if (remainingMs > 0L) {
+                        String databaseCommand = buildSingularFallbackDatabaseCommand(stillMissing);
+                        RootShellExecutor.Result databaseResult = executeRootCommand(
+                                databaseCommand, scriptDirectory, remainingMs);
+                        if (trace != null) trace.command("SINGULAR FALLBACK • DATABASES",
+                                databaseCommand, databaseResult);
+                        Report databaseFallback = trace == null
+                                ? parseOutput(databaseResult.stdout, databaseResult.stderr,
+                                databaseResult.exitCode, databaseResult.timedOut,
+                                stillMissing, Provider.SINGULAR, false, false, true)
+                                : parseOutput(databaseResult.stdout, databaseResult.stderr,
+                                databaseResult.exitCode, databaseResult.timedOut,
+                                stillMissing, Provider.SINGULAR, false, false, true, trace);
+                        fallback = mergeSingularFallback(lightFallback, databaseFallback);
+                    }
+                }
                 primary = mergeSingularFallback(primary, fallback);
             }
         }
@@ -587,12 +615,22 @@ final class RootAttributionScanner {
 
     /** Runs only after the fixed-file Singular quick scan failed to return an SDID. */
     private static String buildSingularFallbackCommand(List<String> packageNames) {
-        return buildSingularFallbackCommandForPaths(packageNames,
+        return buildSingularFallbackLightCommand(packageNames);
+    }
+
+    private static String buildSingularFallbackLightCommand(List<String> packageNames) {
+        return buildSingularFallbackLightCommandForPaths(packageNames,
                 "/data/user/0", "/data/data", "/data/user_de/0",
                 "/sdcard/Android/data", "/storage/emulated/0/Android/data", true);
     }
 
-    /** Reads all bounded app-owned storage only after the selected package misses the fast scan. */
+    private static String buildSingularFallbackDatabaseCommand(List<String> packageNames) {
+        return buildSingularFallbackDatabaseCommandForPaths(packageNames,
+                "/data/user/0", "/data/data", "/data/user_de/0",
+                "/sdcard/Android/data", "/storage/emulated/0/Android/data", true);
+    }
+
+    /** Compatibility builder: returns both phases for deterministic command tests. */
     static String buildSingularFallbackCommandForPaths(List<String> packageNames,
                                                         String userDataRoot,
                                                         String dataRoot,
@@ -600,8 +638,40 @@ final class RootAttributionScanner {
                                                         String externalDataRoot,
                                                         String alternateExternalDataRoot,
                                                         boolean enforceRoot) {
+        return buildSingularFallbackPhaseCommandForPaths(packageNames, userDataRoot, dataRoot,
+                userDeRoot, externalDataRoot, alternateExternalDataRoot, enforceRoot, true, true);
+    }
+
+    /** Light first pass: shared_prefs, .singular, files, and no_backup only. */
+    static String buildSingularFallbackLightCommandForPaths(List<String> packageNames,
+                                                             String userDataRoot,
+                                                             String dataRoot,
+                                                             String userDeRoot,
+                                                             String externalDataRoot,
+                                                             String alternateExternalDataRoot,
+                                                             boolean enforceRoot) {
+        return buildSingularFallbackPhaseCommandForPaths(packageNames, userDataRoot, dataRoot,
+                userDeRoot, externalDataRoot, alternateExternalDataRoot, enforceRoot, true, false);
+    }
+
+    /** Expensive database pass; called only when the light pass has no valid SDID. */
+    static String buildSingularFallbackDatabaseCommandForPaths(List<String> packageNames,
+                                                                 String userDataRoot,
+                                                                 String dataRoot,
+                                                                 String userDeRoot,
+                                                                 String externalDataRoot,
+                                                                 String alternateExternalDataRoot,
+                                                                 boolean enforceRoot) {
+        return buildSingularFallbackPhaseCommandForPaths(packageNames, userDataRoot, dataRoot,
+                userDeRoot, externalDataRoot, alternateExternalDataRoot, enforceRoot, false, true);
+    }
+
+    private static String buildSingularFallbackPhaseCommandForPaths(
+            List<String> packageNames, String userDataRoot, String dataRoot, String userDeRoot,
+            String externalDataRoot, String alternateExternalDataRoot, boolean enforceRoot,
+            boolean includeLightFiles, boolean includeDatabases) {
         List<String> packages = validPackages(packageNames);
-        StringBuilder command = new StringBuilder(1500);
+        StringBuilder command = new StringBuilder(1800);
         if (enforceRoot) {
             command.append("if [ \"$(id -u 2>/dev/null)\" != 0 ]; then ")
                     .append("printf 'RENZO_ROOT_DENIED\\n'; exit 77; fi; ");
@@ -641,28 +711,36 @@ final class RootAttributionScanner {
                 .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
                 .append("case \"$f\" in */.*|*/.*/*|*singular*|*sdid*|*install*|*playerprefs*|*UnityPlayer*|*.xml|*.json|*.txt|*.conf|*.properties|*.db*|*.sqlite*) continue ;; esac; ")
                 .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
-                .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi; done; }; ")
-                .append("df(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
-                .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
-                .append("case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
-                .append("if [ \"$n\" -le 4194304 ] 2>/dev/null && command -v sqlite3 >/dev/null 2>&1; then ")
-                .append("rows=$(sqlite3 -readonly \"$f\" \"SELECT * FROM singular_events LIMIT 50;\" 2>/dev/null | head -c 16384); ")
-                .append("if [ -n \"$rows\" ]; then printf '\\n").append(FILE_TEXT_BEGIN)
-                .append("\\t%s#singular_events\\n' \"$f\"; printf '%s\\n' \"$rows\"; ")
-                .append("printf '\\n").append(FILE_END).append("\\n'; continue; fi; fi ;; esac; ")
-                .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi; done; }; ")
-                .append("lf(){ root=\"$1\"; base=\"$2\"; [ -d \"$root\" ] || return; ")
+                .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi; done; }; ");
+        if (includeDatabases) {
+            command.append("df(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
+                    .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | while IFS= read -r f; do ")
+                    .append("n=$(wc -c < \"$f\" 2>/dev/null); [ -n \"$n\" ] || continue; ")
+                    .append("case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
+                    .append("if [ \"$n\" -le 4194304 ] 2>/dev/null && command -v sqlite3 >/dev/null 2>&1; then ")
+                    .append("rows=$(sqlite3 -readonly \"$f\" \"SELECT * FROM singular_events LIMIT 50;\" 2>/dev/null | head -c 16384); ")
+                    .append("if [ -n \"$rows\" ]; then printf '\\n").append(FILE_TEXT_BEGIN)
+                    .append("\\t%s#singular_events\\n' \"$f\"; printf '%s\\n' \"$rows\"; ")
+                    .append("printf '\\n").append(FILE_END).append("\\n'; continue; fi; fi ;; esac; ")
+                    .append("if [ \"$n\" -le 65536 ] 2>/dev/null; then rf \"$f\"; else tf \"$f\"; bf \"$f\"; fi; done; }; ");
+        }
+        command.append("lf(){ root=\"$1\"; base=\"$2\"; [ -d \"$root\" ] || return; ")
                 .append("find \"$root\" -maxdepth 4 -type f 2>/dev/null | head -n 40 | ")
                 .append("while IFS= read -r f; do rel=$(printf '%s' \"$f\" | sed \"s#^$base/##\"); ")
                 .append("printf 'RENZO_SINGULAR_FILE\\t%s\\t%s\\n' \"$p\" \"$rel\"; ")
-                .append("done; }; ")
-                .append("scanapp(){ d=\"$1\"; [ -d \"$d\" ] || return; ")
-                .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; ")
-                .append("sf \"$d/shared_prefs\"; lf \"$d/shared_prefs\" \"$d\"; ")
-                .append("sf \"$d/no_backup\"; lf \"$d/no_backup\" \"$d\"; ")
-                .append("ff \"$d/files\"; lf \"$d/files\" \"$d\"; ")
-                .append("df \"$d/databases\"; lf \"$d/databases\" \"$d\"; }; ");
+                .append("done; }; ");
+        command.append("scanapp(){ d=\"$1\"; [ -d \"$d\" ] || return; ")
+                .append("printf 'RENZO_APP_DIR\\t%s\\n' \"$p\"; ");
+        if (includeLightFiles) {
+            command.append("sf \"$d/shared_prefs\"; lf \"$d/shared_prefs\" \"$d\"; ")
+                    .append("ff \"$d/.singular\"; lf \"$d/.singular\" \"$d\"; ")
+                    .append("ff \"$d/files\"; lf \"$d/files\" \"$d\"; ")
+                    .append("sf \"$d/no_backup\"; lf \"$d/no_backup\" \"$d\"; ");
+        }
+        if (includeDatabases) {
+            command.append("df \"$d/databases\"; lf \"$d/databases\" \"$d\"; ");
+        }
+        command.append("}; ");
 
         for (String pkg : packages) {
             command.append("p=").append(shellQuote(pkg)).append("; ");
@@ -675,13 +753,21 @@ final class RootAttributionScanner {
             // Resolve Android's authoritative package data directory only in fallback.
             command.append("real_d=$(dumpsys package \"$p\" 2>/dev/null | ")
                     .append("grep -m1 'dataDir=' | cut -d= -f2 | tr -d '\\r'); ")
-                    .append("case \"$real_d\" in /*/\"$p\") scanapp \"$real_d\" ;; esac; ");
+                    .append("case \"$real_d\" in */\"$p\") scanapp \"$real_d\" ;; esac; ");
             for (String base : new String[]{externalDataRoot, alternateExternalDataRoot}) {
                 String trimmed = trimTrailingSlash(base);
                 if (trimmed.isEmpty()) continue;
                 command.append("ext=")
-                        .append(shellQuote(trimmed + "/" + pkg))
-                        .append("; ff \"$ext\"; lf \"$ext\" \"$ext\"; ");
+                        .append(shellQuote(trimmed + "/" + pkg)).append("; ");
+                if (includeLightFiles) {
+                    command.append("sf \"$ext/shared_prefs\"; lf \"$ext/shared_prefs\" \"$ext\"; ")
+                            .append("ff \"$ext/.singular\"; lf \"$ext/.singular\" \"$ext\"; ")
+                            .append("ff \"$ext/files\"; lf \"$ext/files\" \"$ext\"; ")
+                            .append("sf \"$ext/no_backup\"; lf \"$ext/no_backup\" \"$ext\"; ");
+                }
+                if (includeDatabases) {
+                    command.append("df \"$ext/databases\"; lf \"$ext/databases\" \"$ext\"; ");
+                }
             }
         }
         command.append("exit 0");

@@ -8,6 +8,7 @@ import java.util.List;
 public final class ProviderSignatureDetectorTest {
     public static void main(String[] args) throws Exception {
         detectsAllSupportedProviders();
+        detectsAdjustEntryClassAlone();
         detectsSignatureAcrossReadBoundary();
         detectsSingularInternalPackage();
         ranksStrongAdjustClassAboveIncidentalSDKNamespaces();
@@ -23,6 +24,14 @@ public final class ProviderSignatureDetectorTest {
                 new ByteArrayInputStream(dexText.getBytes(StandardCharsets.UTF_8)));
         assertEquals(List.of(Provider.SINGULAR, Provider.APPSFLYER, Provider.ADJUST), found,
                 "strong SDK entry classes rank ahead of weaker config signatures");
+    }
+
+    private static void detectsAdjustEntryClassAlone() throws Exception {
+        String dexText = "prefix Lcom/adjust/sdk/Adjust; suffix";
+        List<String> found = ProviderSignatureDetector.detect(
+                new ByteArrayInputStream(dexText.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(List.of(Provider.ADJUST), found,
+                "Adjust bootstrap class must be detected when it is the only SDK signature");
     }
 
     private static void detectsSignatureAcrossReadBoundary() throws Exception {

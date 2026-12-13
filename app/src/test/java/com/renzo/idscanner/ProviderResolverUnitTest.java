@@ -16,7 +16,7 @@ public final class ProviderResolverUnitTest {
     private static final String GAID = "55062214-6f9f-47ca-8740-222d6a6e12bb";
 
     @Test
-    public void ordinaryAppsKeepOriginalDexOrderAndNeverPromoteAdjustDex() {
+    public void adjustOnlyDexIsRestoredWhileMixedFirstPartyDexOrderIsUntouched() {
         assertEquals(Provider.SINGULAR, ProviderResolver.preferred(
                 "com.example.singular",
                 Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER, Provider.ADJUST),
@@ -25,8 +25,16 @@ public final class ProviderResolverUnitTest {
                 "com.example.appsflyer",
                 Arrays.asList(Provider.APPSFLYER, Provider.ADJUST, Provider.SINGULAR),
                 Collections.emptyList(), Collections.emptyMap(), null));
-        assertEquals(null, ProviderResolver.preferred(
+        assertEquals(Provider.ADJUST, ProviderResolver.preferred(
                 "com.example.adjustdex", Collections.singletonList(Provider.ADJUST),
+                Collections.emptyList(), Collections.emptyMap(), null));
+        assertEquals(Provider.APPSFLYER, ProviderResolver.preferred(
+                "com.example.mixedadjustaf",
+                Arrays.asList(Provider.ADJUST, Provider.APPSFLYER),
+                Collections.emptyList(), Collections.emptyMap(), null));
+        assertEquals(Provider.SINGULAR, ProviderResolver.preferred(
+                "com.example.mixedadjustsingular",
+                Arrays.asList(Provider.ADJUST, Provider.SINGULAR),
                 Collections.emptyList(), Collections.emptyMap(), null));
     }
 
@@ -64,10 +72,14 @@ public final class ProviderResolverUnitTest {
     }
 
     @Test
-    public void adjustDexMarkerWithoutAdjustFilesIsNeverEnough() {
-        assertEquals(null, ProviderResolver.preferred(
+    public void adjustDexOnlyIsDisplayedAndMixedDexDoesNotOverrideFirstParty() {
+        assertEquals(Provider.ADJUST, ProviderResolver.preferred(
                 "com.example.onlydexadjust", Collections.singletonList(Provider.ADJUST),
                 Collections.emptyList(), Collections.emptyMap(), GAID));
+        assertEquals(Collections.singletonList(Provider.ADJUST),
+                ProviderResolver.activeProviders("com.example.onlydexadjust",
+                        Collections.singletonList(Provider.ADJUST), Collections.emptyList(),
+                        Collections.emptyMap(), GAID));
         assertEquals(Provider.APPSFLYER, ProviderResolver.preferred(
                 "com.example.adjustmarker",
                 Arrays.asList(Provider.ADJUST, Provider.APPSFLYER),

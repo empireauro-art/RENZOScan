@@ -58,6 +58,18 @@ final class ProviderResolver {
         if (hasSingularId) return Collections.singletonList(Provider.SINGULAR);
         if (hasAppsFlyerId) return Collections.singletonList(Provider.APPSFLYER);
 
+        // Restore the initial Adjust-only DEX classification. Mixed SDK APKs retain the
+        // original Singular/AppsFlyer order and can resolve to Adjust only from real disk files.
+        boolean hasAdjustDex = detected != null && detected.contains(Provider.ADJUST);
+        boolean hasFirstPartyDex = detected != null
+                && (detected.contains(Provider.SINGULAR) || detected.contains(Provider.APPSFLYER));
+        boolean hasFirstPartyDiskEvidence = rootProviders != null
+                && (rootProviders.contains(Provider.SINGULAR)
+                || rootProviders.contains(Provider.APPSFLYER));
+        if (hasAdjustDex && !hasFirstPartyDex && !hasFirstPartyDiskEvidence) {
+            return Collections.singletonList(Provider.ADJUST);
+        }
+
         // RootAttributionScanner reports Adjust here only when Adjust storage was found on disk.
         boolean hasAdjustFiles = rootProviders != null && rootProviders.contains(Provider.ADJUST);
         if (hasAdjustFiles) return Collections.singletonList(Provider.ADJUST);

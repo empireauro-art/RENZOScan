@@ -24,10 +24,18 @@ public final class ProviderResolverTest {
                         "com.example.appsflyer", appsFlyerFirst, Collections.emptyList(), records, null)),
                 "clean APK ranking must keep AppsFlyer first when its DEX evidence ranks first");
 
-        check(ProviderResolver.preferred("com.example.adjustdex",
+        check(Provider.ADJUST.equals(ProviderResolver.preferred("com.example.adjustdex",
                         Collections.singletonList(Provider.ADJUST), Collections.emptyList(),
-                        records, null) == null,
-                "Adjust DEX alone must not classify an ordinary app as Adjust");
+                        records, null)),
+                "Adjust-only DEX signature must classify an ordinary Adjust app before root scan");
+        check(Provider.APPSFLYER.equals(ProviderResolver.preferred("com.example.mixedadjustaf",
+                        Arrays.asList(Provider.ADJUST, Provider.APPSFLYER), Collections.emptyList(),
+                        records, null)),
+                "mixed Adjust + AppsFlyer DEX must retain the first-party AppsFlyer ranking");
+        check(Provider.SINGULAR.equals(ProviderResolver.preferred("com.example.mixedadjustsingular",
+                        Arrays.asList(Provider.ADJUST, Provider.SINGULAR), Collections.emptyList(),
+                        records, null)),
+                "mixed Adjust + Singular DEX must retain the first-party Singular ranking");
 
         check(Provider.ADJUST.equals(ProviderResolver.preferred(
                         "in.playsimple.triple.tile.matchgame", appsFlyerFirst,
