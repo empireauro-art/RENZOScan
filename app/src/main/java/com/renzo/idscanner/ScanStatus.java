@@ -12,4 +12,24 @@ final class ScanStatus {
     static String result(boolean succeeded) {
         return succeeded ? COMPLETED : FAILED;
     }
+
+    static String refreshing(int dots) {
+        int count = Math.max(1, Math.min(3, dots));
+        return "Refreshing" + ".".repeat(count);
+    }
+
+    static int nextRefreshFrame(int current) {
+        return current >= 3 ? 1 : Math.max(1, current + 1);
+    }
+
+    static String normalize(String requested, boolean scanning, boolean hasValidId) {
+        String status = requested == null ? READY : requested;
+        if (scanning && FAILED.equals(status)) return SCANNING;
+        if (FAILED.equals(status) && hasValidId) return COMPLETED;
+        return status;
+    }
+
+    static String adjustResult(String gaid) {
+        return SingularValueValidator.isValidGaid(gaid) ? COMPLETED : READY;
+    }
 }
