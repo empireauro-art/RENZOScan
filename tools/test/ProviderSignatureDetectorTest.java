@@ -10,8 +10,7 @@ public final class ProviderSignatureDetectorTest {
         detectsAllSupportedProviders();
         detectsAdjustEntryClassAlone();
         detectsSignatureAcrossReadBoundary();
-        ignoresIncidentalProviderNamespaces();
-        coreSingularSignaturesOverrideAppsFlyerResidue();
+        detectsSingularInternalPackage();
         ranksStrongAdjustClassAboveIncidentalSDKNamespaces();
         ignoresUnrelatedText();
         System.out.println("ProviderSignatureDetectorTest: OK");
@@ -19,8 +18,8 @@ public final class ProviderSignatureDetectorTest {
 
     private static void detectsAllSupportedProviders() throws Exception {
         String dexText = "prefix Lcom/appsflyer/AppsFlyerLib; middle "
-                + "Lcom/adjust/sdk/Adjust; another "
-                + "Lcom/singular/sdk/SingularConfig; suffix";
+                + "Lcom/adjust/sdk/AdjustConfig; another "
+                + "Lcom/singular/sdk/Singular; suffix";
         List<String> found = ProviderSignatureDetector.detect(
                 new ByteArrayInputStream(dexText.getBytes(StandardCharsets.UTF_8)));
         assertEquals(List.of(Provider.SINGULAR, Provider.APPSFLYER, Provider.ADJUST), found,
@@ -45,35 +44,20 @@ public final class ProviderSignatureDetectorTest {
         assertEquals(List.of(Provider.APPSFLYER), found, "signature split across chunks");
     }
 
-    private static void ignoresIncidentalProviderNamespaces() throws Exception {
-        String dexText = "Lcom/appsflyer/ Lcom/adjust/sdk/AdjustConfig; "
-                + "Lcom/singular/sdk/internal/DeviceInfo;";
+    private static void detectsSingularInternalPackage() throws Exception {
+        String dexText = "prefix Lcom/singular/sdk/internal/DeviceInfo; suffix";
         List<String> found = ProviderSignatureDetector.detect(
                 new ByteArrayInputStream(dexText.getBytes(StandardCharsets.UTF_8)));
-        assertEquals(List.of(), found,
-                "incidental SDK namespaces without bootstrap classes must not classify the app");
-    }
-
-    private static void coreSingularSignaturesOverrideAppsFlyerResidue() throws Exception {
-        for (String singular : List.of(
-                "Lcom/singular/sdk/Singular;",
-                "Lcom/singular/sdk/SingularConfig;",
-                "com/singular/sdk/SingularBridge")) {
-            String dexText = "Lcom/appsflyer/AppsFlyerLib; " + singular;
-            List<String> found = ProviderSignatureDetector.detect(
-                    new ByteArrayInputStream(dexText.getBytes(StandardCharsets.UTF_8)));
-            assertEquals(List.of(Provider.SINGULAR, Provider.APPSFLYER), found,
-                    "core Singular bootstrap must outrank AppsFlyer residue: " + singular);
-        }
+        assertEquals(List.of(Provider.SINGULAR), found, "Singular internal package");
     }
 
     private static void ranksStrongAdjustClassAboveIncidentalSDKNamespaces() throws Exception {
-        String dexText = "Lcom/appsflyer/ Lcom/singular/sdk/internal/ "
-                + "Lcom/adjust/sdk/Adjust;";
+        String dexText = "Lcom/appsflyer/ Lcom/singular/sdk/ "
+                + "Lcom/adjust/sdk/Adjust; Lcom/adjust/sdk/AdjustConfig;";
         List<String> found = ProviderSignatureDetector.detect(
                 new ByteArrayInputStream(dexText.getBytes(StandardCharsets.UTF_8)));
-        assertEquals(List.of(Provider.ADJUST), found,
-                "only Adjust's bootstrap class is a valid Adjust signature");
+        assertEquals(List.of(Provider.ADJUST, Provider.SINGULAR, Provider.APPSFLYER), found,
+                "strong Adjust bootstrap evidence outranks adapter namespaces");
     }
 
     private static void ignoresUnrelatedText() throws Exception {

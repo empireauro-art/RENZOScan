@@ -23,15 +23,19 @@ final class ProviderSignatureDetector {
     static {
         Map<String, String[]> markers = new LinkedHashMap<>();
         markers.put(Provider.APPSFLYER, new String[]{
-                "Lcom/appsflyer/AppsFlyerLib;"
+                "Lcom/appsflyer/",
+                "Lcom/appsflyer/AppsFlyerLib;",
+                "Lcom/appsflyer/internal/"
         });
         markers.put(Provider.ADJUST, new String[]{
-                "Lcom/adjust/sdk/Adjust;"
+                "Lcom/adjust/sdk/",
+                "Lcom/adjust/sdk/Adjust;",
+                "Lcom/adjust/sdk/AdjustConfig;"
         });
         markers.put(Provider.SINGULAR, new String[]{
+                "Lcom/singular/sdk/",
                 "Lcom/singular/sdk/Singular;",
-                "Lcom/singular/sdk/SingularConfig;",
-                "com/singular/sdk/SingularBridge"
+                "Lcom/singular/sdk/SingularConfig;"
         });
         SIGNATURES = Collections.unmodifiableMap(markers);
 
@@ -102,10 +106,13 @@ final class ProviderSignatureDetector {
     }
 
     private static int signatureWeight(String signature) {
-        // This detector aggregates across base/split DEX files. A core Singular class
-        // must always outrank secondary AppsFlyer remnants in Unity/advertising code.
-        if (signature.contains("com/singular/sdk/")) return 1_000_000;
-        return 1_000;
+        if (signature.endsWith("AppsFlyerLib;")
+                || signature.endsWith("Adjust;")
+                || signature.endsWith("Singular;")) return 6;
+        if (signature.endsWith("AdjustConfig;")
+                || signature.endsWith("SingularConfig;")) return 4;
+        if (signature.contains("/internal/")) return 2;
+        return 1;
     }
 
     private static int primaryTieBreak(String provider) {

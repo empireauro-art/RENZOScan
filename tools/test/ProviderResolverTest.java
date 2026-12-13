@@ -1,5 +1,7 @@
 package com.renzo.idscanner;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -12,8 +14,9 @@ public final class ProviderResolverTest {
     private static final String AF_RECORD =
             "1796949126029-1637629618168457246|cached-aid-12345678|app-aid-12345678|Mozilla/5.0";
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         mixedFirstPartyDexKeepsItsHighestRankedSdkDuringPrewarm();
+        adjustDexCannotOverrideFirstPartySdk();
         singularOnlyAndAdjustOnlyAppsKeepTheirOriginalClassification();
         singularFallbackRunsOnlyForTheSingularPrimary();
         appsFlyerFallbackRunsOnlyForTheResolvedOrManuallySelectedProvider();
@@ -40,6 +43,37 @@ public final class ProviderResolverTest {
                         Collections.singletonList(Provider.APPSFLYER),
                         Collections.singletonMap(Provider.APPSFLYER, AF_RECORD), GAID)),
                 "Singular remains primary when its DEX evidence ranks first");
+    }
+
+    private static void adjustDexCannotOverrideFirstPartySdk() throws Exception {
+        String coinMasterDexText = "Lcom/appsflyer/AppsFlyerLib; "
+                + "Lcom/singular/sdk/internal/DeviceInfo; "
+                + "Lcom/adjust/sdk/Adjust; Lcom/adjust/sdk/AdjustConfig;";
+        List<String> coinMasterDex = ProviderSignatureDetector.detect(
+                new ByteArrayInputStream(coinMasterDexText.getBytes(StandardCharsets.UTF_8)));
+        check(Provider.ADJUST.equals(coinMasterDex.get(0)),
+                "test fixture must rank the incidental Adjust SDK first in raw DEX");
+        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
+                        "com.moonactive.coinmaster", coinMasterDex,
+                        Collections.emptyList(), Collections.emptyMap(), null)),
+                "Coin Master must remain AppsFlyer when Adjust has the strongest incidental DEX score");
+
+        String singularDexText = "Lcom/singular/sdk/Singular; Lcom/appsflyer/ "
+                + "Lcom/adjust/sdk/Adjust; Lcom/adjust/sdk/AdjustConfig;";
+        List<String> singularDex = ProviderSignatureDetector.detect(
+                new ByteArrayInputStream(singularDexText.getBytes(StandardCharsets.UTF_8)));
+        check(Provider.ADJUST.equals(singularDex.get(0)),
+                "test fixture must rank the incidental Adjust SDK first in raw DEX");
+        check(Provider.SINGULAR.equals(ProviderResolver.preferred(
+                        "com.ecffri.arrows", singularDex,
+                        Collections.emptyList(), Collections.emptyMap(), null)),
+                "Arrows must remain Singular when Adjust is only a secondary DEX SDK");
+
+        check(Provider.ADJUST.equals(ProviderResolver.preferred(
+                        "com.example.adjust-disk-only", Collections.emptyList(),
+                        Collections.singletonList(Provider.ADJUST),
+                        Collections.emptyMap(), null)),
+                "root-confirmed Adjust files remain a valid Adjust-only classification");
     }
 
     private static void singularOnlyAndAdjustOnlyAppsKeepTheirOriginalClassification() {
