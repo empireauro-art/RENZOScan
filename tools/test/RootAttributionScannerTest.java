@@ -1427,8 +1427,9 @@ public final class RootAttributionScannerTest {
             String singular = records.get(Provider.SINGULAR);
             check("singular-sdid-12345678".equals(SelectionExport.singularSdid(singular)),
                     "Singular SDID must be parsed from raw SharedPreferences");
-            check(SelectionExport.singularInstallId(singular) == null,
-                    "quick scan must not parse Install ID before the card is pressed");
+            check("singular-install-12345678".equals(
+                            SelectionExport.singularInstallId(singular)),
+                    "explicit singular-pref-session.xml must populate INSTALL ID in the first pass");
             check(!"custom-player-12345678".equals(SelectionExport.singularSdid(singular)),
                     "custom_user_id must never be treated as SDID");
         } finally {
