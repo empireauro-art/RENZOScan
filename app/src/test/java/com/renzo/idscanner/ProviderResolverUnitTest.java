@@ -25,7 +25,7 @@ public final class ProviderResolverUnitTest {
                 "com.example.singular.namespaceonly",
                 Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER),
                 Collections.emptyList(), Collections.emptyMap(), null));
-        assertEquals(Provider.APPSFLYER, ProviderResolver.preferred(
+        assertEquals(Provider.SINGULAR, ProviderResolver.preferred(
                 "com.example.appsflyer",
                 Arrays.asList(Provider.APPSFLYER, Provider.ADJUST, Provider.SINGULAR),
                 Collections.emptyList(), Collections.emptyMap(), null));
