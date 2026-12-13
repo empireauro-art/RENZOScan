@@ -651,7 +651,7 @@ final class RootAttributionScanner {
                 }
             }
             command.append("if [ \"$app_data_initialized\" -eq 0 ]; then ")
-                    .append("printf 'RENZO_APP_NOT_OPENED\\\\t%s\\\\n' \"$p\"; fi; ");
+                    .append("printf 'RENZO_APP_NOT_OPENED\\t%s\\n' \"$p\"; fi; ");
 
             if (((singularQuick && !singularTargetQuick) || appsFlyerQuick || adjustQuick)
                     && externalAppDataRoots != null && !externalAppDataRoots.isEmpty()) {
