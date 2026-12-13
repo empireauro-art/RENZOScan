@@ -11,6 +11,7 @@ public final class ProviderSignatureDetectorTest {
         detectsSignatureAcrossReadBoundary();
         detectsSingularInternalPackage();
         ranksStrongAdjustClassAboveIncidentalSDKNamespaces();
+        rejectsAppsFlyerNamespaceWithoutActualSdkClass();
         ignoresUnrelatedText();
         System.out.println("ProviderSignatureDetectorTest: OK");
     }
@@ -47,8 +48,16 @@ public final class ProviderSignatureDetectorTest {
                 + "Lcom/adjust/sdk/Adjust; Lcom/adjust/sdk/AdjustConfig;";
         List<String> found = ProviderSignatureDetector.detect(
                 new ByteArrayInputStream(dexText.getBytes(StandardCharsets.UTF_8)));
-        assertEquals(List.of(Provider.ADJUST, Provider.SINGULAR, Provider.APPSFLYER), found,
-                "strong Adjust bootstrap evidence outranks adapter namespaces");
+        assertEquals(List.of(Provider.ADJUST, Provider.SINGULAR), found,
+                "strong Adjust bootstrap evidence outranks Singular namespace; AppsFlyer namespace alone is ignored");
+    }
+
+    private static void rejectsAppsFlyerNamespaceWithoutActualSdkClass() throws Exception {
+        String dexText = "Lcom/appsflyer/ Lcom/appsflyer/internal/FakeHelper; "
+                + "Lcom/appsflyer/UnrelatedPluginBridge;";
+        List<String> found = ProviderSignatureDetector.detect(
+                new ByteArrayInputStream(dexText.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(List.of(), found, "AppsFlyer namespace alone is not SDK evidence");
     }
 
     private static void ignoresUnrelatedText() throws Exception {

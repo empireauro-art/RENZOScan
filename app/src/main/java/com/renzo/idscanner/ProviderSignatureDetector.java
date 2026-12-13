@@ -32,20 +32,14 @@ final class ProviderSignatureDetector {
                 "Lcom/appsflyer/share/ShareInviteHelper;"
         });
         markers.put(Provider.ADJUST, new String[]{
+                "Lcom/adjust/sdk/",
                 "Lcom/adjust/sdk/Adjust;",
-                "Lcom/adjust/sdk/AdjustConfig;",
-                "Lcom/adjust/sdk/AdjustEvent;",
-                "Lcom/adjust/sdk/AdjustAttribution;",
-                "Lcom/adjust/sdk/OnAttributionChangedListener;",
-                "Lcom/adjust/sdk/AdjustSessionSuccess;",
-                "Lcom/adjust/sdk/AdjustSessionFailure;"
+                "Lcom/adjust/sdk/AdjustConfig;"
         });
         markers.put(Provider.SINGULAR, new String[]{
+                "Lcom/singular/sdk/",
                 "Lcom/singular/sdk/Singular;",
-                "Lcom/singular/sdk/SingularConfig;",
-                "Lcom/singular/sdk/SingularLinkHandler;",
-                "Lcom/singular/sdk/SingularEvent;",
-                "Lcom/singular/sdk/SingularLinkParams;"
+                "Lcom/singular/sdk/SingularConfig;"
         });
         SIGNATURES = Collections.unmodifiableMap(markers);
 
@@ -118,10 +112,11 @@ final class ProviderSignatureDetector {
     private static int signatureWeight(String signature) {
         if (signature.endsWith("AppsFlyerLib;")
                 || signature.endsWith("Adjust;")
-                || signature.endsWith("Singular;")) return 12;
+                || signature.endsWith("Singular;")) return 6;
         if (signature.endsWith("AdjustConfig;")
-                || signature.endsWith("SingularConfig;")) return 7;
-        return 3;
+                || signature.endsWith("SingularConfig;")) return 4;
+        if (signature.contains("/internal/")) return 2;
+        return 1;
     }
 
     private static int primaryTieBreak(String provider) {
