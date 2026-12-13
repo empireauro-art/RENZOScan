@@ -761,13 +761,13 @@ public final class RootAttributionScannerTest {
                             && fallbackCommand.contains("head -c 16384")
                             && fallbackCommand.contains("databases")
                             && fallbackCommand.contains("no_backup")
-                            && !fallbackCommand.contains("/cache")
+                            && fallbackCommand.contains("/cache")
                             && fallbackCommand.contains("dumpsys package")
                             && fallbackCommand.contains("dataDir=")
                             && fallbackCommand.contains("RENZO_SINGULAR_FILE")
                             && fallbackCommand.contains(new File(root, "Android/data").getAbsolutePath())
                             && !fallbackCommand.contains("grep -rlaiE"),
-                    "fallback must base64 only small preferences and grep bounded files without cache");
+                    "fallback must inspect hidden/files/no_backup/cache paths and bound large-file payloads");
             RootShellExecutor.Result fallbackShell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", fallbackCommand}, 4500L);
             RootAttributionScanner.Report fallback = RootAttributionScanner.parseOutput(
