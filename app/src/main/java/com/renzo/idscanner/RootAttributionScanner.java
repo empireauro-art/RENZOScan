@@ -401,8 +401,13 @@ final class RootAttributionScanner {
         }
 
         if (Provider.ADJUST.equals(provider) || "all".equals(provider)) {
+            relativeFiles.add("shared_prefs/adjust_preferences.xml");
+            relativeFiles.add("shared_prefs/AdjustIoPreferences.xml");
+            relativeFiles.add("shared_prefs/AdjustIoPreferences");
             relativeFiles.add("shared_prefs/AdjustIoActivityState.xml");
+            relativeFiles.add("shared_prefs/AdjustIoActivityState");
             relativeFiles.add("shared_prefs/AdjustIoPackageQueue.xml");
+            relativeFiles.add("shared_prefs/AdjustIoPackageQueue");
             relativeFiles.add("shared_prefs/AdjustAttribution.xml");
             relativeFiles.add("shared_prefs/adjust.xml");
         }
@@ -1538,6 +1543,7 @@ final class RootAttributionScanner {
         String lower = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
         String name = lower.substring(lower.lastIndexOf('/') + 1);
         return name.contains("adjustioactivitystate") || name.contains("adjustiopackagequeue")
+                || name.contains("adjustiopreferences")
                 || name.equals("adjustattribution.xml") || name.equals("adjust.xml")
                 || lower.contains("/files/adjust/") || lower.contains("/shared_prefs/adjust");
     }

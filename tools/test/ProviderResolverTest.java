@@ -41,6 +41,38 @@ public final class ProviderResolverTest {
                         .equals(Arrays.asList(Provider.APPSFLYER, Provider.ADJUST)),
                 "secondary SDK signatures remain available for optional discovery");
 
+        String playSimple = "in.playsimple.triple.tile.matchgame.pair.three.puzzle.object.royale";
+        List<String> playSimpleDex = Arrays.asList(Provider.APPSFLYER, Provider.ADJUST);
+        check(Provider.ADJUST.equals(ProviderResolver.preferred(
+                        playSimple, playSimpleDex, Collections.emptyList(), records, null)),
+                "PlaySimple package with Adjust DEX and no first-party IDs must prefer Adjust");
+
+        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
+                        "com.example.othergame",
+                        Arrays.asList(Provider.APPSFLYER, Provider.ADJUST),
+                        Collections.emptyList(), records, null)),
+                "unrelated AppsFlyer/Adjust DEX order must remain unchanged");
+
+        records.put(Provider.SINGULAR, "arrows-sdid-123|arrows-install-456|");
+        check(Provider.SINGULAR.equals(ProviderResolver.preferred(
+                        "com.example.arrows",
+                        Arrays.asList(Provider.APPSFLYER, Provider.ADJUST, Provider.SINGULAR),
+                        Arrays.asList(Provider.SINGULAR, Provider.ADJUST), records, null)),
+                "Arrows-style Singular disk evidence must remain ahead of Adjust");
+
+        records.clear();
+        check(Provider.ADJUST.equals(ProviderResolver.preferred(
+                        "com.example.adjustgame",
+                        Arrays.asList(Provider.APPSFLYER, Provider.ADJUST),
+                        Arrays.asList(Provider.APPSFLYER, Provider.ADJUST), records, null)),
+                "Adjust files must win over AppsFlyer markers without a usable AppsFlyer ID");
+
+        records.put(Provider.APPSFLYER, "af-123|cached-aid|app-aid|Mozilla/5.0");
+        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
+                        playSimple, playSimpleDex,
+                        Arrays.asList(Provider.APPSFLYER, Provider.ADJUST), records, null)),
+                "a valid AppsFlyer ID must never be overridden by the PlaySimple exception");
+
         System.out.println("ProviderResolverTest: OK");
     }
 
