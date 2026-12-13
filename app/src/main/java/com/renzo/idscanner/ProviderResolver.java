@@ -38,8 +38,8 @@ final class ProviderResolver {
     }
 
     /**
-     * Mixed AppsFlyer + Singular DEX is AppsFlyer-first until real disk IDs resolve it.
-     * Otherwise, clean DEX order remains the generic first-party fallback.
+     * Mixed AppsFlyer + Singular DEX starts as Singular until real disk IDs resolve it.
+     * A valid AF_INSTALLATION wins only when no exportable Singular SDID exists.
      * Adjust is never promoted from DEX alone: for ordinary packages it needs real
      * root-discovered Adjust files and no extracted first-party Singular/AppsFlyer ID.
      * The explicit PlaySimple package family remains Adjust-first regardless of stale cache.
@@ -82,15 +82,11 @@ final class ProviderResolver {
         boolean hasAdjustFiles = rootProviders != null && rootProviders.contains(Provider.ADJUST);
         if (hasAdjustFiles) return Collections.singletonList(Provider.ADJUST);
 
-        // In mixed DEX packages, respect the detector's order. AppsFlyerLib itself moves
-        // AppsFlyer ahead of Singular; namespace-only evidence leaves a stronger Singular class first.
+        // Mixed first-party DEX defaults to Singular regardless of class-score ordering.
+        // Only the real AF_INSTALLATION / exportable SDID checks above may override this.
         if (detected != null && detected.contains(Provider.APPSFLYER)
                 && detected.contains(Provider.SINGULAR)) {
-            for (String provider : detected) {
-                if (Provider.APPSFLYER.equals(provider) || Provider.SINGULAR.equals(provider)) {
-                    return Collections.singletonList(provider);
-                }
-            }
+            return Collections.singletonList(Provider.SINGULAR);
         }
 
         // Preserve the original root-evidence order, excluding Adjust unless its files exist.

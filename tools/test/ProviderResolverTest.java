@@ -19,10 +19,10 @@ public final class ProviderResolverTest {
 
         List<String> mixedFirstParty = Arrays.asList(
                 Provider.APPSFLYER, Provider.SINGULAR);
-        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
+        check(Provider.SINGULAR.equals(ProviderResolver.preferred(
                         "com.moonactive.coinmaster", mixedFirstParty, Collections.emptyList(),
                         records, null)),
-                "explicit AppsFlyerLib + Singular DEX must probe AppsFlyer first before disk IDs are known");
+                "mixed AppsFlyer + Singular DEX starts as Singular regardless of DEX score order");
         check(Provider.SINGULAR.equals(ProviderResolver.preferred(
                         "com.example.singular.namespaceonly",
                         Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER),

@@ -19,11 +19,9 @@ final class SdkScanner {
     static List<String> scan(String baseApkPath, String[] splitApkPaths) {
         Map<String, Integer> scores = new LinkedHashMap<>();
         for (String provider : Provider.ORDERED) scores.put(provider, 0);
-        boolean explicitAppsFlyerLib = scanApk(baseApkPath, scores);
+        scanApk(baseApkPath, scores);
         if (splitApkPaths != null) {
-            for (String splitPath : splitApkPaths) {
-                explicitAppsFlyerLib |= scanApk(splitPath, scores);
-            }
+            for (String splitPath : splitApkPaths) scanApk(splitPath, scores);
         }
         List<String> ordered = new ArrayList<>();
         for (Map.Entry<String, Integer> entry : scores.entrySet()) {
@@ -31,20 +29,12 @@ final class SdkScanner {
         }
         ordered.sort(Comparator.<String>comparingInt(scores::get).reversed()
                 .thenComparingInt(SdkScanner::primaryTieBreak));
-        if (explicitAppsFlyerLib && ordered.contains(Provider.APPSFLYER)
-                && ordered.contains(Provider.SINGULAR)) {
-            int appsFlyerIndex = ordered.indexOf(Provider.APPSFLYER);
-            int singularIndex = ordered.indexOf(Provider.SINGULAR);
-            if (appsFlyerIndex > singularIndex) {
-                Collections.swap(ordered, appsFlyerIndex, singularIndex);
-            }
-        }
+        prioritizeSingular(ordered);
         return ordered;
     }
 
-    private static boolean scanApk(String apkPath, Map<String, Integer> scores) {
-        if (apkPath == null || apkPath.isEmpty() || Thread.currentThread().isInterrupted()) return false;
-        boolean explicitAppsFlyerLib = false;
+    private static void scanApk(String apkPath, Map<String, Integer> scores) {
+        if (apkPath == null || apkPath.isEmpty() || Thread.currentThread().isInterrupted()) return;
         try (ZipFile apk = new ZipFile(apkPath)) {
             Enumeration<? extends ZipEntry> entries = apk.entries();
             while (entries.hasMoreElements() && !Thread.currentThread().isInterrupted()) {
@@ -53,7 +43,6 @@ final class SdkScanner {
                 try (InputStream input = apk.getInputStream(entry)) {
                     ProviderSignatureDetector.DetectionResult detection =
                             ProviderSignatureDetector.detectDetailed(input);
-                    explicitAppsFlyerLib |= detection.hasExplicitAppsFlyerLib;
                     for (Map.Entry<String, Integer> score : detection.scores.entrySet()) {
                         scores.put(score.getKey(), scores.get(score.getKey()) + score.getValue());
                     }
@@ -62,7 +51,15 @@ final class SdkScanner {
         } catch (IOException | SecurityException ignored) {
             // Some vendor packages may restrict access to their installed APK path.
         }
-        return explicitAppsFlyerLib;
+    }
+
+    private static void prioritizeSingular(List<String> providers) {
+        int singularIndex = providers.indexOf(Provider.SINGULAR);
+        int appsFlyerIndex = providers.indexOf(Provider.APPSFLYER);
+        if (singularIndex >= 0 && appsFlyerIndex >= 0 && appsFlyerIndex < singularIndex) {
+            // Keep Adjust's score-based slot; only first-party display priority is normalized.
+            Collections.swap(providers, singularIndex, appsFlyerIndex);
+        }
     }
 
     private static int primaryTieBreak(String provider) {

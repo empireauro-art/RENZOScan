@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
     private static final String STATE_PREFS = "renzo_state";
     private static final String ROOT_VERIFIED = "root_verified";
     private static final String INTRO_SHOWN = "team_cashauro_intro_shown";
-    private static final String SDK_CACHE_PREFIX = "sdk_scan_v2::";
+    private static final String SDK_CACHE_PREFIX = "sdk_scan_v3::";
     private static final android.view.animation.Interpolator FAST_OUT_SLOW_IN =
             new android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f);
 
@@ -2223,11 +2223,10 @@ public class MainActivity extends Activity {
                                 refreshed.get(Provider.APPSFLYER), gaidValue)
                         && !ProviderResolver.hasUsableIdentifier(Provider.SINGULAR,
                                 singularRecord, gaidValue);
-                boolean automaticMixedAppsFlyerPass = mixedFirstPartyDex
-                        && !manualSingularSelection;
-                if (singularKnown && !hasExtractedIdentifier(Provider.SINGULAR, singularRecord)
-                        && !appsFlyerWonWithoutSingularSdid
-                        && !automaticMixedAppsFlyerPass) {
+                boolean hasExportableSingularSdid = ProviderResolver.hasUsableIdentifier(
+                        Provider.SINGULAR, singularRecord, gaidValue);
+                if (singularKnown && !hasExportableSingularSdid
+                        && !appsFlyerWonWithoutSingularSdid) {
                     rootAttempted = true;
                     Item singularTarget = new Item();
                     singularTarget.pkg = pkg;
@@ -2265,9 +2264,7 @@ public class MainActivity extends Activity {
 
         boolean selectedNow = isSelectedPackage(pkg);
         if (selectedNow && isScanning) {
-            long elapsedMs = Math.max(0L,
-                    (System.nanoTime() - refreshingStartedNanos) / 1_000_000L);
-            long remainingMs = 450L - elapsedMs;
+            long remainingMs = remainingRefreshingDelayMs();
             if (remainingMs > 0L) {
                 refreshHandler.postDelayed(() -> publishSelectedAppScanResult(
                         pkg, dexResult, log, started, rootVerified, requestedProvider,
@@ -2443,6 +2440,47 @@ public class MainActivity extends Activity {
                             store.save(item.pkg, entry.getKey(), value);
                         }
                     }
+
+                    // Mixed DEX packages must be checked for both first-party IDs. If the
+                    // all-provider pass found neither a real AF_INSTALLATION nor an SDID,
+                    // run the normal Singular fallback (including Arrows' complete rescue).
+                    boolean mixedFirstPartyDex = item.detectedProviders.contains(Provider.APPSFLYER)
+                            && item.detectedProviders.contains(Provider.SINGULAR);
+                    if (!shouldPauseBackgroundPrewarm() && mixedFirstPartyDex
+                            && !ProviderResolver.hasUsableIdentifier(Provider.APPSFLYER,
+                            store.get(item.pkg, Provider.APPSFLYER), gaidValue)
+                            && !ProviderResolver.hasUsableIdentifier(Provider.SINGULAR,
+                            store.get(item.pkg, Provider.SINGULAR), gaidValue)) {
+                        try {
+                            RootAttributionScanner.Report singularFallback =
+                                    RootAttributionScanner.scan(Collections.singletonList(item.pkg),
+                                            Provider.SINGULAR, false);
+                            if (singularFallback.rootAvailable) {
+                                Set<String> singularFound =
+                                        singularFallback.providersByPackage.get(item.pkg);
+                                if (singularFound != null) {
+                                    for (String found : singularFound) {
+                                        store.markRootProvider(item.pkg, found);
+                                    }
+                                }
+                                Map<String, String> singularRecords =
+                                        singularFallback.recordsByPackage.get(item.pkg);
+                                if (singularRecords != null) {
+                                    for (Map.Entry<String, String> entry : singularRecords.entrySet()) {
+                                        String value = completeAppsFlyerUserAgent(
+                                                entry.getKey(), entry.getValue());
+                                        store.save(item.pkg, entry.getKey(), value);
+                                    }
+                                }
+                            }
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        } catch (IOException fallbackIoError) {
+                            // Keep every valid record from the completed all-provider pass.
+                        }
+                    }
+
                     for (String provider : Provider.ORDERED) {
                         prewarmedProviderKeys.add(prewarmKey(item, provider));
                     }
@@ -3011,47 +3049,62 @@ public class MainActivity extends Activity {
                 Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, item.detectedProviders,
                 selectedProvider, state.getBoolean(ROOT_VERIFIED, false));
         persistDebugLogSnapshot(lastDebugLog);
+
+        // Every selection shows the same short visual confirmation, including cache hits.
+        renderSelectionLoading();
         if (Provider.ADJUST.equals(selectedProvider)) {
-            stopRefreshingAnimation(true);
-            lastDebugLog = ScanTraceLogger.append(lastDebugLog, "SCAN RESULT",
-                    "Adjust uses the device GAID. No per-app root storage extraction was requested.");
-            persistDebugLogSnapshot(lastDebugLog);
-            // Adjust exposes the device GAID already fetched by Play Services/root preflight.
-            renderSelection();
-            updateTileVisuals();
-            boolean adjustReady = SingularValueValidator.isValidGaid(gaidValue);
-            setScanStatus(adjustReady ? ScanStatus.COMPLETED : ScanStatus.READY);
-            addCompletedSessionLog(item.label, item.pkg, Provider.ADJUST,
-                    adjustReady ? "SUCCESS" : "FAILED",
-                    adjustReady ? "GAID: " + gaidValue : "GAID unavailable on this device.",
-                    lastDebugLog, Math.max(0L,
-                    (System.nanoTime() - operationStartedNanos) / 1_000_000L));
-            resumeBackgroundPrewarm();
+            finishImmediateSelection(item, requestId, operationStartedNanos, true);
             return;
         }
         if (hasImmediateSelectionData(item)) {
-            stopRefreshingAnimation(true);
+            finishImmediateSelection(item, requestId, operationStartedNanos, false);
+            return;
+        }
+        startSelectedAppScan(item, requestId);
+    }
+
+    private void finishImmediateSelection(Item item, long requestId,
+                                          long operationStartedNanos, boolean adjustSelection) {
+        if (item == null || !appScreenVisible || isFinishing() || isDestroyed()
+                || requestId != selectionGeneration || !isSelectedPackage(item.pkg)) return;
+
+        long remainingMs = remainingRefreshingDelayMs();
+        if (remainingMs > 0L) {
+            refreshHandler.postDelayed(() -> finishImmediateSelection(
+                    item, requestId, operationStartedNanos, adjustSelection), remainingMs);
+            return;
+        }
+
+        stopRefreshingAnimation(true);
+        if (adjustSelection) {
+            lastDebugLog = ScanTraceLogger.append(lastDebugLog, "SCAN RESULT",
+                    "Adjust uses the device GAID. No per-app root storage extraction was requested.");
+        } else {
             lastDebugLog = ScanTraceLogger.append(lastDebugLog, "SCAN RESULT",
                     "Valid identifier already available in the local RecordStore cache; no new root command was executed.");
             lastDebugLog = ScanTraceLogger.append(lastDebugLog, "CACHED FILE PROVIDERS",
                     String.valueOf(item.rootProviders));
-            persistDebugLogSnapshot(lastDebugLog);
-            renderSelection();
-            updateTileVisuals();
-            setScanStatus(ScanStatus.COMPLETED);
-            String cachedProvider = selectedProvider;
-            addCompletedSessionLog(item.label, item.pkg, cachedProvider, "SUCCESS",
-                    sessionValueSummary(cachedProvider, item.pkg,
-                            store.get(item.pkg, cachedProvider), true),
-                    lastDebugLog, Math.max(0L,
-                    (System.nanoTime() - operationStartedNanos) / 1_000_000L));
-            resumeBackgroundPrewarm();
-            return;
         }
-        renderSelectionLoading();
-        startSelectedAppScan(item, requestId);
-    }
+        persistDebugLogSnapshot(lastDebugLog);
+        renderSelection();
+        updateTileVisuals();
 
+        String provider = selectedProvider;
+        boolean adjustReady = SingularValueValidator.isValidGaid(gaidValue);
+        boolean hasData = adjustSelection ? adjustReady : hasImmediateSelectionData(item);
+        if (adjustSelection) {
+            setScanStatus(adjustReady ? ScanStatus.COMPLETED : ScanStatus.READY);
+        } else {
+            setScanStatus(hasData ? ScanStatus.COMPLETED : ScanStatus.FAILED);
+        }
+        String resultSummary = adjustSelection
+                ? (adjustReady ? "GAID: " + gaidValue : "GAID unavailable on this device.")
+                : sessionValueSummary(provider, item.pkg, store.get(item.pkg, provider), hasData);
+        addCompletedSessionLog(item.label, item.pkg, provider,
+                hasData ? "SUCCESS" : "FAILED", resultSummary, lastDebugLog,
+                Math.max(0L, (System.nanoTime() - operationStartedNanos) / 1_000_000L));
+        resumeBackgroundPrewarm();
+    }
 
     private void renderSelectionLoading() {
         if (providerCard == null || selectedAppText == null || selectedItem == null) return;
@@ -3076,6 +3129,13 @@ public class MainActivity extends Activity {
         refreshHandler.postDelayed(refreshTicker, 350L);
     }
 
+    private long remainingRefreshingDelayMs() {
+        if (!isScanning) return 0L;
+        long elapsedMs = Math.max(0L,
+                (System.nanoTime() - refreshingStartedNanos) / 1_000_000L);
+        return Math.max(0L, 450L - elapsedMs);
+    }
+
     private void stopRefreshingAnimation(boolean finishScan) {
         refreshHandler.removeCallbacks(refreshTicker);
         if (finishScan) isScanning = false;
@@ -3085,36 +3145,26 @@ public class MainActivity extends Activity {
         if (!isScanning) return;
         String refreshing = ScanStatus.refreshing(refreshDots);
 
+        // Deliberately mask cached values for the same 450ms feedback on every tap.
         if (providerCard != null) {
-            if (TextUtils.isEmpty(selectedProviderId)) {
-                setTextWithFade(providerCard.value, refreshing);
-                providerCard.value.setTextColor(REFRESHING_TEXT);
-            } else {
-                setTextWithFade(providerCard.value, selectedProviderId);
-                providerCard.value.setTextColor(0xFFD4AF37);
-            }
+            setTextWithFade(providerCard.value, refreshing);
+            providerCard.value.setTextColor(REFRESHING_TEXT);
         }
         if (fullExportCard != null) {
-            if (TextUtils.isEmpty(selectedFullExport)) {
-                setTextWithFade(fullExportCard.value, refreshing);
-                fullExportCard.value.setTextColor(REFRESHING_TEXT);
-            } else {
-                setTextWithFade(fullExportCard.value, compact(selectedFullExport, 36));
-                fullExportCard.value.setTextColor(0xFFD4AF37);
-            }
+            setTextWithFade(fullExportCard.value, refreshing);
+            fullExportCard.value.setTextColor(REFRESHING_TEXT);
         }
         if (Provider.SINGULAR.equals(selectedProvider)) {
-            if (TextUtils.isEmpty(selectedSingularInstallId) && singularInstallValue != null) {
+            if (singularInstallValue != null) {
                 singularInstallValue.setText(refreshing);
                 singularInstallValue.setTextColor(REFRESHING_TEXT);
             }
-            if (TextUtils.isEmpty(selectedSingularSdid) && singularSdidValue != null) {
+            if (singularSdidValue != null) {
                 singularSdidValue.setText(refreshing);
                 singularSdidValue.setTextColor(REFRESHING_TEXT);
             }
         } else if (Provider.ADJUST.equals(selectedProvider)
-                && adjustGaidCard != null && adjustGaidCard.root.getVisibility() == View.VISIBLE
-                && !SingularValueValidator.isValidGaid(selectedGaidValue)) {
+                && adjustGaidCard != null && adjustGaidCard.root.getVisibility() == View.VISIBLE) {
             setTextWithFade(adjustGaidCard.value, refreshing);
             adjustGaidCard.value.setTextColor(REFRESHING_TEXT);
         }

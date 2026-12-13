@@ -16,8 +16,8 @@ public final class ProviderResolverUnitTest {
     private static final String GAID = "55062214-6f9f-47ca-8740-222d6a6e12bb";
 
     @Test
-    public void adjustOnlyDexIsRestoredWhileMixedFirstPartyDexProbesAppsFlyerFirst() {
-        assertEquals(Provider.APPSFLYER, ProviderResolver.preferred(
+    public void adjustOnlyDexIsRestoredWhileMixedFirstPartyDexStartsAsSingular() {
+        assertEquals(Provider.SINGULAR, ProviderResolver.preferred(
                 "com.example.mixedfirstparty",
                 Arrays.asList(Provider.APPSFLYER, Provider.SINGULAR, Provider.ADJUST),
                 Collections.emptyList(), Collections.emptyMap(), null));
