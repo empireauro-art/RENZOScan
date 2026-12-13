@@ -1752,7 +1752,7 @@ public class MainActivity extends Activity {
 
                         // New/updated APKs are classified independently. This path only updates
                         // their grid labels and never invokes root scanning or pre-warming.
-                        classifyRefreshedAppsForGrid(result);
+                        classifyRefreshedAppsForGrid(result, previous);
                     }
 
                     if (updateAppsButton != null) {
@@ -1786,11 +1786,15 @@ public class MainActivity extends Activity {
      * Deliberately does not share the all-app startup classifier because that classifier
      * also schedules root pre-warming and can repaint the selected identifier cards.
      */
-    private void classifyRefreshedAppsForGrid(List<Item> snapshot) {
+    private void classifyRefreshedAppsForGrid(List<Item> snapshot,
+                                               Map<String, Item> previous) {
         if (snapshot == null || snapshot.isEmpty()) return;
         for (Item item : snapshot) {
             if (item == null || item.scanComplete || TextUtils.isEmpty(item.sourceDir)
                     || TextUtils.isEmpty(item.pkg)) continue;
+            Item installedBeforeRefresh = previous.get(item.pkg);
+            if (installedBeforeRefresh != null
+                    && installedBeforeRefresh.lastUpdateTime == item.lastUpdateTime) continue;
             if (!refreshSdkScanPackages.add(item.pkg)) continue;
 
             try {
