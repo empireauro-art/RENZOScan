@@ -1753,7 +1753,6 @@ public class MainActivity extends Activity {
                         // New/updated APKs are classified independently. This path only updates
                         // their grid labels and never invokes root scanning or pre-warming.
                         classifyRefreshedAppsForGrid(result);
-                        loadAppIconsInBackground(result);
                     }
 
                     if (updateAppsButton != null) {
@@ -1767,6 +1766,10 @@ public class MainActivity extends Activity {
                         refreshInstalledApps();
                     }
                 });
+                if (result != null) {
+                    // Icon decoding stays off both the UI thread and the serialized package-list worker.
+                    workers.execute(() -> loadAppIconsInBackground(result));
+                }
             });
         } catch (RuntimeException error) {
             appListRefreshRunning = false;
