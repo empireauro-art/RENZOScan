@@ -19,7 +19,11 @@ public final class ProviderResolverUnitTest {
     public void adjustOnlyDexIsRestoredWhileMixedFirstPartyDexProbesAppsFlyerFirst() {
         assertEquals(Provider.APPSFLYER, ProviderResolver.preferred(
                 "com.example.mixedfirstparty",
-                Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER, Provider.ADJUST),
+                Arrays.asList(Provider.APPSFLYER, Provider.SINGULAR, Provider.ADJUST),
+                Collections.emptyList(), Collections.emptyMap(), null));
+        assertEquals(Provider.SINGULAR, ProviderResolver.preferred(
+                "com.example.singular.namespaceonly",
+                Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER),
                 Collections.emptyList(), Collections.emptyMap(), null));
         assertEquals(Provider.APPSFLYER, ProviderResolver.preferred(
                 "com.example.appsflyer",
@@ -40,7 +44,7 @@ public final class ProviderResolverUnitTest {
 
     @Test
     public void coinMasterUsesRealAppsFlyerIdUnlessSingularHasExportableSdid() {
-        List<String> mixedDex = Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER);
+        List<String> mixedDex = Arrays.asList(Provider.APPSFLYER, Provider.SINGULAR);
         Map<String, String> records = new LinkedHashMap<>();
         records.put(Provider.APPSFLYER,
                 "1796949126029-1637629618168457246|cached-aid-12345678|app-aid-12345678|Mozilla/5.0");
@@ -49,6 +53,11 @@ public final class ProviderResolverUnitTest {
 
         assertEquals(Provider.APPSFLYER, ProviderResolver.preferred(
                 "com.moonactive.coinmaster", mixedDex, Collections.emptyList(), records, null));
+        assertEquals(Provider.APPSFLYER, ProviderResolver.preferred(
+                "com.moonactive.coinmaster",
+                Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER),
+                Collections.emptyList(), records, null),
+                "a real AppsFlyer ID must override stale DEX order when Singular has no SDID");
 
         records.put(Provider.SINGULAR, "|a0b62465-023e-4499-8c87-b67e070508d8|");
         assertEquals(Provider.SINGULAR, ProviderResolver.preferred(

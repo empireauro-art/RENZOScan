@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
     private static final String STATE_PREFS = "renzo_state";
     private static final String ROOT_VERIFIED = "root_verified";
     private static final String INTRO_SHOWN = "team_cashauro_intro_shown";
-    private static final String SDK_CACHE_PREFIX = "sdk_scan::";
+    private static final String SDK_CACHE_PREFIX = "sdk_scan_v2::";
     private static final android.view.animation.Interpolator FAST_OUT_SLOW_IN =
             new android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f);
 
@@ -222,6 +222,7 @@ public class MainActivity extends Activity {
 
     private final Handler refreshHandler = new Handler(Looper.getMainLooper());
     private boolean isScanning;
+    private long refreshingStartedNanos;
     private int refreshDots = 1;
     private final Runnable refreshTicker = new Runnable() {
         @Override public void run() {
@@ -2163,8 +2164,10 @@ public class MainActivity extends Activity {
                         && detected.contains(Provider.SINGULAR);
                 boolean hasCachedSingularSdid = ProviderResolver.hasUsableIdentifier(
                         Provider.SINGULAR, records.get(Provider.SINGULAR), gaidValue);
+                boolean manualSingularSelection = requestedProviderManuallyChosen
+                        && Provider.SINGULAR.equals(requestedProvider);
                 boolean probeAppsFlyerFirst = mixedFirstPartyDex
-                        && !requestedProviderManuallyChosen && !hasCachedSingularSdid;
+                        && !manualSingularSelection && !hasCachedSingularSdid;
                 String remembered = state.getString("primary_provider::" + pkg, null);
                 String providerForRead = probeAppsFlyerFirst ? Provider.APPSFLYER : requestedProvider;
                 if (TextUtils.isEmpty(providerForRead)) {
@@ -2189,8 +2192,8 @@ public class MainActivity extends Activity {
                             && !detected.contains(Provider.APPSFLYER) && !detected.contains(Provider.ADJUST)
                             && !rootProviders.contains(Provider.APPSFLYER) && !rootProviders.contains(Provider.ADJUST)
                             && !ProviderResolver.isPlaySimplePackage(pkg);
-                    extractionProvider = probeAppsFlyerFirst ? Provider.APPSFLYER
-                            : singularOnly ? Provider.SINGULAR : "all";
+                    extractionProvider = manualSingularSelection || singularOnly
+                            ? Provider.SINGULAR : "all";
                     rootSucceeded = runRootExtraction(Collections.singletonList(scanTarget),
                             Collections.singletonList(pkg), extractionProvider, false);
                 } else {
@@ -2220,8 +2223,11 @@ public class MainActivity extends Activity {
                                 refreshed.get(Provider.APPSFLYER), gaidValue)
                         && !ProviderResolver.hasUsableIdentifier(Provider.SINGULAR,
                                 singularRecord, gaidValue);
+                boolean automaticMixedAppsFlyerPass = mixedFirstPartyDex
+                        && !manualSingularSelection;
                 if (singularKnown && !hasExtractedIdentifier(Provider.SINGULAR, singularRecord)
-                        && !appsFlyerWonWithoutSingularSdid) {
+                        && !appsFlyerWonWithoutSingularSdid
+                        && !automaticMixedAppsFlyerPass) {
                     rootAttempted = true;
                     Item singularTarget = new Item();
                     singularTarget.pkg = pkg;
@@ -2239,65 +2245,82 @@ public class MainActivity extends Activity {
             rootDiagnostic = lastRootDiagnostic == null ? "" : lastRootDiagnostic;
             debugReport = lastDebugLog == null ? header : lastDebugLog;
         }
-        if (rootSucceeded && !rootDiagnostic.contains("TIME LIMIT")) {
-            prewarmedProviderKeys.add(prewarmKey(item, Provider.APPSFLYER));
-            prewarmedProviderKeys.add(prewarmKey(item, Provider.SINGULAR));
+        if (rootSucceeded) {
+            for (String provider : Provider.ORDERED) {
+                prewarmedProviderKeys.add(prewarmKey(item, provider));
+            }
         }
 
-        final boolean succeeded = rootSucceeded;
-        final String diagnostic = rootDiagnostic;
         final String report = debugReport;
-        runOnUiThread(() -> {
-            if (!appScreenVisible || isFinishing() || isDestroyed()) return;
-            Item current = findItem(pkg);
-            if (current != null) {
-                current.detectedProviders = dexResult;
-                current.rootProviders = store.getRootProviders(pkg);
-                current.scanComplete = true;
+        runOnUiThread(() -> publishSelectedAppScanResult(
+                pkg, dexResult, log, started, rootVerified, requestedProvider,
+                requestedProviderManuallyChosen, report));
+    }
+
+    private void publishSelectedAppScanResult(
+            String pkg, List<String> dexResult, SessionLogEntry log, long started,
+            boolean rootVerified, String requestedProvider,
+            boolean requestedProviderManuallyChosen, String report) {
+        if (!appScreenVisible || isFinishing() || isDestroyed()) return;
+
+        boolean selectedNow = isSelectedPackage(pkg);
+        if (selectedNow && isScanning) {
+            long elapsedMs = Math.max(0L,
+                    (System.nanoTime() - refreshingStartedNanos) / 1_000_000L);
+            long remainingMs = 450L - elapsedMs;
+            if (remainingMs > 0L) {
+                refreshHandler.postDelayed(() -> publishSelectedAppScanResult(
+                        pkg, dexResult, log, started, rootVerified, requestedProvider,
+                        requestedProviderManuallyChosen, report), remainingMs);
+                return;
             }
-            boolean selectedNow = current != null && isSelectedPackage(pkg);
-            if (current != null) applyTileVisual(pkg, selectedNow);
-            if (selectedNow) {
-                stopRefreshingAnimation(true);
-                selectedItem = current;
-                if (!selectedProviderManuallyChosen) {
-                    // Re-resolve from the newly completed disk records, not the earlier DEX rank.
-                    selectedProvider = preferredProvider(current);
-                }
-                if (!TextUtils.isEmpty(gaidValue)) {
-                    setTextWithFade(gaidCard.value, gaidValue);
-                    gaidCard.value.setTextColor(0xFFD4AF37);
-                }
-                renderSelection();
-                updateTileVisuals();
-                String selectedRecord = selectedProvider == null ? null : store.get(pkg, selectedProvider);
-                boolean hasData = selectedProvider != null
-                        && (Provider.ADJUST.equals(selectedProvider)
-                        ? SingularValueValidator.isValidGaid(gaidValue)
-                        : hasExtractedIdentifier(selectedProvider, selectedRecord));
-                if (Provider.ADJUST.equals(selectedProvider)) {
-                    setScanStatus(ScanStatus.adjustResult(gaidValue));
-                } else {
-                    boolean completed = succeeded && !diagnostic.contains("TIME LIMIT")
-                            && !diagnostic.contains("SHELL EXIT");
-                    setScanStatus(completed && hasData ? ScanStatus.COMPLETED : ScanStatus.FAILED);
-                }
-                renderSecondaryProviderAction();
+        }
+
+        Item current = findItem(pkg);
+        if (current != null) {
+            current.detectedProviders = dexResult;
+            current.rootProviders = store.getRootProviders(pkg);
+            current.scanComplete = true;
+        }
+        selectedNow = current != null && isSelectedPackage(pkg);
+        if (current != null) applyTileVisual(pkg, selectedNow);
+        if (selectedNow) {
+            stopRefreshingAnimation(true);
+            selectedItem = current;
+            if (!selectedProviderManuallyChosen) {
+                selectedProvider = preferredProvider(current);
             }
-            String operationProvider = Provider.isSupported(requestedProvider)
-                    ? requestedProvider : (selectedNow ? selectedProvider : null);
-            String operationRecord = operationProvider == null ? null : store.get(pkg, operationProvider);
-            boolean operationOk = Provider.ADJUST.equals(operationProvider)
+            if (!TextUtils.isEmpty(gaidValue)) {
+                setTextWithFade(gaidCard.value, gaidValue);
+                gaidCard.value.setTextColor(0xFFD4AF37);
+            }
+            // Read the latest RecordStore values after every fallback phase has committed.
+            renderSelection();
+            updateTileVisuals();
+            String selectedRecord = selectedProvider == null ? null : store.get(pkg, selectedProvider);
+            boolean hasData = selectedProvider != null
+                    && (Provider.ADJUST.equals(selectedProvider)
                     ? SingularValueValidator.isValidGaid(gaidValue)
-                    : succeeded && hasExtractedIdentifier(operationProvider, operationRecord)
-                    && !diagnostic.contains("TIME LIMIT") && !diagnostic.contains("SHELL EXIT");
-            String summary = !rootVerified ? "FAILED: root access has not been verified."
-                    : sessionValueSummary(operationProvider, pkg, operationRecord, operationOk);
-            log.provider = operationProvider == null ? "unknown" : operationProvider;
-            finishSessionLog(log, operationOk ? "SUCCESS" : "FAILED", summary, report,
-                    Math.max(0L, (System.nanoTime() - started) / 1_000_000L));
-            if (activeSessionLogEntry == log) activeSessionLogEntry = null;
-        });
+                    : hasExtractedIdentifier(selectedProvider, selectedRecord));
+            setScanStatus(Provider.ADJUST.equals(selectedProvider)
+                    ? ScanStatus.adjustResult(gaidValue)
+                    : (hasData ? ScanStatus.COMPLETED : ScanStatus.FAILED));
+            renderSecondaryProviderAction();
+        }
+
+        String operationProvider = requestedProviderManuallyChosen
+                && Provider.isSupported(requestedProvider) ? requestedProvider
+                : (selectedNow ? selectedProvider : requestedProvider);
+        String operationRecord = operationProvider == null ? null : store.get(pkg, operationProvider);
+        boolean operationOk = Provider.ADJUST.equals(operationProvider)
+                ? SingularValueValidator.isValidGaid(gaidValue)
+                : hasExtractedIdentifier(operationProvider, operationRecord);
+        String summary = !rootVerified ? "FAILED: root access has not been verified."
+                : sessionValueSummary(operationProvider, pkg, operationRecord, operationOk);
+        log.provider = operationProvider == null ? "unknown" : operationProvider;
+        finishSessionLog(log, operationOk ? "SUCCESS" : "FAILED", summary, report,
+                Math.max(0L, (System.nanoTime() - started) / 1_000_000L));
+        if (activeSessionLogEntry == log) activeSessionLogEntry = null;
     }
 
     private String prewarmKey(Item item, String provider) {
@@ -2312,6 +2335,11 @@ public class MainActivity extends Activity {
         Future<?> running = activePrewarmTask;
         if (running != null && !running.isDone()) return;
 
+        // Wait for the complete DEX snapshot so the queue can be globally newest-installed-first.
+        for (Item source : items) {
+            if (source != null && !source.scanComplete) return;
+        }
+
         List<Item> snapshot = new ArrayList<>();
         for (Item source : items) {
             if (source == null || !source.scanComplete || source.detectedProviders.isEmpty()) continue;
@@ -2323,7 +2351,7 @@ public class MainActivity extends Activity {
             copy.scanComplete = true;
             boolean hasPendingProvider = false;
             for (String provider : copy.detectedProviders) {
-                if ((Provider.APPSFLYER.equals(provider) || Provider.SINGULAR.equals(provider))
+                if (Provider.isSupported(provider)
                         && !prewarmedProviderKeys.contains(prewarmKey(copy, provider))) {
                     hasPendingProvider = true;
                     break;
@@ -2331,6 +2359,11 @@ public class MainActivity extends Activity {
             }
             if (hasPendingProvider) snapshot.add(copy);
         }
+        snapshot.sort((left, right) -> {
+            int installOrder = Long.compare(right.firstInstallTime, left.firstInstallTime);
+            return installOrder != 0 ? installOrder
+                    : Long.compare(right.lastUpdateTime, left.lastUpdateTime);
+        });
         if (snapshot.isEmpty()) return;
 
         final long generation = ++prewarmGeneration;
@@ -2347,15 +2380,16 @@ public class MainActivity extends Activity {
     /** Restarts the next background batch only after foreground work has finished. */
     private void resumeBackgroundPrewarm() {
         prewarmPauseRequested = false;
+        Future<?> running = activePrewarmTask;
+        if (running != null && running.isDone()) activePrewarmTask = null;
         requestBackgroundPrewarm();
     }
 
-    /** Cancels the current su process; the selected-app worker then gets the root-scan lock. */
+    /** Let the current package scan finish; the foreground selection takes priority next. */
     private void pauseBackgroundPrewarm() {
         prewarmPauseRequested = true;
         prewarmGeneration++;
-        Future<?> running = activePrewarmTask;
-        if (running != null && !running.isDone()) running.cancel(true);
+        // Intentionally do not cancel: the active su command must finish and persist its record.
     }
 
     private boolean shouldPauseBackgroundPrewarm() {
@@ -2369,16 +2403,22 @@ public class MainActivity extends Activity {
             if (shouldPauseBackgroundPrewarm()) return;
             try {
                 final RootAttributionScanner.Report report;
+                boolean singularOnly = item.detectedProviders.contains(Provider.SINGULAR)
+                        && !item.detectedProviders.contains(Provider.APPSFLYER)
+                        && !item.detectedProviders.contains(Provider.ADJUST);
+                String backgroundProvider = singularOnly ? Provider.SINGULAR : "all";
                 synchronized (selectionRootScanLock) {
                     if (shouldPauseBackgroundPrewarm()) return;
-                    report = RootAttributionScanner.scan(Collections.singletonList(item.pkg), "all", false);
+                    report = RootAttributionScanner.scan(
+                            Collections.singletonList(item.pkg), backgroundProvider, false);
                     if (!report.rootAvailable) {
                         prewarmPauseRequested = true;
                         return;
                     }
                     if (!report.commandSucceeded || report.timedOut) {
-                        prewarmedProviderKeys.add(prewarmKey(item, Provider.APPSFLYER));
-                        prewarmedProviderKeys.add(prewarmKey(item, Provider.SINGULAR));
+                        for (String provider : Provider.ORDERED) {
+                            prewarmedProviderKeys.add(prewarmKey(item, provider));
+                        }
                         continue;
                     }
                     store.clearRootProviders(item.pkg);
@@ -2394,8 +2434,9 @@ public class MainActivity extends Activity {
                             store.save(item.pkg, entry.getKey(), value);
                         }
                     }
-                    prewarmedProviderKeys.add(prewarmKey(item, Provider.APPSFLYER));
-                    prewarmedProviderKeys.add(prewarmKey(item, Provider.SINGULAR));
+                    for (String provider : Provider.ORDERED) {
+                        prewarmedProviderKeys.add(prewarmKey(item, provider));
+                    }
                 }
                 if (!TextUtils.isEmpty(report.deviceGaid)) {
                     gaidValue = report.deviceGaid;
@@ -2427,14 +2468,16 @@ public class MainActivity extends Activity {
                     }
                 });
             } catch (IOException error) {
-                prewarmedProviderKeys.add(prewarmKey(item, Provider.APPSFLYER));
-                prewarmedProviderKeys.add(prewarmKey(item, Provider.SINGULAR));
+                for (String provider : Provider.ORDERED) {
+                    prewarmedProviderKeys.add(prewarmKey(item, provider));
+                }
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();
                 return;
             } catch (SecurityException error) {
-                prewarmedProviderKeys.add(prewarmKey(item, Provider.APPSFLYER));
-                prewarmedProviderKeys.add(prewarmKey(item, Provider.SINGULAR));
+                for (String provider : Provider.ORDERED) {
+                    prewarmedProviderKeys.add(prewarmKey(item, provider));
+                }
             }
         }
     }
@@ -2946,8 +2989,8 @@ public class MainActivity extends Activity {
             return SingularValueValidator.isValidGaid(gaidValue);
         }
         if (Provider.APPSFLYER.equals(selectedProvider)) {
-            return !TextUtils.isEmpty(SelectionExport.build(
-                    gaidValue, store.get(item.pkg, Provider.APPSFLYER)));
+            return hasExtractedIdentifier(Provider.APPSFLYER,
+                    store.get(item.pkg, Provider.APPSFLYER));
         }
         return hasExtractedIdentifier(selectedProvider, store.get(item.pkg, selectedProvider));
     }
@@ -3017,6 +3060,7 @@ public class MainActivity extends Activity {
 
     private void startRefreshingAnimation() {
         isScanning = true;
+        refreshingStartedNanos = System.nanoTime();
         refreshDots = 1;
         refreshHandler.removeCallbacks(refreshTicker);
         renderRefreshingIndicator();

@@ -82,11 +82,15 @@ final class ProviderResolver {
         boolean hasAdjustFiles = rootProviders != null && rootProviders.contains(Provider.ADJUST);
         if (hasAdjustFiles) return Collections.singletonList(Provider.ADJUST);
 
-        // A mixed AppsFlyer + Singular APK is probed AppsFlyer-first until disk data proves
-        // that Singular owns a valid SDID. This prevents DEX library order from deciding the UI.
+        // In mixed DEX packages, respect the detector's order. AppsFlyerLib itself moves
+        // AppsFlyer ahead of Singular; namespace-only evidence leaves a stronger Singular class first.
         if (detected != null && detected.contains(Provider.APPSFLYER)
                 && detected.contains(Provider.SINGULAR)) {
-            return Collections.singletonList(Provider.APPSFLYER);
+            for (String provider : detected) {
+                if (Provider.APPSFLYER.equals(provider) || Provider.SINGULAR.equals(provider)) {
+                    return Collections.singletonList(provider);
+                }
+            }
         }
 
         // Preserve the original root-evidence order, excluding Adjust unless its files exist.

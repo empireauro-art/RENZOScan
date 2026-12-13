@@ -18,11 +18,16 @@ public final class ProviderResolverTest {
                 "a Singular-only DEX must retain its original standalone classification");
 
         List<String> mixedFirstParty = Arrays.asList(
-                Provider.SINGULAR, Provider.APPSFLYER);
+                Provider.APPSFLYER, Provider.SINGULAR);
         check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
                         "com.moonactive.coinmaster", mixedFirstParty, Collections.emptyList(),
                         records, null)),
-                "mixed AppsFlyer + Singular DEX must probe AppsFlyer first before disk IDs are known");
+                "explicit AppsFlyerLib + Singular DEX must probe AppsFlyer first before disk IDs are known");
+        check(Provider.SINGULAR.equals(ProviderResolver.preferred(
+                        "com.example.singular.namespaceonly",
+                        Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER),
+                        Collections.emptyList(), Collections.emptyMap(), null)),
+                "namespace-only AppsFlyer evidence must not override Singular's stronger DEX class");
 
         List<String> appsFlyerFirst = Arrays.asList(
                 Provider.APPSFLYER, Provider.ADJUST, Provider.SINGULAR);

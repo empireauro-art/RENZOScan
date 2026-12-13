@@ -50,8 +50,19 @@ final class ProviderSignatureDetector {
 
     private ProviderSignatureDetector() {}
 
+    static final class DetectionResult {
+        final Map<String, Integer> scores;
+        final boolean hasExplicitAppsFlyerLib;
+
+        DetectionResult(Map<String, Integer> scores, boolean hasExplicitAppsFlyerLib) {
+            this.scores = scores;
+            this.hasExplicitAppsFlyerLib = hasExplicitAppsFlyerLib;
+        }
+    }
+
     static List<String> detect(InputStream dexStream) throws IOException {
-        Map<String, Integer> scores = detectScores(dexStream);
+        DetectionResult detection = detectDetailed(dexStream);
+        Map<String, Integer> scores = detection.scores;
         List<String> providers = new ArrayList<>(scores.keySet());
         providers.sort((left, right) -> {
             int scoreOrder = Integer.compare(scores.get(right), scores.get(left));
@@ -59,10 +70,15 @@ final class ProviderSignatureDetector {
             return Integer.compare(primaryTieBreak(left), primaryTieBreak(right));
         });
         providers.removeIf(provider -> scores.get(provider) <= 0);
+        prioritizeExplicitAppsFlyer(providers, detection.hasExplicitAppsFlyerLib);
         return providers;
     }
 
     static Map<String, Integer> detectScores(InputStream dexStream) throws IOException {
+        return detectDetailed(dexStream).scores;
+    }
+
+    static DetectionResult detectDetailed(InputStream dexStream) throws IOException {
         Map<String, Integer> scores = new LinkedHashMap<>();
         Map<String, Set<String>> seen = new LinkedHashMap<>();
         int markerCount = 0;
@@ -77,6 +93,7 @@ final class ProviderSignatureDetector {
         int tailLength = 0;
         int count;
         int matched = 0;
+        boolean explicitAppsFlyerLib = false;
         while ((count = dexStream.read(readBuffer)) != -1) {
             if (count == 0) continue;
             byte[] window = new byte[tailLength + count];
@@ -91,6 +108,10 @@ final class ProviderSignatureDetector {
                         providerSeen.add(signature);
                         scores.put(provider.getKey(),
                                 scores.get(provider.getKey()) + signatureWeight(signature));
+                        if (Provider.APPSFLYER.equals(provider.getKey())
+                                && "Lcom/appsflyer/AppsFlyerLib;".equals(signature)) {
+                            explicitAppsFlyerLib = true;
+                        }
                         matched++;
                     }
                 }
@@ -102,7 +123,20 @@ final class ProviderSignatureDetector {
                 System.arraycopy(window, window.length - tailLength, tail, 0, tailLength);
             }
         }
-        return scores;
+        return new DetectionResult(scores, explicitAppsFlyerLib);
+    }
+
+    private static void prioritizeExplicitAppsFlyer(List<String> providers,
+                                                     boolean explicitAppsFlyerLib) {
+        if (!explicitAppsFlyerLib) return;
+        int appsFlyerIndex = providers.indexOf(Provider.APPSFLYER);
+        int singularIndex = providers.indexOf(Provider.SINGULAR);
+        if (appsFlyerIndex >= 0 && singularIndex >= 0 && appsFlyerIndex > singularIndex) {
+            // Swap only the two first-party providers; Adjust keeps its score-based position.
+            String singular = providers.get(singularIndex);
+            providers.set(singularIndex, Provider.APPSFLYER);
+            providers.set(appsFlyerIndex, singular);
+        }
     }
 
     private static int signatureWeight(String signature) {
