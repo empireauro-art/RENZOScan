@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 public final class RootAttributionScannerTest {
@@ -468,7 +469,7 @@ public final class RootAttributionScannerTest {
                     packages, Provider.SINGULAR, false);
             check(report.rootAvailable && report.commandSucceeded && !report.timedOut,
                     "targeted Singular command must finish successfully");
-            Map<String, String> pbRecord = report.recordsByPackage.get(pbPkg).get(Provider.SINGULAR);
+            String pbRecord = report.recordsByPackage.get(pbPkg).get(Provider.SINGULAR);
             check(pbSdid.equals(SelectionExport.singularSdid(pbRecord)),
                     "DataStore pref-singular-id must yield SDID immediately");
             check(pbAsid.equals(SelectionExport.singularInstallId(pbRecord)),
@@ -479,12 +480,12 @@ public final class RootAttributionScannerTest {
             check(noBackupSdid.equals(SelectionExport.singularSdid(
                             report.recordsByPackage.get(noBackupPkg).get(Provider.SINGULAR))),
                     "no_backup pref-singular-id must be read as an explicit file");
-            Map<String, String> asidRecord = report.recordsByPackage.get(asidPkg).get(Provider.SINGULAR);
+            String asidRecord = report.recordsByPackage.get(asidPkg).get(Provider.SINGULAR);
             check(asidOnly.equals(SelectionExport.singularInstallId(asidRecord)),
                     "persisted_asid XML must populate INSTALL ID");
             check(asidOnly.equals(SelectionExport.singularSdid(asidRecord)),
                     "persisted_asid is promoted to SDID only when no SDID is present");
-            Map<String, String> installRecord = report.recordsByPackage.get(installStorePkg)
+            String installRecord = report.recordsByPackage.get(installStorePkg)
                     .get(Provider.SINGULAR);
             check(installStoreId.equals(SelectionExport.singularInstallId(installRecord)),
                     "singular_install_id.xml must populate INSTALL ID immediately");
