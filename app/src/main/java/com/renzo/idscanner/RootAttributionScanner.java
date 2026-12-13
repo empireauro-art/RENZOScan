@@ -482,7 +482,14 @@ final class RootAttributionScanner {
 
         if (appsFlyerQuick) {
             command.append("ua(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
-                    .append("for f in \"$root/\"*.xml; do [ -f \"$f\" ] || continue; ")
+                    .append("for f in \"$root/\"*appsflyer* \"$root/\"*AppsFlyer* ")
+                    .append("\"$root/\"*webview* \"$root/\"*WebView* ")
+                    .append("\"$root/\"*browser* \"$root/\"*Browser* ")
+                    .append("\"$root/\"*prefs* \"$root/\"*Prefs*; do ")
+                    .append("[ -f \"$f\" ] || continue; ")
+                    .append("case \"$f\" in *google_app_measurement*|*facebook*|*firebase*|*applovin*) continue ;; esac; ")
+                    .append("n=$(wc -c < \"$f\" 2>/dev/null); ")
+                    .append("[ -n \"$n\" ] && [ \"$n\" -lt 32768 ] 2>/dev/null || continue; ")
                     .append("grep -qaiF 'Mozilla/5.0' \"$f\" 2>/dev/null && rf \"$f\"; done; }\n");
         }
 
@@ -500,12 +507,6 @@ final class RootAttributionScanner {
                 command.append("for r in ");
                 for (String relative : relativeFiles) command.append(shellQuote(relative)).append(' ');
                 command.append("; do rf \"$d/$r\"; done; ");
-            }
-            if (appsFlyerQuick) {
-                command.append("ua \"$d/shared_prefs\"; ")
-                        .append("for f in \"$d/shared_prefs/\"*appsflyer* ")
-                        .append("\"$d/shared_prefs/\"*AppsFlyer*; do ")
-                        .append("[ -f \"$f\" ] || continue; rf \"$f\"; done; ");
             }
             if (Provider.SINGULAR.equals(provider) || "all".equals(provider)) {
                 command.append("rf \"$d/shared_prefs/$p.v2.playerprefs.xml\"; ");
@@ -624,6 +625,17 @@ final class RootAttributionScanner {
                 }
                 command.append("; do [ -r \"$f\" ] || continue; rf \"$f\"; done; ");
             }
+        }
+        // Fixed ID/GAID/SSAID files have already been read above. Search only candidate
+        // small preference files for User-Agent after those direct reads have completed.
+        if (appsFlyerQuick && !packages.isEmpty() && !appBases.isEmpty()) {
+            command.append("for p in ");
+            for (String pkg : packages) command.append(shellQuote(pkg)).append(' ');
+            command.append("; do for b in ");
+            for (String base : appBases) {
+                if (!base.isEmpty()) command.append(shellQuote(base)).append(' ');
+            }
+            command.append("; do ua \"$b/$p/shared_prefs\"; done; done; ");
         }
         command.append("exit 0");
         return command.toString();

@@ -12,11 +12,17 @@ public final class ProviderResolverTest {
     public static void main(String[] args) {
         Map<String, String> records = new LinkedHashMap<>();
 
-        List<String> singularFirst = Arrays.asList(
-                Provider.SINGULAR, Provider.APPSFLYER, Provider.ADJUST);
+        List<String> singularFirst = Collections.singletonList(Provider.SINGULAR);
         check(Provider.SINGULAR.equals(ProviderResolver.preferred(
                         "com.example.singular", singularFirst, Collections.emptyList(), records, null)),
-                "clean APK ranking must keep Singular first when its DEX evidence ranks first");
+                "a Singular-only DEX must retain its original standalone classification");
+
+        List<String> mixedFirstParty = Arrays.asList(
+                Provider.SINGULAR, Provider.APPSFLYER);
+        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
+                        "com.moonactive.coinmaster", mixedFirstParty, Collections.emptyList(),
+                        records, null)),
+                "mixed AppsFlyer + Singular DEX must probe AppsFlyer first before disk IDs are known");
 
         List<String> appsFlyerFirst = Arrays.asList(
                 Provider.APPSFLYER, Provider.ADJUST, Provider.SINGULAR);
@@ -64,11 +70,28 @@ public final class ProviderResolverTest {
                 "a real AppsFlyer ID must retain AppsFlyer even when Adjust files also exist");
 
         records.clear();
+        records.put(Provider.APPSFLYER, "1796949126029-1637629618168457246|cached-aid-12345678|app-ssaid-12345678|Mozilla/5.0");
+        records.put(Provider.SINGULAR, "|non-promotable-install-id|55062214-6f9f-47ca-8740-222d6a6e12bb");
+        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
+                        "com.moonactive.coinmaster", mixedFirstParty,
+                        Collections.emptyList(), records, null)),
+                "Coin Master must prefer its real AppsFlyer ID when Singular has no exportable SDID");
+        check(!ProviderResolver.hasUsableIdentifier(Provider.SINGULAR,
+                        records.get(Provider.SINGULAR), null),
+                "a raw non-SDID Singular Install ID must not count as an active provider identity");
+
+        records.put(Provider.SINGULAR, "|a0b62465-023e-4499-8c87-b67e070508d8|");
+        check(Provider.SINGULAR.equals(ProviderResolver.preferred(
+                        "com.moonactive.coinmaster", mixedFirstParty,
+                        Collections.emptyList(), records, null)),
+                "a promotable Singular Install ID is a real SDID and must outrank AppsFlyer");
+
+        records.clear();
         records.put(Provider.SINGULAR, "sdid-123|install-456|gaid-789");
         check(Provider.SINGULAR.equals(ProviderResolver.preferred(
                         "com.example.realsingular", appsFlyerFirst,
                         Collections.singletonList(Provider.ADJUST), records, null)),
-                "a real Singular ID must retain Singular even when Adjust files also exist");
+                "a real Singular SDID must retain Singular even when Adjust files also exist");
 
         check(ProviderResolver.activeProviders("com.example.adjustfiles",
                         appsFlyerFirst, Collections.singletonList(Provider.ADJUST),

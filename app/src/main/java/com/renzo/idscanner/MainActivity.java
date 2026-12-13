@@ -2046,6 +2046,7 @@ public class MainActivity extends Activity {
         final String[] splitDirs = item.splitSourceDirs == null ? null : item.splitSourceDirs.clone();
         final boolean rootVerified = state.getBoolean(ROOT_VERIFIED, false);
         final String requestedProvider = selectedProvider;
+        final boolean requestedProviderManuallyChosen = selectedProviderManuallyChosen;
         final boolean dexScanned = item.scanComplete;
         final List<String> cachedDex = new ArrayList<>(item.detectedProviders);
         final SessionLogEntry log = beginSessionLog(item.label, pkg, requestedProvider,
@@ -2055,7 +2056,8 @@ public class MainActivity extends Activity {
         FutureTask<Void> task = new FutureTask<Void>(() -> {
             try {
                 runSelectedAppScan(item, started, pkg, sourceDir, splitDirs, rootVerified,
-                        requestedProvider, dexScanned, cachedDex, log, header);
+                        requestedProvider, requestedProviderManuallyChosen,
+                        dexScanned, cachedDex, log, header);
             } catch (RuntimeException error) {
                 String failedReport = ScanTraceLogger.append(header, "BACKGROUND SCAN EXCEPTION",
                         error.getClass().getSimpleName() + ": " + error.getMessage());
@@ -2111,8 +2113,9 @@ public class MainActivity extends Activity {
 
     private void runSelectedAppScan(Item item, long started, String pkg,
                                     String sourceDir, String[] splitDirs, boolean rootVerified,
-                                    String requestedProvider, boolean dexScanned,
-                                    List<String> cachedDex, SessionLogEntry log, String header) {
+                                    String requestedProvider, boolean requestedProviderManuallyChosen,
+                                    boolean dexScanned, List<String> cachedDex,
+                                    SessionLogEntry log, String header) {
         if (Thread.currentThread().isInterrupted()) return;
         List<String> detected;
         try {
@@ -2134,13 +2137,7 @@ public class MainActivity extends Activity {
             applyTileVisual(pkg, selectedNow);
             if (selectedNow) {
                 if (!selectedProviderManuallyChosen) {
-                    String remembered = state.getString("primary_provider::" + pkg, null);
-                    if (Provider.isSupported(remembered) && dexResult.contains(remembered)) {
-                        selectedProvider = remembered;
-                        selectedProviderManuallyChosen = true;
-                    } else {
-                        selectedProvider = preferredProvider(current);
-                    }
+                    selectedProvider = preferredProvider(current);
                 }
                 renderSelection();
                 updateTileVisuals();
@@ -2162,8 +2159,14 @@ public class MainActivity extends Activity {
                 Map<String, String> records = store.getForPackage(pkg);
                 List<String> active = ProviderResolver.activeProviders(pkg, detected,
                         rootProviders, records, gaidValue);
+                boolean mixedFirstPartyDex = detected.contains(Provider.APPSFLYER)
+                        && detected.contains(Provider.SINGULAR);
+                boolean hasCachedSingularSdid = ProviderResolver.hasUsableIdentifier(
+                        Provider.SINGULAR, records.get(Provider.SINGULAR), gaidValue);
+                boolean probeAppsFlyerFirst = mixedFirstPartyDex
+                        && !requestedProviderManuallyChosen && !hasCachedSingularSdid;
                 String remembered = state.getString("primary_provider::" + pkg, null);
-                String providerForRead = requestedProvider;
+                String providerForRead = probeAppsFlyerFirst ? Provider.APPSFLYER : requestedProvider;
                 if (TextUtils.isEmpty(providerForRead)) {
                     providerForRead = Provider.isSupported(remembered) && active.contains(remembered)
                             ? remembered
@@ -2186,7 +2189,8 @@ public class MainActivity extends Activity {
                             && !detected.contains(Provider.APPSFLYER) && !detected.contains(Provider.ADJUST)
                             && !rootProviders.contains(Provider.APPSFLYER) && !rootProviders.contains(Provider.ADJUST)
                             && !ProviderResolver.isPlaySimplePackage(pkg);
-                    extractionProvider = singularOnly ? Provider.SINGULAR : "all";
+                    extractionProvider = probeAppsFlyerFirst ? Provider.APPSFLYER
+                            : singularOnly ? Provider.SINGULAR : "all";
                     rootSucceeded = runRootExtraction(Collections.singletonList(scanTarget),
                             Collections.singletonList(pkg), extractionProvider, false);
                 } else {
@@ -2211,7 +2215,13 @@ public class MainActivity extends Activity {
                 boolean singularKnown = Provider.SINGULAR.equals(requestedProvider)
                         || Provider.SINGULAR.equals(primary) || detected.contains(Provider.SINGULAR)
                         || singularRootProviders.contains(Provider.SINGULAR);
-                if (singularKnown && !hasExtractedIdentifier(Provider.SINGULAR, singularRecord)) {
+                boolean appsFlyerWonWithoutSingularSdid =
+                        ProviderResolver.hasUsableIdentifier(Provider.APPSFLYER,
+                                refreshed.get(Provider.APPSFLYER), gaidValue)
+                        && !ProviderResolver.hasUsableIdentifier(Provider.SINGULAR,
+                                singularRecord, gaidValue);
+                if (singularKnown && !hasExtractedIdentifier(Provider.SINGULAR, singularRecord)
+                        && !appsFlyerWonWithoutSingularSdid) {
                     rootAttempted = true;
                     Item singularTarget = new Item();
                     singularTarget.pkg = pkg;
@@ -2250,10 +2260,9 @@ public class MainActivity extends Activity {
             if (selectedNow) {
                 stopRefreshingAnimation(true);
                 selectedItem = current;
-                if (TextUtils.isEmpty(selectedProvider)
-                        || !candidateProviders(current).contains(selectedProvider)) {
+                if (!selectedProviderManuallyChosen) {
+                    // Re-resolve from the newly completed disk records, not the earlier DEX rank.
                     selectedProvider = preferredProvider(current);
-                    selectedProviderManuallyChosen = false;
                 }
                 if (!TextUtils.isEmpty(gaidValue)) {
                     setTextWithFade(gaidCard.value, gaidValue);

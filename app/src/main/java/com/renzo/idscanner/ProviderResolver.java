@@ -54,9 +54,15 @@ final class ProviderResolver {
         String appsFlyerRecord = records == null ? null : records.get(Provider.APPSFLYER);
         boolean hasSingularId = hasUsableIdentifier(Provider.SINGULAR, singularRecord, deviceGaid);
         boolean hasAppsFlyerId = hasUsableIdentifier(Provider.APPSFLYER, appsFlyerRecord, deviceGaid);
+        boolean hasAppsFlyerDiskEvidence = hasAppsFlyerId
+                || (rootProviders != null && rootProviders.contains(Provider.APPSFLYER));
 
+        // A real AppsFlyer ID on disk/cache wins unless Singular has an exportable SDID.
+        if (hasAppsFlyerDiskEvidence && !hasSingularId) {
+            return Collections.singletonList(Provider.APPSFLYER);
+        }
         if (hasSingularId) return Collections.singletonList(Provider.SINGULAR);
-        if (hasAppsFlyerId) return Collections.singletonList(Provider.APPSFLYER);
+        if (hasAppsFlyerDiskEvidence) return Collections.singletonList(Provider.APPSFLYER);
 
         // Restore the initial Adjust-only DEX classification. Mixed SDK APKs retain the
         // original Singular/AppsFlyer order and can resolve to Adjust only from real disk files.
@@ -73,6 +79,13 @@ final class ProviderResolver {
         // RootAttributionScanner reports Adjust here only when Adjust storage was found on disk.
         boolean hasAdjustFiles = rootProviders != null && rootProviders.contains(Provider.ADJUST);
         if (hasAdjustFiles) return Collections.singletonList(Provider.ADJUST);
+
+        // A mixed AppsFlyer + Singular APK is probed AppsFlyer-first until disk data proves
+        // that Singular owns a valid SDID. This prevents DEX library order from deciding the UI.
+        if (detected != null && detected.contains(Provider.APPSFLYER)
+                && detected.contains(Provider.SINGULAR)) {
+            return Collections.singletonList(Provider.APPSFLYER);
+        }
 
         // Preserve the original root-evidence order, excluding Adjust unless its files exist.
         if (rootProviders != null && !rootProviders.isEmpty()) {
@@ -141,8 +154,7 @@ final class ProviderResolver {
     static boolean hasUsableIdentifier(String provider, String record, String deviceGaid) {
         if (Provider.APPSFLYER.equals(provider)) return SelectionExport.appsFlyerId(record) != null;
         if (Provider.SINGULAR.equals(provider)) {
-            return SelectionExport.singularSdid(record) != null
-                    || SelectionExport.singularInstallId(record) != null;
+            return SelectionExport.singularSdid(record) != null;
         }
         if (Provider.ADJUST.equals(provider)) {
             // Adjust mode and copy/export are intentionally GAID-only.

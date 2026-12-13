@@ -34,6 +34,7 @@ public final class RootAttributionScannerTest {
         testFastScanSkipsSystemSsaidAndPreservesCachedAidAndGaid();
         testAppsFlyerReadsAbxSsaidWhenCachedAidIsMissing();
         testFastScanRestoresPerAppSsaidFallback();
+        testAppsFlyerFastPathRestrictsUserAgentDiscovery();
         testAppsFlyerNoXmlUaIsCompletedByRuntimeAgent();
         testDeepScanDiscoversSingularInstallId();
         testSingularBase64Payload();
@@ -1306,6 +1307,82 @@ public final class RootAttributionScannerTest {
                     "small UTF-16LE URL-encoded install_receipt_id must promote to Arrows SDID");
         } finally {
             deleteTree(privateRoot);
+        }
+    }
+
+    private static void testAppsFlyerFastPathRestrictsUserAgentDiscovery() throws Exception {
+        File root = Files.createTempDirectory("renzo-appsflyer-ua-fast").toFile();
+        try {
+            String pkg = "com.example.fastafua";
+            String appsFlyerId = "1796949126029-1637629618168457246";
+            String cachedAid = "cached-android-id-123456";
+            String userAgent = "Mozilla/5.0 (Android; WebView Fast Fixture) AppleWebKit/537.36";
+            File prefs = new File(new File(new File(root, "data"), pkg), "shared_prefs");
+            File gmsPrefs = new File(new File(root, "gms"), "shared_prefs");
+            File system = new File(root, "system");
+            check(prefs.mkdirs() && gmsPrefs.mkdirs() && system.mkdirs(),
+                    "AppsFlyer UA fast-path fixture folders should be created");
+
+            write(new File(prefs, "appsflyer-data.xml"),
+                    "<map><string name=\"AF_INSTALLATION\">" + appsFlyerId
+                            + "</string><string name=\"androidIdCached\">" + cachedAid + "</string></map>");
+            write(new File(prefs, "webview_preferences.xml"),
+                    "<map><string name=\"userAgent\">" + userAgent + "</string></map>");
+            write(new File(prefs, "firebase_prefs.xml"),
+                    "<map><string name=\"userAgent\">Mozilla/5.0 (Firebase Should Be Skipped)</string></map>");
+            write(new File(prefs, "ordinary_unrelated.xml"),
+                    "<map><string name=\"userAgent\">Mozilla/5.0 (Unrelated Should Be Skipped)</string></map>");
+            StringBuilder oversized = new StringBuilder(40000)
+                    .append("<map><string name=\"userAgent\">Mozilla/5.0 (Oversized Should Be Skipped)</string><string name=\"padding\">")
+                    .append("x".repeat(40000)).append("</string></map>");
+            write(new File(prefs, "browser_prefs.xml"), oversized.toString());
+            write(new File(gmsPrefs, "adid_settings.xml"),
+                    "<map><string name=\"adid_key\">55062214-6f9f-47ca-8740-222d6a6e12bb</string></map>");
+            write(new File(system, "settings_ssaid.xml"),
+                    "<settings><setting name=\"user\">bc08b04e44dbfb73</setting></settings>");
+
+            String command = RootAttributionScanner.buildCommandForPaths(
+                    Collections.singletonList(pkg),
+                    new File(root, "data").getAbsolutePath(),
+                    new File(root, "user").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(system, "settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(),
+                    new File(system, "settings_secure.xml").getAbsolutePath(),
+                    false, Provider.APPSFLYER, false, Collections.emptyList());
+            check(command.contains("*appsflyer*") && command.contains("*webview*")
+                            && command.contains("*browser*") && command.contains("*prefs*"),
+                    "AppsFlyer UA lookup must target only SDK/WebView/browser/prefs filename patterns");
+            check(command.contains("32768") && command.contains("-lt 32768")
+                            && command.contains("*google_app_measurement*")
+                            && command.contains("*facebook*") && command.contains("*firebase*")
+                            && command.contains("*applovin*"),
+                    "AppsFlyer UA candidates must be smaller than 32KB and exclude analytics/ad files");
+            check(!command.contains("for f in \"$root/\"*.xml"),
+                    "AppsFlyer UA lookup must not grep every shared_prefs XML file");
+            int uaCall = command.lastIndexOf("ua \"$b/$p/shared_prefs\"");
+            check(command.contains("appsflyer-data.xml") && command.contains("AF_INSTALLATION")
+                            && command.contains("adid_settings.xml") && command.contains("settings_ssaid.xml")
+                            && uaCall > command.indexOf("adid_settings.xml")
+                            && uaCall > command.indexOf("settings_ssaid.xml"),
+                    "fixed AppsFlyer/GAID/SSAID files must be read before the bounded UA search");
+
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", command}, 5000L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    Collections.singletonList(pkg), Provider.APPSFLYER, false);
+            String record = report.recordsByPackage.get(pkg).get(Provider.APPSFLYER);
+            check(appsFlyerId.equals(SelectionExport.appsFlyerId(record)),
+                    "AppsFlyer ID must still be extracted from the directly-read fixed file");
+            check(userAgent.equals(SelectionExport.userAgent(record)),
+                    "small WebView preferences UA must be found by the targeted lookup");
+            check(!shell.stdout.contains("firebase_prefs.xml")
+                            && !shell.stdout.contains("ordinary_unrelated.xml")
+                            && !shell.stdout.contains("browser_prefs.xml"),
+                    "excluded, unrelated, and oversized XML files must not be transferred");
+        } finally {
+            deleteTree(root);
         }
     }
 
