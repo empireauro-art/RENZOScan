@@ -2417,19 +2417,26 @@ public class MainActivity extends Activity {
                         prewarmPauseRequested = true;
                         return;
                     }
-                    if (!report.commandSucceeded || report.timedOut) {
+                    boolean completeScan = report.commandSucceeded && !report.timedOut;
+                    Set<String> foundProviders = report.providersByPackage.get(item.pkg);
+                    Map<String, String> records = report.recordsByPackage.get(item.pkg);
+                    boolean hasPartialResults = (foundProviders != null && !foundProviders.isEmpty())
+                            || (records != null && !records.isEmpty());
+                    if (!completeScan && !hasPartialResults) {
                         for (String provider : Provider.ORDERED) {
                             prewarmedProviderKeys.add(prewarmKey(item, provider));
                         }
                         continue;
                     }
-                    store.clearRootProviders(item.pkg);
-                    for (String provider : Provider.ORDERED) store.clearRecord(item.pkg, provider);
-                    Set<String> foundProviders = report.providersByPackage.get(item.pkg);
+                    // Replace stale values only after a complete scan. On timeout or shell error,
+                    // preserve existing records and merge every valid partial result discovered.
+                    if (completeScan) {
+                        store.clearRootProviders(item.pkg);
+                        for (String provider : Provider.ORDERED) store.clearRecord(item.pkg, provider);
+                    }
                     if (foundProviders != null) {
                         for (String found : foundProviders) store.markRootProvider(item.pkg, found);
                     }
-                    Map<String, String> records = report.recordsByPackage.get(item.pkg);
                     if (records != null) {
                         for (Map.Entry<String, String> entry : records.entrySet()) {
                             String value = completeAppsFlyerUserAgent(entry.getKey(), entry.getValue());
