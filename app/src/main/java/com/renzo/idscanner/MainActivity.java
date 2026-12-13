@@ -2972,7 +2972,7 @@ public class MainActivity extends Activity {
         }
     }
 
-        private void renderProviderSelector(List<String> available) {
+    private void renderProviderSelector(List<String> available) {
         if (providerSelectorRow == null) return;
         providerSelectorRow.removeAllViews();
         if (available == null || available.size() <= 1) {
@@ -3245,7 +3245,7 @@ public class MainActivity extends Activity {
             copyValue("GAID", selectedGaidValue, "GAID is not available on this device");
             return;
         }
-        String label = Provider.SINGULAR.equals(selectedProvider);
+        String label = Provider.SINGULAR.equals(selectedProvider)
                 ? (selectedFullExport != null && selectedFullExport.split("\\|", -1).length >= 3
                 ? "GAID|SDID|Install ID" : "GAID|SDID")
                 : Provider.APPSFLYER.equals(selectedProvider)
