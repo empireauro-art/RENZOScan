@@ -7,49 +7,74 @@ import java.util.List;
 import java.util.Map;
 
 public final class ProviderResolverTest {
+    private static final String GAID = "55062214-6f9f-47ca-8740-222d6a6e12bb";
+
     public static void main(String[] args) {
         Map<String, String> records = new LinkedHashMap<>();
-        List<String> detected = Arrays.asList(Provider.APPSFLYER, Provider.ADJUST);
+
+        List<String> singularFirst = Arrays.asList(
+                Provider.SINGULAR, Provider.APPSFLYER, Provider.ADJUST);
+        check(Provider.SINGULAR.equals(ProviderResolver.preferred(
+                        "com.example.singular", singularFirst, Collections.emptyList(), records, null)),
+                "clean APK ranking must keep Singular first when its DEX evidence ranks first");
+
+        List<String> appsFlyerFirst = Arrays.asList(
+                Provider.APPSFLYER, Provider.ADJUST, Provider.SINGULAR);
+        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
+                        "com.example.appsflyer", appsFlyerFirst, Collections.emptyList(), records, null)),
+                "clean APK ranking must keep AppsFlyer first when its DEX evidence ranks first");
+
+        check(ProviderResolver.preferred("com.example.adjustdex",
+                        Collections.singletonList(Provider.ADJUST), Collections.emptyList(),
+                        records, null) == null,
+                "Adjust DEX alone must not classify an ordinary app as Adjust");
+
+        check(Provider.ADJUST.equals(ProviderResolver.preferred(
+                        "in.playsimple.triple.tile.matchgame", appsFlyerFirst,
+                        Collections.emptyList(), records, null)),
+                "the supported package prefix must always resolve to Adjust");
+        check(ProviderResolver.candidates("in.playsimple.triple.tile.matchgame",
+                        Collections.singletonList(Provider.APPSFLYER), Collections.emptyList())
+                        .contains(Provider.ADJUST),
+                "the forced Adjust choice must remain available to the selected-app UI");
+
+        check(Provider.ADJUST.equals(ProviderResolver.preferred(
+                        "com.example.adjustfiles", appsFlyerFirst,
+                        Arrays.asList(Provider.APPSFLYER, Provider.ADJUST), records, null)),
+                "actual Adjust disk evidence must win after AppsFlyer/Singular IDs are absent");
 
         records.put(Provider.APPSFLYER, "|cached-aid|app-aid|Mozilla/5.0");
         check(Provider.ADJUST.equals(ProviderResolver.preferred(
-                        detected, Collections.emptyList(), records, null)),
-                "Adjust DEX evidence must override an AppsFlyer marker without AF_INSTALLATION");
-
-        check(ProviderResolver.activeProviders(detected, Collections.emptyList(), records,
-                        "55062214-6f9f-47ca-8740-222d6a6e12bb")
-                        .equals(Collections.singletonList(Provider.ADJUST)),
-                "a valid device GAID must immediately make Adjust active");
-        records.put(Provider.ADJUST, "cached-adjust-adid");
-        check(ProviderResolver.activeProviders(detected, Collections.emptyList(), records, null).isEmpty(),
-                "a cached Adjust value must not substitute for the device GAID");
-        records.remove(Provider.ADJUST);
-
-        records.clear();
-        check(Provider.ADJUST.equals(ProviderResolver.preferred(
-                        Arrays.asList(Provider.APPSFLYER, Provider.ADJUST),
+                        "com.example.staleaf", appsFlyerFirst,
                         Arrays.asList(Provider.APPSFLYER, Provider.ADJUST), records, null)),
-                "Adjust disk evidence must override stale AppsFlyer root markers without a real ID");
+                "a stale AppsFlyer record without AF_INSTALLATION must not block disk Adjust");
 
-        records.put(Provider.SINGULAR, "sdid-123|install-456|gaid-789");
-        check(Provider.SINGULAR.equals(ProviderResolver.preferred(
-                        Arrays.asList(Provider.APPSFLYER, Provider.SINGULAR, Provider.ADJUST),
-                        Arrays.asList(Provider.SINGULAR, Provider.ADJUST), records, null)),
-                "a real Singular SDID/install ID must retain the original Singular priority");
-
-        records.clear();
         records.put(Provider.APPSFLYER, "af-123|cached-aid|app-aid|Mozilla/5.0");
         check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
-                        detected, Collections.singletonList(Provider.ADJUST), records, null)),
-                "a real AppsFlyer installation ID must keep AppsFlyer active");
+                        "com.example.realaf", appsFlyerFirst,
+                        Collections.singletonList(Provider.ADJUST), records, null)),
+                "a real AppsFlyer ID must retain AppsFlyer even when Adjust files also exist");
 
         records.clear();
-        check(ProviderResolver.displayProviders(Collections.singletonList(Provider.APPSFLYER),
-                        Collections.singletonList(Provider.APPSFLYER), records, null).isEmpty(),
-                "a stale AppsFlyer cache marker without AF_INSTALLATION must not classify the app as AppsFlyer");
+        records.put(Provider.SINGULAR, "sdid-123|install-456|gaid-789");
+        check(Provider.SINGULAR.equals(ProviderResolver.preferred(
+                        "com.example.realsingular", appsFlyerFirst,
+                        Collections.singletonList(Provider.ADJUST), records, null)),
+                "a real Singular ID must retain Singular even when Adjust files also exist");
 
-        check(ProviderResolver.candidates(detected, Collections.emptyList()).equals(detected),
-                "manual provider switching must retain every DEX-discovered candidate");
+        check(ProviderResolver.activeProviders("com.example.adjustfiles",
+                        appsFlyerFirst, Collections.singletonList(Provider.ADJUST),
+                        Collections.emptyMap(), GAID)
+                        .equals(Collections.singletonList(Provider.ADJUST)),
+                "Adjust is active immediately when the device GAID is valid");
+        check(ProviderResolver.activeProviders("com.example.adjustfiles",
+                        appsFlyerFirst, Collections.singletonList(Provider.ADJUST),
+                        Collections.emptyMap(), null).isEmpty(),
+                "Adjust must not become verified without the device GAID");
+
+        check(ProviderResolver.candidates(appsFlyerFirst, Collections.emptyList())
+                        .equals(appsFlyerFirst),
+                "manual switching must preserve all APK-discovered provider candidates");
 
         System.out.println("ProviderResolverTest: OK");
     }

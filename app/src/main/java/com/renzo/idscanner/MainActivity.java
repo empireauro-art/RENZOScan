@@ -2101,14 +2101,14 @@ public class MainActivity extends Activity {
                 List<String> rootProviders = store.getRootProviders(packageName);
                 Map<String, String> records = store.getForPackage(packageName);
                 List<String> activeProviders = ProviderResolver.activeProviders(
-                        detected, rootProviders, records, gaidValue);
+                        packageName, detected, rootProviders, records, gaidValue);
                 String rememberedProvider = state.getString("primary_provider::" + packageName, null);
                 String providerForRead = providerForRootScan;
                 if (TextUtils.isEmpty(providerForRead)) {
                     providerForRead = Provider.isSupported(rememberedProvider)
                             && activeProviders.contains(rememberedProvider)
                             ? rememberedProvider
-                            : ProviderResolver.preferred(detected, rootProviders, records, gaidValue);
+                            : ProviderResolver.preferred(packageName, detected, rootProviders, records, gaidValue);
                 }
 
                 String savedRecord = providerForRead == null
@@ -2128,9 +2128,15 @@ public class MainActivity extends Activity {
                     scanTarget.pkg = packageName;
                     List<String> packagesToRead = Collections.singletonList(packageName);
                     // A missing cache is filled by the fixed-path fast read, not recursive traversal.
+                    // Automatic classification must inspect all private-data providers.
+                    // This is required to discover Adjust files only after first-party
+                    // AppsFlyer/Singular extraction has been attempted.
+                    // Explicit manual provider choices keep their targeted read behavior.
+                    String extractionProvider = selectedProviderManuallyChosen
+                            && Provider.isSupported(providerForRead) ? providerForRead : "all";
                     rootScanSucceeded = runRootExtraction(
                             Collections.singletonList(scanTarget), packagesToRead,
-                            Provider.isSupported(providerForRead) ? providerForRead : "all", false);
+                            extractionProvider, false);
                 } else {
                     rootScanSucceeded = true;
                 }
@@ -2433,9 +2439,10 @@ public class MainActivity extends Activity {
         Map<String, String> records = store.getForPackage(item.pkg);
         String savedPrimary = state.getString("primary_provider::" + item.pkg, null);
         List<String> active = ProviderResolver.activeProviders(
-                item.detectedProviders, item.rootProviders, records, gaidValue);
+                item.pkg, item.detectedProviders, item.rootProviders, records, gaidValue);
         if (Provider.isSupported(savedPrimary) && active.contains(savedPrimary)) return savedPrimary;
-        return ProviderResolver.preferred(item.detectedProviders, item.rootProviders, records, gaidValue);
+        return ProviderResolver.preferred(
+                item.pkg, item.detectedProviders, item.rootProviders, records, gaidValue);
     }
 
 
@@ -2794,7 +2801,7 @@ public class MainActivity extends Activity {
     /** Bundled SDK signatures and root-discovered stores, used only as scan candidates. */
     private List<String> candidateProviders(Item item) {
         if (item == null) return Collections.emptyList();
-        return ProviderResolver.candidates(item.detectedProviders, item.rootProviders);
+        return ProviderResolver.candidates(item.pkg, item.detectedProviders, item.rootProviders);
     }
 
 
@@ -2810,10 +2817,20 @@ public class MainActivity extends Activity {
         List<String> detectedCandidates = selectedItem.detectedProviders == null
                 ? Collections.emptyList() : selectedItem.detectedProviders;
         boolean keepManualChoice = item.pkg.equals(previousPackage) && previousManualChoice
-                && detectedCandidates.contains(previousProvider);
+                && detectedCandidates.contains(previousProvider)
+                && (!ProviderResolver.isPlaySimplePackage(item.pkg)
+                || Provider.ADJUST.equals(previousProvider));
         String savedProvider = state.getString("primary_provider::" + item.pkg, null);
         boolean restoreSavedChoice = Provider.isSupported(savedProvider)
-                && detectedCandidates.contains(savedProvider);
+                && detectedCandidates.contains(savedProvider)
+                && availableProviders(selectedItem).contains(savedProvider)
+                && (!ProviderResolver.isPlaySimplePackage(item.pkg)
+                || Provider.ADJUST.equals(savedProvider));
+        if (ProviderResolver.isPlaySimplePackage(item.pkg)
+                && !Provider.ADJUST.equals(savedProvider)) {
+            // Replace any stale AppsFlyer primary saved by the previous package exception.
+            state.edit().putString("primary_provider::" + item.pkg, Provider.ADJUST).apply();
+        }
         selectedProviderManuallyChosen = keepManualChoice || restoreSavedChoice;
         selectedProvider = keepManualChoice ? previousProvider
                 : (restoreSavedChoice ? savedProvider : preferredProvider(selectedItem));
@@ -2827,8 +2844,7 @@ public class MainActivity extends Activity {
     /** Cycles the selected app's DEX-discovered SDKs from the existing title strip. */
     private void cycleSelectedProviderFromTitle() {
         if (selectedItem == null || !appScreenVisible) return;
-        List<String> detected = selectedItem.detectedProviders == null
-                ? Collections.emptyList() : selectedItem.detectedProviders;
+        List<String> detected = candidateProviders(selectedItem);
         if (detected.size() < 2) return;
 
         int currentIndex = detected.indexOf(selectedProvider);
