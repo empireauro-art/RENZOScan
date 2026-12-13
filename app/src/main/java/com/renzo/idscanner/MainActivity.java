@@ -2155,17 +2155,17 @@ public class MainActivity extends Activity {
                     requestedProvider, rootVerified);
             persistDebugLogSnapshot(lastDebugLog);
             String extractionProvider = "all";
+            boolean mixedFirstPartyDex = detected.contains(Provider.APPSFLYER)
+                    && detected.contains(Provider.SINGULAR);
+            boolean manualSingularSelection = requestedProviderManuallyChosen
+                    && Provider.SINGULAR.equals(requestedProvider);
             if (rootVerified) {
                 List<String> rootProviders = store.getRootProviders(pkg);
                 Map<String, String> records = store.getForPackage(pkg);
                 List<String> active = ProviderResolver.activeProviders(pkg, detected,
                         rootProviders, records, gaidValue);
-                boolean mixedFirstPartyDex = detected.contains(Provider.APPSFLYER)
-                        && detected.contains(Provider.SINGULAR);
                 boolean hasCachedSingularSdid = ProviderResolver.hasUsableIdentifier(
                         Provider.SINGULAR, records.get(Provider.SINGULAR), gaidValue);
-                boolean manualSingularSelection = requestedProviderManuallyChosen
-                        && Provider.SINGULAR.equals(requestedProvider);
                 boolean probeAppsFlyerFirst = mixedFirstPartyDex
                         && !manualSingularSelection && !hasCachedSingularSdid;
                 String remembered = state.getString("primary_provider::" + pkg, null);
@@ -2370,8 +2370,10 @@ public class MainActivity extends Activity {
         activePrewarmTask = bgPrewarmExecutor.submit(() -> {
             runBackgroundPrewarm(snapshot);
             runOnUiThread(() -> {
-                if (generation != prewarmGeneration) return;
-                activePrewarmTask = null;
+                if (generation == prewarmGeneration) activePrewarmTask = null;
+                // A foreground tap can resume while the old su job is unwinding. In that
+                // race, its earlier resume request may have seen the Future as not-done;
+                // retry now, without clearing any newer prewarm Future.
                 if (!prewarmPauseRequested) requestBackgroundPrewarm();
             });
         });
