@@ -36,6 +36,16 @@ public final class ProviderResolverUnitTest {
     }
 
     @Test
+    public void adjustRecordCannotReplaceDeviceGaid() {
+        Map<String, String> records = Collections.singletonMap(
+                Provider.ADJUST, "cached-adjust-adid");
+        assertFalse(ProviderResolver.hasUsableIdentifier(Provider.ADJUST,
+                records.get(Provider.ADJUST), null));
+        assertTrue(ProviderResolver.hasUsableIdentifier(Provider.ADJUST,
+                records.get(Provider.ADJUST), GAID));
+    }
+
+    @Test
     public void realAppsFlyerIdentifierIsNotOverriddenByAdjustDex() {
         Map<String, String> records = Collections.singletonMap(
                 Provider.APPSFLYER, "af-123|cached-aid|app-aid|Mozilla/5.0");

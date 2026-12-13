@@ -92,8 +92,7 @@ final class ProviderResolver {
                     || SelectionExport.singularInstallId(record) != null;
         }
         if (Provider.ADJUST.equals(provider)) {
-            return SingularValueValidator.isValidGaid(deviceGaid)
-                    || SelectionExport.adjustId(record) != null;
+            return SingularValueValidator.isValidGaid(deviceGaid);
         }
         return false;
     }

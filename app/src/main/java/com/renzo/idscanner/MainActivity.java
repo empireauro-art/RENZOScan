@@ -2423,7 +2423,7 @@ public class MainActivity extends Activity {
             return SelectionExport.singularSdid(record) != null;
         }
         if (Provider.ADJUST.equals(provider)) {
-            return SelectionExport.adjustId(record) != null;
+            return SingularValueValidator.isValidGaid(gaidValue);
         }
         return false;
     }

@@ -20,6 +20,10 @@ public final class ProviderResolverTest {
                         "55062214-6f9f-47ca-8740-222d6a6e12bb")
                         .equals(Collections.singletonList(Provider.ADJUST)),
                 "a valid device GAID must immediately make Adjust active");
+        records.put(Provider.ADJUST, "cached-adjust-adid");
+        check(ProviderResolver.activeProviders(detected, Collections.emptyList(), records, null).isEmpty(),
+                "a cached Adjust value must not substitute for the device GAID");
+        records.remove(Provider.ADJUST);
 
         records.clear();
         check(Provider.ADJUST.equals(ProviderResolver.preferred(
