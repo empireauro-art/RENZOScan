@@ -1809,7 +1809,7 @@ public final class RootAttributionScannerTest {
         }
     }
 
-        private static void testExternalAndroidDataExtensionlessSingularFile() throws Exception {
+    private static void testExternalAndroidDataExtensionlessSingularFile() throws Exception {
         File root = Files.createTempDirectory("renzo-external-android-data").toFile();
         try {
             String pkg = "com.example.externalgame";
