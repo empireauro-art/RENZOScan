@@ -16,6 +16,7 @@ public final class ProviderResolverTest {
         mixedFirstPartyDexKeepsItsHighestRankedSdkDuringPrewarm();
         singularOnlyAndAdjustOnlyAppsKeepTheirOriginalClassification();
         singularFallbackRunsOnlyForTheSingularPrimary();
+        adjustDiskEvidenceWinsOnlyWhenFirstPartyIdsAreAbsent();
         realIdentifiersRemainAvailableWithoutChangingTheDexPrimary();
         System.out.println("ProviderResolverTest: OK");
     }
@@ -71,6 +72,25 @@ public final class ProviderResolverTest {
                 "AppsFlyer selection must not start a secondary Singular fallback");
         check(!ProviderResolver.shouldRunSingularFallback(null, Provider.APPSFLYER),
                 "an AppsFlyer primary must never enter Singular fallback");
+    }
+
+    private static void adjustDiskEvidenceWinsOnlyWhenFirstPartyIdsAreAbsent() {
+        check(Provider.ADJUST.equals(ProviderResolver.preferred(
+                        "com.example.mixed", Collections.singletonList(Provider.APPSFLYER),
+                        Collections.singletonList(Provider.ADJUST), Collections.emptyMap(), GAID)),
+                "Adjust storage beats AppsFlyer class residue without AF_ID/SDID");
+
+        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
+                        "com.example.af", Collections.singletonList(Provider.APPSFLYER),
+                        Collections.emptyList(), Collections.emptyMap(), GAID)),
+                "AppsFlyer bootstrap remains the fallback when no alternative evidence exists");
+
+        Map<String, String> afRecord = new LinkedHashMap<>();
+        afRecord.put(Provider.APPSFLYER, AF_RECORD);
+        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
+                        "com.example.adjust.afid", Collections.singletonList(Provider.ADJUST),
+                        Collections.emptyList(), afRecord, GAID)),
+                "a true AF_INSTALLATION ID outranks an Adjust-only DEX marker");
     }
 
     private static void realIdentifiersRemainAvailableWithoutChangingTheDexPrimary() {

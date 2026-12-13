@@ -18,6 +18,8 @@ public final class RootAttributionScannerTest {
         testArrowsLightPassSkipsLargeAndMediaFiles();
         testArrowsLightFilterKeepsFullRescueForLargeState();
         testGeneratedShellCommandsPassSyntaxCheck();
+        testProviderSpecificStoreCoverage();
+        testAppsFlyerStoragePathsAreTrackedForFallback();
         testQuickSingularReadDoesNotExtractInstallId();
         testQuickSingularReadsOnlyTargetedFiles();
         testSingularQuickReadsOrdinaryNamedAbxAndExtensionlessFiles();
@@ -55,7 +57,7 @@ public final class RootAttributionScannerTest {
                 "/data/data/com.google.android.gms",
                 "/data/system/users/0/settings_secure.xml",
                 true, "all", false);
-        check(command.length() < 4200,
+        check(command.length() < 12000,
                 "single-app su -c command must stay compact within the shell argument budget");
         check(command.contains("RENZO_FILE_BASE64_BEGIN")
                         && command.contains("RENZO_FILE_END"),
@@ -835,7 +837,7 @@ public final class RootAttributionScannerTest {
                     new File(root, "system/settings_secure.xml").getAbsolutePath(),
                     false, Provider.SINGULAR, false, Collections.emptyList());
             check(!quickCommand.contains("find ")
-                            && quickCommand.contains("[ \"$n\" -le 65536 ]"),
+                            && quickCommand.contains("[ \"$n\" -lt 65536 ]"),
                     "normal Singular quick scan must retain its 64KB per-file guard and avoid recursive traversal");
             RootShellExecutor.Result quickShell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", quickCommand}, 6000L);
@@ -1980,8 +1982,12 @@ public final class RootAttributionScannerTest {
         File root = Files.createTempDirectory("renzo-adjust-storage").toFile();
         try {
             String pkg = "in.playsimple.triple.tile.matchgame.pair.three.puzzle.object.royale";
-            File prefs = new File(new File(new File(root, "data"), pkg), "shared_prefs");
-            check(prefs.mkdirs(), "Adjust shared preferences should be created");
+            File appRoot = new File(new File(root, "data"), pkg);
+            File prefs = new File(appRoot, "shared_prefs");
+            File files = new File(appRoot, "files");
+            File noBackup = new File(appRoot, "no_backup");
+            check(prefs.mkdirs() && files.mkdirs() && noBackup.mkdirs(),
+                    "Adjust shared_prefs/files/no_backup should be created");
             write(new File(prefs, "adjust_preferences.xml"),
                     "<map><string name=\"adid\">adjust-adid-value</string></map>");
             write(new File(prefs, "AdjustIoPreferences.xml"),
@@ -1990,6 +1996,8 @@ public final class RootAttributionScannerTest {
                     "<map><string name=\"trackerEnabled\">true</string></map>");
             write(new File(prefs, "AdjustIoPackageQueue.xml"),
                     "<map><string name=\"queue\">[]</string></map>");
+            write(new File(files, "AdjustIoSessionCallbackParameters"), "callback=present");
+            write(new File(noBackup, "AdjustIoSessionPartnerParameters"), "partner=present");
             String command = RootAttributionScanner.buildCommandForPaths(
                     Collections.singletonList(pkg), new File(root, "data").getAbsolutePath(),
                     new File(root, "user").getAbsolutePath(), new File(root, "user_de").getAbsolutePath(),
@@ -1999,7 +2007,9 @@ public final class RootAttributionScannerTest {
             check(command.contains("adjust_preferences.xml")
                             && command.contains("AdjustIoPreferences.xml")
                             && command.contains("AdjustIoActivityState.xml")
-                            && command.contains("AdjustIoPackageQueue.xml"),
+                            && command.contains("AdjustIoPackageQueue.xml")
+                            && command.contains("files/AdjustIoSessionCallbackParameters")
+                            && command.contains("no_backup/AdjustIoSessionPartnerParameters"),
                     "all-provider scan must include the known Adjust preference files");
             RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", command}, 5000L);
@@ -2129,6 +2139,103 @@ public final class RootAttributionScannerTest {
         file.delete();
     }
 
+
+    private static void testProviderSpecificStoreCoverage() throws Exception {
+        java.util.List<String> packages = Collections.singletonList("com.example.coverage");
+        String dataRoot = "/fixture/data", userRoot = "/fixture/user";
+        String userDeRoot = "/fixture/user_de";
+        String ssaid = "/fixture/system/settings_ssaid.xml";
+        String gms = "/fixture/gms", secure = "/fixture/system/settings_secure.xml";
+        java.util.List<String> external = Arrays.asList(
+                "/fixture/sdcard/Android/data", "/fixture/storage/emulated/0/Android/data");
+
+        String appsFlyer = RootAttributionScanner.buildCommandForPaths(
+                packages, dataRoot, userRoot, userDeRoot, ssaid, gms, secure,
+                false, Provider.APPSFLYER, false, external);
+        check(appsFlyer.contains("shared_prefs/com.appsflyer.AppsFlyerLib.xml")
+                        && appsFlyer.contains("no_backup/com.appsflyer.AppsFlyerLib.xml")
+                        && appsFlyer.contains("no_backup/AF_INSTALLATION")
+                        && appsFlyer.contains("databases/") && appsFlyer.contains("AF*")
+                        && appsFlyer.contains("settings_ssaid.xml")
+                        && appsFlyer.contains("32768") && appsFlyer.contains("dataDir=")
+                        && appsFlyer.contains("RENZO_APPSFLYER_FILE")
+                        && appsFlyer.contains("-lt 65536"),
+                "AppsFlyer quick scan must cover AF storage, databases, SSAID, UA and fixed dataDir paths");
+        assertShellSyntax("AppsFlyer quick", appsFlyer);
+
+        String adjust = RootAttributionScanner.buildCommandForPaths(
+                packages, dataRoot, userRoot, userDeRoot, ssaid, gms, secure,
+                false, Provider.ADJUST, false, external);
+        check(adjust.contains("files/AdjustIoActivityState")
+                        && adjust.contains("files/AdjustIoPackageQueue")
+                        && adjust.contains("files/AdjustIoSessionCallbackParameters")
+                        && adjust.contains("files/AdjustIoSessionPartnerParameters")
+                        && adjust.contains("no_backup/AdjustIoActivityState")
+                        && adjust.contains("no_backup/AdjustIoPackageQueue")
+                        && adjust.contains("shared_prefs/AdjustIoPreferences.xml")
+                        && adjust.contains("settings_ssaid.xml") && adjust.contains("dataDir="),
+                "Adjust quick scan must include SharedPreferences/files/no_backup/actual dataDir");
+        assertShellSyntax("Adjust quick", adjust);
+
+        String singularQuick = RootAttributionScanner.buildCommandForPaths(
+                packages, dataRoot, userRoot, userDeRoot, ssaid, gms, secure,
+                false, Provider.SINGULAR, false, external);
+        check(singularQuick.contains("\"$d/shared_prefs/\"*.xml")
+                        && singularQuick.contains("$p.v2.playerprefs.xml")
+                        && singularQuick.contains("files/.singular/")
+                        && singularQuick.contains("no_backup/.singular/")
+                        && singularQuick.contains("-lt 65536")
+                        && !singularQuick.contains("find "),
+                "Singular fast scan must cover XML/Unity/hidden folders under 64KB without recursive traversal");
+        assertShellSyntax("Singular quick", singularQuick);
+
+        String singularDeep = RootAttributionScanner.buildSingularFallbackCommandForPaths(
+                packages, userRoot, dataRoot, userDeRoot,
+                "/fixture/sdcard/Android/data", "/fixture/storage/emulated/0/Android/data", false);
+        check(singularDeep.contains("dumpsys package") && singularDeep.contains("dataDir=")
+                        && singularDeep.contains(userDeRoot)
+                        && singularDeep.contains("/fixture/sdcard/Android/data")
+                        && singularDeep.contains("/fixture/storage/emulated/0/Android/data")
+                        && singularDeep.contains("databases") && singularDeep.contains("no_backup")
+                        && singularDeep.contains("events sessions attributes")
+                        && singularDeep.contains("SELECT * FROM singular_events LIMIT 50;"),
+                "Singular rescue must include DE/external/dataDir plus SQLite event tables");
+        assertShellSyntax("Singular deep", singularDeep);
+
+        String appsFlyerDeep = RootAttributionScanner.buildCommandForPaths(
+                packages, dataRoot, userRoot, userDeRoot, ssaid, gms, secure,
+                false, Provider.APPSFLYER, true, external);
+        check(appsFlyerDeep.contains("dumpsys package") && appsFlyerDeep.contains("dataDir=")
+                        && appsFlyerDeep.contains("databases")
+                        && appsFlyerDeep.contains("/fixture/sdcard/Android/data"),
+                "AppsFlyer deep fallback must include dataDir/external/database paths");
+        assertShellSyntax("AppsFlyer deep", appsFlyerDeep);
+    }
+
+    private static void testAppsFlyerStoragePathsAreTrackedForFallback() throws Exception {
+        String pkg = "com.example.afdb";
+        String dbPath = "/data/user/0/" + pkg + "/databases/AF-attribution.db";
+        String quickOutput = "RENZO_ROOT_OK\n"
+                + "RENZO_APPSFLYER_FILE\t" + pkg + "\t" + dbPath + "\n";
+        RootAttributionScanner.Report quick = RootAttributionScanner.parseOutput(
+                quickOutput, "", 0, false, Collections.singletonList(pkg),
+                Provider.APPSFLYER, false);
+        check(RootAttributionScanner.appsFlyerFallbackTargets(
+                        Collections.singletonList(pkg), quick).equals(Collections.singletonList(pkg)),
+                "an AF database marker schedules a deep fallback only when AF_ID is missing");
+
+        String afId = "af-installation-20261213-123456";
+        String deepOutput = "RENZO_ROOT_OK\n"
+                + "RENZO_FILE_TEXT_BEGIN\t" + dbPath + "\n"
+                + "{\"af_uid\":\"" + afId + "\"}\n"
+                + "RENZO_FILE_END\n";
+        RootAttributionScanner.Report deep = RootAttributionScanner.parseOutput(
+                deepOutput, "", 0, false, Collections.singletonList(pkg),
+                Provider.APPSFLYER, true);
+        check(afId.equals(SelectionExport.appsFlyerId(
+                        deep.recordsByPackage.get(pkg).get(Provider.APPSFLYER))),
+                "AppsFlyer deep parsing extracts af_uid from an AF database record");
+    }
 
     private static void testDiagnosticInventoryCommandCoversPrivateAndExternalRoots()
             throws Exception {

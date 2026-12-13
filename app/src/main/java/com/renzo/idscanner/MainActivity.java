@@ -75,10 +75,10 @@ public class MainActivity extends Activity {
     private static final String STATE_PREFS = "renzo_state";
     private static final String ROOT_VERIFIED = "root_verified";
     private static final String INTRO_SHOWN = "team_cashauro_intro_shown";
-    private static final String SDK_CACHE_PREFIX = "sdk_scan_v4::";
+    private static final String SDK_CACHE_PREFIX = "sdk_scan_v5::";
     private static final String SDK_CLASSIFICATION_CACHE_VERSION_KEY =
             "sdk_classification_cache_version";
-    private static final int SDK_CLASSIFICATION_CACHE_VERSION = 4;
+    private static final int SDK_CLASSIFICATION_CACHE_VERSION = 5;
     private static final android.view.animation.Interpolator FAST_OUT_SLOW_IN =
             new android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f);
 
@@ -1697,6 +1697,7 @@ public class MainActivity extends Activity {
             if (key.startsWith("sdk_scan::")
                     || key.startsWith("sdk_scan_v2::")
                     || key.startsWith("sdk_scan_v3::")
+                    || key.startsWith("sdk_scan_v4::")
                     || key.startsWith("primary_provider::")) {
                 editor.remove(key);
             }
