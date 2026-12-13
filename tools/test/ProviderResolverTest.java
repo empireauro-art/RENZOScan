@@ -131,22 +131,30 @@ public final class ProviderResolverTest {
     }
 
     private static void adjustDiskEvidenceWinsOnlyWhenFirstPartyIdsAreAbsent() {
-        check(Provider.ADJUST.equals(ProviderResolver.preferred(
+        check(Provider.ADJUST.equals(ProviderFallbackPolicy.preferredAfterRootEvidence(
                         "com.example.mixed", Collections.singletonList(Provider.APPSFLYER),
                         Collections.singletonList(Provider.ADJUST), Collections.emptyMap(), GAID)),
-                "Adjust storage beats AppsFlyer class residue without AF_ID/SDID");
+                "real Adjust storage beats AppsFlyer class residue only when AF_ID/SDID are absent");
 
-        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
+        check(Provider.APPSFLYER.equals(ProviderFallbackPolicy.preferredAfterRootEvidence(
                         "com.example.af", Collections.singletonList(Provider.APPSFLYER),
                         Collections.emptyList(), Collections.emptyMap(), GAID)),
                 "AppsFlyer bootstrap remains the fallback when no alternative evidence exists");
 
         Map<String, String> afRecord = new LinkedHashMap<>();
         afRecord.put(Provider.APPSFLYER, AF_RECORD);
-        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
+        check(Provider.APPSFLYER.equals(ProviderFallbackPolicy.preferredAfterRootEvidence(
                         "com.example.adjust.afid", Collections.singletonList(Provider.ADJUST),
-                        Collections.emptyList(), afRecord, GAID)),
-                "a true AF_INSTALLATION ID outranks an Adjust-only DEX marker");
+                        Collections.singletonList(Provider.ADJUST), afRecord, GAID)),
+                "a true AF_INSTALLATION ID outranks root-confirmed Adjust storage");
+
+        Map<String, String> singularRecord = new LinkedHashMap<>();
+        singularRecord.put(Provider.SINGULAR, "|" + SDID + "|");
+        check(Provider.SINGULAR.equals(ProviderFallbackPolicy.preferredAfterRootEvidence(
+                        "com.example.adjust.sdid",
+                        Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER),
+                        Collections.singletonList(Provider.ADJUST), singularRecord, GAID)),
+                "a valid Singular SDID outranks root-confirmed Adjust storage");
     }
 
     private static void realIdentifiersRemainAvailableWithoutChangingTheDexPrimary() {

@@ -2190,7 +2190,7 @@ public class MainActivity extends Activity {
                 if (TextUtils.isEmpty(providerForRead)) {
                     providerForRead = Provider.isSupported(remembered) && active.contains(remembered)
                             ? remembered
-                            : ProviderResolver.preferred(pkg, detected, rootProviders, records, gaidValue);
+                            : ProviderFallbackPolicy.preferredAfterRootEvidence(pkg, detected, rootProviders, records, gaidValue);
                 }
                 String saved = providerForRead == null ? null : store.get(pkg, providerForRead);
                 boolean cachedReady = Provider.ADJUST.equals(providerForRead)
@@ -2237,7 +2237,7 @@ public class MainActivity extends Activity {
             if (rootVerified && !Provider.SINGULAR.equals(extractionProvider)) {
                 List<String> singularRootProviders = store.getRootProviders(pkg);
                 Map<String, String> refreshed = store.getForPackage(pkg);
-                String primary = ProviderResolver.preferred(pkg, detected,
+                String primary = ProviderFallbackPolicy.preferredAfterRootEvidence(pkg, detected,
                         singularRootProviders, refreshed, gaidValue);
                 boolean selectedAppsFlyer = ProviderFallbackPolicy.shouldRunAppsFlyerFallback(
                         requestedProvider, requestedProviderManuallyChosen, primary,
@@ -2253,7 +2253,7 @@ public class MainActivity extends Activity {
                     rootSucceeded = fallbackOk || rootSucceeded;
                     singularRootProviders = store.getRootProviders(pkg);
                     refreshed = store.getForPackage(pkg);
-                    primary = ProviderResolver.preferred(pkg, detected,
+                    primary = ProviderFallbackPolicy.preferredAfterRootEvidence(pkg, detected,
                             singularRootProviders, refreshed, gaidValue);
                 }
                 String singularRecord = refreshed.get(Provider.SINGULAR);
@@ -2595,7 +2595,7 @@ public class MainActivity extends Activity {
         List<String> active = ProviderResolver.activeProviders(
                 item.pkg, item.detectedProviders, item.rootProviders, records, gaidValue);
         if (Provider.isSupported(savedPrimary) && active.contains(savedPrimary)) return savedPrimary;
-        return ProviderResolver.preferred(
+        return ProviderFallbackPolicy.preferredAfterRootEvidence(
                 item.pkg, item.detectedProviders, item.rootProviders, records, gaidValue);
     }
 
