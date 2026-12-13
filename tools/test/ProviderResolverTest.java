@@ -84,6 +84,11 @@ public final class ProviderResolverTest {
         check(!ProviderResolver.hasUsableIdentifier(Provider.SINGULAR,
                         records.get(Provider.SINGULAR), null),
                 "a raw non-SDID Singular Install ID must not count as an active provider identity");
+        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
+                        "com.moonactive.coinmaster",
+                        Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER),
+                        Collections.emptyList(), records, null)),
+                "a real AppsFlyer disk ID must override reversed DEX order when no valid SDID exists");
 
         records.put(Provider.SINGULAR, "|a0b62465-023e-4499-8c87-b67e070508d8|");
         check(Provider.SINGULAR.equals(ProviderResolver.preferred(

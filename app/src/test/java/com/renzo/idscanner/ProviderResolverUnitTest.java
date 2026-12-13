@@ -51,13 +51,25 @@ public final class ProviderResolverUnitTest {
         records.put(Provider.SINGULAR,
                 "|not-a-promotable-install-id|55062214-6f9f-47ca-8740-222d6a6e12bb");
 
+        assertEquals("AppsFlyer record must expose its AF_INSTALLATION field",
+                "1796949126029-1637629618168457246",
+                SelectionExport.appsFlyerId(records.get(Provider.APPSFLYER)));
+        assertTrue("non-promotable Singular Install ID must not be treated as SDID",
+                SelectionExport.singularSdid(records.get(Provider.SINGULAR)) == null);
+        assertTrue("real AppsFlyer ID must be active",
+                ProviderResolver.hasUsableIdentifier(Provider.APPSFLYER,
+                        records.get(Provider.APPSFLYER), null));
+        assertFalse("non-SDID Singular record must not be active",
+                ProviderResolver.hasUsableIdentifier(Provider.SINGULAR,
+                        records.get(Provider.SINGULAR), null));
+
         assertEquals(Provider.APPSFLYER, ProviderResolver.preferred(
                 "com.moonactive.coinmaster", mixedDex, Collections.emptyList(), records, null));
-        assertEquals(Provider.APPSFLYER, ProviderResolver.preferred(
-                "com.moonactive.coinmaster",
-                Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER),
-                Collections.emptyList(), records, null),
-                "a real AppsFlyer ID must override stale DEX order when Singular has no SDID");
+        assertEquals("real AF ID must override stale DEX order; chosen provider:",
+                Provider.APPSFLYER, ProviderResolver.preferred(
+                        "com.moonactive.coinmaster",
+                        Arrays.asList(Provider.SINGULAR, Provider.APPSFLYER),
+                        Collections.emptyList(), records, null));
 
         records.put(Provider.SINGULAR, "|a0b62465-023e-4499-8c87-b67e070508d8|");
         assertEquals(Provider.SINGULAR, ProviderResolver.preferred(
