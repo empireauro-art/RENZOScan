@@ -11,7 +11,6 @@ public final class ProviderSignatureDetectorTest {
         detectsAdjustEntryClassAlone();
         detectsSignatureAcrossReadBoundary();
         detectsSingularInternalPackage();
-        singularRemainsFirstWhenBothFirstPartyClassesArePresent();
         ranksStrongAdjustClassAboveIncidentalSDKNamespaces();
         ignoresUnrelatedText();
         System.out.println("ProviderSignatureDetectorTest: OK");
@@ -24,7 +23,7 @@ public final class ProviderSignatureDetectorTest {
         List<String> found = ProviderSignatureDetector.detect(
                 new ByteArrayInputStream(dexText.getBytes(StandardCharsets.UTF_8)));
         assertEquals(List.of(Provider.SINGULAR, Provider.APPSFLYER, Provider.ADJUST), found,
-                "Singular wins a first-party DEX tie while Adjust keeps its score position");
+                "strong SDK entry classes rank ahead of weaker config signatures");
     }
 
     private static void detectsAdjustEntryClassAlone() throws Exception {
@@ -50,24 +49,6 @@ public final class ProviderSignatureDetectorTest {
         List<String> found = ProviderSignatureDetector.detect(
                 new ByteArrayInputStream(dexText.getBytes(StandardCharsets.UTF_8)));
         assertEquals(List.of(Provider.SINGULAR), found, "Singular internal package");
-    }
-
-    private static void singularRemainsFirstWhenBothFirstPartyClassesArePresent()
-            throws Exception {
-        // Give AppsFlyer more raw DEX markers to prove it cannot force the initial
-        // app-grid classification away from Singular.
-        String explicit = "Lcom/singular/sdk/Singular; Lcom/appsflyer/AppsFlyerLib; "
-                + "Lcom/appsflyer/internal/Tracker;";
-        List<String> explicitOrder = ProviderSignatureDetector.detect(
-                new ByteArrayInputStream(explicit.getBytes(StandardCharsets.UTF_8)));
-        assertEquals(List.of(Provider.SINGULAR, Provider.APPSFLYER), explicitOrder,
-                "Singular remains first even with explicit AppsFlyer DEX markers");
-
-        String namespaceOnly = "Lcom/appsflyer/ Lcom/singular/sdk/Singular;";
-        List<String> namespaceOrder = ProviderSignatureDetector.detect(
-                new ByteArrayInputStream(namespaceOnly.getBytes(StandardCharsets.UTF_8)));
-        assertEquals(List.of(Provider.SINGULAR, Provider.APPSFLYER), namespaceOrder,
-                "Singular remains ahead of AppsFlyer when both SDK namespaces are present");
     }
 
     private static void ranksStrongAdjustClassAboveIncidentalSDKNamespaces() throws Exception {

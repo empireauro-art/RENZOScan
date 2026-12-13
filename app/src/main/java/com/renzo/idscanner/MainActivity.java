@@ -75,7 +75,10 @@ public class MainActivity extends Activity {
     private static final String STATE_PREFS = "renzo_state";
     private static final String ROOT_VERIFIED = "root_verified";
     private static final String INTRO_SHOWN = "team_cashauro_intro_shown";
-    private static final String SDK_CACHE_PREFIX = "sdk_scan_v3::";
+    private static final String SDK_CACHE_PREFIX = "sdk_scan_v4::";
+    private static final String SDK_CLASSIFICATION_CACHE_VERSION_KEY =
+            "sdk_classification_cache_version";
+    private static final int SDK_CLASSIFICATION_CACHE_VERSION = 4;
     private static final android.view.animation.Interpolator FAST_OUT_SLOW_IN =
             new android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f);
 
@@ -338,6 +341,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         store = new RecordStore(this);
         state = getSharedPreferences(STATE_PREFS, MODE_PRIVATE);
+        resetLegacySdkClassificationCacheIfNeeded();
         Window window = getWindow();
         window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(Color.TRANSPARENT);
@@ -1684,6 +1688,23 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void resetLegacySdkClassificationCacheIfNeeded() {
+        if (state.getInt(SDK_CLASSIFICATION_CACHE_VERSION_KEY, 0)
+                >= SDK_CLASSIFICATION_CACHE_VERSION) return;
+
+        android.content.SharedPreferences.Editor editor = state.edit();
+        for (String key : state.getAll().keySet()) {
+            if (key.startsWith("sdk_scan::")
+                    || key.startsWith("sdk_scan_v2::")
+                    || key.startsWith("sdk_scan_v3::")
+                    || key.startsWith("primary_provider::")) {
+                editor.remove(key);
+            }
+        }
+        editor.putInt(SDK_CLASSIFICATION_CACHE_VERSION_KEY,
+                SDK_CLASSIFICATION_CACHE_VERSION).apply();
+    }
+
     private void fetchGaid() {
         workers.execute(() -> {
             String id = null;
@@ -2155,8 +2176,6 @@ public class MainActivity extends Activity {
                     requestedProvider, rootVerified);
             persistDebugLogSnapshot(lastDebugLog);
             String extractionProvider = "all";
-            boolean mixedFirstPartyDex = detected.contains(Provider.APPSFLYER)
-                    && detected.contains(Provider.SINGULAR);
             boolean manualSingularSelection = requestedProviderManuallyChosen
                     && Provider.SINGULAR.equals(requestedProvider);
             if (rootVerified) {
@@ -2164,12 +2183,8 @@ public class MainActivity extends Activity {
                 Map<String, String> records = store.getForPackage(pkg);
                 List<String> active = ProviderResolver.activeProviders(pkg, detected,
                         rootProviders, records, gaidValue);
-                boolean hasCachedSingularSdid = ProviderResolver.hasUsableIdentifier(
-                        Provider.SINGULAR, records.get(Provider.SINGULAR), gaidValue);
-                boolean probeAppsFlyerFirst = mixedFirstPartyDex
-                        && !manualSingularSelection && !hasCachedSingularSdid;
                 String remembered = state.getString("primary_provider::" + pkg, null);
-                String providerForRead = probeAppsFlyerFirst ? Provider.APPSFLYER : requestedProvider;
+                String providerForRead = requestedProvider;
                 if (TextUtils.isEmpty(providerForRead)) {
                     providerForRead = Provider.isSupported(remembered) && active.contains(remembered)
                             ? remembered
@@ -2215,18 +2230,10 @@ public class MainActivity extends Activity {
                 String singularRecord = refreshed.get(Provider.SINGULAR);
                 String primary = ProviderResolver.preferred(pkg, detected,
                         singularRootProviders, refreshed, gaidValue);
-                boolean singularKnown = Provider.SINGULAR.equals(requestedProvider)
-                        || Provider.SINGULAR.equals(primary) || detected.contains(Provider.SINGULAR)
-                        || singularRootProviders.contains(Provider.SINGULAR);
-                boolean appsFlyerWonWithoutSingularSdid =
-                        ProviderResolver.hasUsableIdentifier(Provider.APPSFLYER,
-                                refreshed.get(Provider.APPSFLYER), gaidValue)
-                        && !ProviderResolver.hasUsableIdentifier(Provider.SINGULAR,
-                                singularRecord, gaidValue);
-                boolean hasExportableSingularSdid = ProviderResolver.hasUsableIdentifier(
-                        Provider.SINGULAR, singularRecord, gaidValue);
-                if (singularKnown && !hasExportableSingularSdid
-                        && !appsFlyerWonWithoutSingularSdid) {
+                boolean selectedSingular = ProviderResolver.shouldRunSingularFallback(
+                        requestedProvider, primary);
+                if (selectedSingular && !ProviderResolver.hasUsableIdentifier(
+                        Provider.SINGULAR, singularRecord, gaidValue)) {
                     rootAttempted = true;
                     Item singularTarget = new Item();
                     singularTarget.pkg = pkg;
@@ -2235,9 +2242,7 @@ public class MainActivity extends Activity {
                     String diagnosticBefore = lastRootDiagnostic;
                     boolean fallbackOk = runRootExtraction(Collections.singletonList(singularTarget),
                             Collections.singletonList(pkg), Provider.SINGULAR, false);
-                    boolean selectedResult = Provider.SINGULAR.equals(requestedProvider)
-                            || (TextUtils.isEmpty(requestedProvider) && Provider.SINGULAR.equals(primary));
-                    if (!selectedResult) lastRootDiagnostic = diagnosticBefore;
+                    if (!selectedSingular) lastRootDiagnostic = diagnosticBefore;
                     rootSucceeded = fallbackOk || rootSucceeded;
                 }
             }
@@ -2438,46 +2443,6 @@ public class MainActivity extends Activity {
                         for (Map.Entry<String, String> entry : records.entrySet()) {
                             String value = completeAppsFlyerUserAgent(entry.getKey(), entry.getValue());
                             store.save(item.pkg, entry.getKey(), value);
-                        }
-                    }
-
-                    // Mixed DEX packages must be checked for both first-party IDs. If the
-                    // all-provider pass found neither a real AF_INSTALLATION nor an SDID,
-                    // run the normal Singular fallback (including Arrows' complete rescue).
-                    boolean mixedFirstPartyDex = item.detectedProviders.contains(Provider.APPSFLYER)
-                            && item.detectedProviders.contains(Provider.SINGULAR);
-                    if (!shouldPauseBackgroundPrewarm() && mixedFirstPartyDex
-                            && !ProviderResolver.hasUsableIdentifier(Provider.APPSFLYER,
-                            store.get(item.pkg, Provider.APPSFLYER), gaidValue)
-                            && !ProviderResolver.hasUsableIdentifier(Provider.SINGULAR,
-                            store.get(item.pkg, Provider.SINGULAR), gaidValue)) {
-                        try {
-                            RootAttributionScanner.Report singularFallback =
-                                    RootAttributionScanner.scan(Collections.singletonList(item.pkg),
-                                            Provider.SINGULAR, false);
-                            if (singularFallback.rootAvailable) {
-                                Set<String> singularFound =
-                                        singularFallback.providersByPackage.get(item.pkg);
-                                if (singularFound != null) {
-                                    for (String found : singularFound) {
-                                        store.markRootProvider(item.pkg, found);
-                                    }
-                                }
-                                Map<String, String> singularRecords =
-                                        singularFallback.recordsByPackage.get(item.pkg);
-                                if (singularRecords != null) {
-                                    for (Map.Entry<String, String> entry : singularRecords.entrySet()) {
-                                        String value = completeAppsFlyerUserAgent(
-                                                entry.getKey(), entry.getValue());
-                                        store.save(item.pkg, entry.getKey(), value);
-                                    }
-                                }
-                            }
-                        } catch (InterruptedException interrupted) {
-                            Thread.currentThread().interrupt();
-                            return;
-                        } catch (IOException fallbackIoError) {
-                            // Keep every valid record from the completed all-provider pass.
                         }
                     }
 
