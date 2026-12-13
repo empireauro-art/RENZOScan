@@ -171,6 +171,12 @@ public final class RootAttributionScannerTest {
         RootAttributionScanner.Report emptyPrimary = new RootAttributionScanner.Report(
                 true, Collections.emptyMap(), Collections.emptyMap(), 2,
                 "ROOT OK • 0 ID RECORDS READ", null, false, true);
+        check(RootAttributionScanner.usesArrowsLightFirstFallback(
+                        Collections.singletonList("com.ecffri.arrows")),
+                "only Arrows should use the new light-first Singular fallback");
+        check(!RootAttributionScanner.usesArrowsLightFirstFallback(
+                        Collections.singletonList("com.example.other-singular")),
+                "other Singular apps must keep their original single-command fallback");
         check(RootAttributionScanner.singularFallbackTargets(
                         Collections.singletonList(selected), emptyPrimary)
                         .equals(Collections.singletonList(selected)),

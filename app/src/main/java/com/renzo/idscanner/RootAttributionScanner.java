@@ -245,46 +245,62 @@ final class RootAttributionScanner {
                     trace.section("FALLBACK DECISION");
                     trace.add("Missing SDID packages", ScanTraceLogger.joinValues(missingSdid));
                 }
-                long fallbackStartedNanos = System.nanoTime();
-                String lightCommand = buildSingularFallbackLightCommand(missingSdid);
-                RootShellExecutor.Result lightResult = executeRootCommand(
-                        lightCommand, scriptDirectory, SINGULAR_FALLBACK_SCAN_TIMEOUT_MS);
-                if (trace != null) trace.command("SINGULAR FALLBACK • LIGHT STORAGE",
-                        lightCommand, lightResult);
-                Report lightFallback = trace == null
-                        ? parseOutput(lightResult.stdout, lightResult.stderr,
-                        lightResult.exitCode, lightResult.timedOut,
-                        missingSdid, Provider.SINGULAR, false, false, true)
-                        : parseOutput(lightResult.stdout, lightResult.stderr,
-                        lightResult.exitCode, lightResult.timedOut,
-                        missingSdid, Provider.SINGULAR, false, false, true, trace);
+                if (usesArrowsLightFirstFallback(missingSdid)) {
+                    long fallbackStartedNanos = System.nanoTime();
+                    String lightCommand = buildSingularFallbackLightCommand(missingSdid);
+                    RootShellExecutor.Result lightResult = executeRootCommand(
+                            lightCommand, scriptDirectory, SINGULAR_FALLBACK_SCAN_TIMEOUT_MS);
+                    if (trace != null) trace.command("ARROWS SINGULAR FALLBACK • LIGHT STORAGE",
+                            lightCommand, lightResult);
+                    Report lightFallback = trace == null
+                            ? parseOutput(lightResult.stdout, lightResult.stderr,
+                            lightResult.exitCode, lightResult.timedOut,
+                            missingSdid, Provider.SINGULAR, false, false, true)
+                            : parseOutput(lightResult.stdout, lightResult.stderr,
+                            lightResult.exitCode, lightResult.timedOut,
+                            missingSdid, Provider.SINGULAR, false, false, true, trace);
 
-                Report fallback = lightFallback;
-                List<String> stillMissing = packagesMissingSingularSdid(missingSdid, lightFallback);
-                // Do not walk SQLite/databases unless the lightweight folders produced
-                // no valid SDID or promotable Install ID for the selected package.
-                if (!stillMissing.isEmpty() && lightFallback.rootAvailable
-                        && lightFallback.commandSucceeded && !lightFallback.timedOut) {
-                    long elapsedMs = Math.max(0L,
-                            (System.nanoTime() - fallbackStartedNanos) / 1_000_000L);
-                    long remainingMs = SINGULAR_FALLBACK_SCAN_TIMEOUT_MS - elapsedMs;
-                    if (remainingMs > 0L) {
-                        String databaseCommand = buildSingularFallbackDatabaseCommand(stillMissing);
-                        RootShellExecutor.Result databaseResult = executeRootCommand(
-                                databaseCommand, scriptDirectory, remainingMs);
-                        if (trace != null) trace.command("SINGULAR FALLBACK • DATABASES",
-                                databaseCommand, databaseResult);
-                        Report databaseFallback = trace == null
-                                ? parseOutput(databaseResult.stdout, databaseResult.stderr,
-                                databaseResult.exitCode, databaseResult.timedOut,
-                                stillMissing, Provider.SINGULAR, false, false, true)
-                                : parseOutput(databaseResult.stdout, databaseResult.stderr,
-                                databaseResult.exitCode, databaseResult.timedOut,
-                                stillMissing, Provider.SINGULAR, false, false, true, trace);
-                        fallback = mergeSingularFallback(lightFallback, databaseFallback);
+                    Report fallback = lightFallback;
+                    List<String> stillMissing = packagesMissingSingularSdid(missingSdid, lightFallback);
+                    // Arrows reads SQLite only when Java validates that light folders
+                    // contain neither an SDID nor an Install ID eligible for promotion.
+                    if (!stillMissing.isEmpty() && lightFallback.rootAvailable
+                            && lightFallback.commandSucceeded && !lightFallback.timedOut) {
+                        long elapsedMs = Math.max(0L,
+                                (System.nanoTime() - fallbackStartedNanos) / 1_000_000L);
+                        long remainingMs = SINGULAR_FALLBACK_SCAN_TIMEOUT_MS - elapsedMs;
+                        if (remainingMs > 0L) {
+                            String databaseCommand = buildSingularFallbackDatabaseCommand(stillMissing);
+                            RootShellExecutor.Result databaseResult = executeRootCommand(
+                                    databaseCommand, scriptDirectory, remainingMs);
+                            if (trace != null) trace.command("ARROWS SINGULAR FALLBACK • DATABASES",
+                                    databaseCommand, databaseResult);
+                            Report databaseFallback = trace == null
+                                    ? parseOutput(databaseResult.stdout, databaseResult.stderr,
+                                    databaseResult.exitCode, databaseResult.timedOut,
+                                    stillMissing, Provider.SINGULAR, false, false, true)
+                                    : parseOutput(databaseResult.stdout, databaseResult.stderr,
+                                    databaseResult.exitCode, databaseResult.timedOut,
+                                    stillMissing, Provider.SINGULAR, false, false, true, trace);
+                            fallback = mergeSingularFallback(lightFallback, databaseFallback);
+                        }
                     }
+                    primary = mergeSingularFallback(primary, fallback);
+                } else {
+                    // Preserve the original single-command fallback for every other Singular app.
+                    String fallbackCommand = buildSingularFallbackCommand(missingSdid);
+                    RootShellExecutor.Result fallbackResult = executeRootCommand(
+                            fallbackCommand, scriptDirectory, SINGULAR_FALLBACK_SCAN_TIMEOUT_MS);
+                    if (trace != null) trace.command("SINGULAR FALLBACK", fallbackCommand, fallbackResult);
+                    Report fallback = trace == null
+                            ? parseOutput(fallbackResult.stdout, fallbackResult.stderr,
+                            fallbackResult.exitCode, fallbackResult.timedOut,
+                            missingSdid, Provider.SINGULAR, false, false, true)
+                            : parseOutput(fallbackResult.stdout, fallbackResult.stderr,
+                            fallbackResult.exitCode, fallbackResult.timedOut,
+                            missingSdid, Provider.SINGULAR, false, false, true, trace);
+                    primary = mergeSingularFallback(primary, fallback);
                 }
-                primary = mergeSingularFallback(primary, fallback);
             }
         }
         if (trace == null) return primary;
@@ -615,7 +631,9 @@ final class RootAttributionScanner {
 
     /** Runs only after the fixed-file Singular quick scan failed to return an SDID. */
     private static String buildSingularFallbackCommand(List<String> packageNames) {
-        return buildSingularFallbackLightCommand(packageNames);
+        return buildSingularFallbackCommandForPaths(packageNames,
+                "/data/user/0", "/data/data", "/data/user_de/0",
+                "/sdcard/Android/data", "/storage/emulated/0/Android/data", true);
     }
 
     private static String buildSingularFallbackLightCommand(List<String> packageNames) {
@@ -787,6 +805,11 @@ final class RootAttributionScanner {
         String deviceEncrypted = trimTrailingSlash(userDeRoot);
         if (!deviceEncrypted.isEmpty()) roots.add(deviceEncrypted);
         return new ArrayList<>(roots);
+    }
+
+    static boolean usesArrowsLightFirstFallback(List<String> packageNames) {
+        List<String> selected = validPackages(packageNames);
+        return selected.size() == 1 && "com.ecffri.arrows".equals(selected.get(0));
     }
 
     static List<String> packagesMissingSingularSdid(List<String> packageNames, Report report) {
