@@ -54,8 +54,9 @@ final class ProviderResolver {
         String appsFlyerRecord = records == null ? null : records.get(Provider.APPSFLYER);
         boolean hasSingularId = hasUsableIdentifier(Provider.SINGULAR, singularRecord, deviceGaid);
         boolean hasAppsFlyerId = hasUsableIdentifier(Provider.APPSFLYER, appsFlyerRecord, deviceGaid);
-        boolean hasAppsFlyerDiskEvidence = hasAppsFlyerId
-                || (rootProviders != null && rootProviders.contains(Provider.APPSFLYER));
+        // Only a valid ID in the current RecordStore snapshot is AppsFlyer disk evidence.
+        // A stale root-provider marker without AF_INSTALLATION must not beat Adjust.
+        boolean hasAppsFlyerDiskEvidence = hasAppsFlyerId;
 
         // A real AppsFlyer ID on disk/cache wins unless Singular has an exportable SDID.
         if (hasAppsFlyerDiskEvidence && !hasSingularId) {
