@@ -135,29 +135,33 @@ public final class RootAttributionScannerTest {
                 Collections.singletonList("com.ecffri.arrows"),
                 "/data/user/0", "/data/data", "/data/user_de/0",
                 "/sdcard/Android/data", "/storage/emulated/0/Android/data", false);
-        check(light.contains("/data/user/0/com.ecffri.arrows/shared_prefs")
-                        && light.contains("/data/user_de/0/com.ecffri.arrows/.singular")
-                        && light.contains("/sdcard/Android/data/com.ecffri.arrows/files")
-                        && light.contains("/storage/emulated/0/Android/data/com.ecffri.arrows/no_backup"),
+        check(light.contains("'/data/user/0/com.ecffri.arrows'")
+                        && light.contains("'/data/user_de/0/com.ecffri.arrows'")
+                        && light.contains("'/sdcard/Android/data/com.ecffri.arrows'")
+                        && light.contains("'/storage/emulated/0/Android/data/com.ecffri.arrows'")
+                        && light.contains("$d/shared_prefs")
+                        && light.contains("$d/.singular")
+                        && light.contains("$d/files")
+                        && light.contains("$d/no_backup")
+                        && light.contains("$ext/.singular"),
                 "Arrows light pass must cover shared_prefs, .singular, files, and no_backup across private, DE, and external roots");
-        check(light.indexOf("sf \\"$d/shared_prefs\\"")
-                        < light.indexOf("ff \\"$d/.singular\\"")
-                        && light.indexOf("ff \\"$d/.singular\\"")
-                        < light.indexOf("ff \\"$d/files\\"")
-                        && light.indexOf("ff \\"$d/files\\"")
-                        < light.indexOf("sf \\"$d/no_backup\\""),
+        int sharedPrefsIndex = light.indexOf("$d/shared_prefs");
+        int singularDirIndex = light.indexOf("$d/.singular");
+        int filesIndex = light.indexOf("$d/files");
+        int noBackupIndex = light.indexOf("$d/no_backup");
+        check(sharedPrefsIndex >= 0 && sharedPrefsIndex < singularDirIndex
+                        && singularDirIndex < filesIndex && filesIndex < noBackupIndex,
                 "Arrows fallback must scan the small Singular folders before anything else");
-        check(!light.contains("df \\"$d/databases\\"")
-                        && !light.contains("sqlite3 -readonly"),
+        check(!light.contains("$d/databases") && !light.contains("sqlite3 -readonly"),
                 "the first pass must exit without traversing or querying app databases");
 
         String databaseOnly = RootAttributionScanner.buildSingularFallbackDatabaseCommandForPaths(
                 Collections.singletonList("com.ecffri.arrows"),
                 "/data/user/0", "/data/data", "/data/user_de/0",
                 "/sdcard/Android/data", "/storage/emulated/0/Android/data", false);
-        check(databaseOnly.contains("df \\"$d/databases\\"")
+        check(databaseOnly.contains("$d/databases")
                         && databaseOnly.contains("sqlite3 -readonly")
-                        && !databaseOnly.contains("ff \\"$d/files\\""),
+                        && !databaseOnly.contains("$d/files"),
                 "SQLite traversal must be isolated to the second pass after light extraction fails");
     }
 
