@@ -31,9 +31,9 @@ public final class ProviderResolverTest {
 
         List<String> appsFlyerFirst = Arrays.asList(
                 Provider.APPSFLYER, Provider.ADJUST, Provider.SINGULAR);
-        check(Provider.APPSFLYER.equals(ProviderResolver.preferred(
+        check(Provider.SINGULAR.equals(ProviderResolver.preferred(
                         "com.example.appsflyer", appsFlyerFirst, Collections.emptyList(), records, null)),
-                "clean APK ranking must keep AppsFlyer first when its DEX evidence ranks first");
+                "mixed first-party DEX must start as Singular until real disk IDs resolve it");
 
         check(Provider.ADJUST.equals(ProviderResolver.preferred("com.example.adjustdex",
                         Collections.singletonList(Provider.ADJUST), Collections.emptyList(),
