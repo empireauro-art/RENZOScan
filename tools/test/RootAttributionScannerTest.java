@@ -473,7 +473,7 @@ public final class RootAttributionScannerTest {
                     packages, Provider.SINGULAR, false, true);
             check(report.rootAvailable && report.commandSucceeded && !report.timedOut,
                     "targeted Install ID command must complete successfully");
-            Map<String, String> xmlRecord = report.recordsByPackage.get(xmlPkg).get(Provider.SINGULAR);
+            String xmlRecord = report.recordsByPackage.get(xmlPkg).get(Provider.SINGULAR);
             check(xmlInstall.equals(SelectionExport.singularInstallId(xmlRecord)),
                     "session XML custom_user_id UUID must populate INSTALL ID");
             check(sdid.equals(SelectionExport.singularSdid(xmlRecord)),
