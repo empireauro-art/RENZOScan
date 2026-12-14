@@ -24,6 +24,15 @@ public final class RootAttributionScannerTest {
         testAppsFlyerStoragePathsAreTrackedForFallback();
         testQuickSingularReadsExplicitInstallIdImmediately();
         testTargetedInstallIdScanReadsSessionUnityAndDatabaseSources();
+        testInstallIdHexAndUuidParsingUnderThirtyMs();
+        check(SingularValueValidator.isValidInstallId(
+                "5946985709ac4d94775ebd65f811a49c"), "32-hex Install ID accepted");
+        check(SingularValueValidator.isValidInstallId(
+                "81aa22bb-33cc-44dd-88ee-001122334455"), "UUID Install ID accepted");
+        check(!SingularValueValidator.isValidInstallId(
+                "00000000000000000000000000000000"), "zero 32-hex Install ID rejected");
+        check(!SingularValueValidator.isValidInstallId(
+                "00000000-0000-0000-0000-000000000000"), "zero UUID Install ID rejected");
         testQuickSingularReadsDataStoreAndFlagsUnopenedApps();
         testSingularQuickReadsOrdinaryNamedAbxAndExtensionlessFiles();
         testSingularNamedFileUuidFallback();
@@ -395,8 +404,13 @@ public final class RootAttributionScannerTest {
             String noBackupPkg = "com.example.nobackupsession";
             String unityPkg = "com.example.unityinstall";
             String dbPkg = "com.example.singulardb";
+            String asidPkg = "com.example.asiduuid";
+            String fallbackPkg = "com.example.installfallback";
             String sdid = "11aa22bb-33cc-44dd-88ee-001122334455";
-            String xmlInstall = "21aa22bb-33cc-44dd-88ee-001122334455";
+            String xmlInstallHex = "5946985709ac4d94775ebd65f811a49c";
+            String xmlInstall = "59469857-09ac-4d94-775e-bd65f811a49c";
+            String persistedInstall = "81aa22bb-33cc-44dd-88ee-001122334455";
+            String fallbackInstallHex = "91aa22bb33cc44dd88ee001122334455";
             String pbInstall = "31aa22bb-33cc-44dd-88ee-001122334455";
             String customPbInstall = "41aa22bb-33cc-44dd-88ee-001122334455";
             String noBackupInstall = "51aa22bb-33cc-44dd-88ee-001122334455";
@@ -418,14 +432,24 @@ public final class RootAttributionScannerTest {
                     "UnityPlayer.xml");
             File database = new File(new File(new File(dataRoot, dbPkg), "databases"),
                     "singular-events.db");
+            File persistedAsid = new File(new File(new File(dataRoot, asidPkg), "shared_prefs"),
+                    "pref_persisted_asid.xml");
+            File fallbackPrefs = new File(new File(new File(dataRoot, fallbackPkg), "shared_prefs"),
+                    "app_meta.xml");
 
             check(xml.getParentFile().mkdirs() && pb.getParentFile().mkdirs()
                             && customPb.getParentFile().mkdirs() && noBackup.getParentFile().mkdirs()
-                            && playerPrefs.getParentFile().mkdirs() && database.getParentFile().mkdirs(),
+                            && playerPrefs.getParentFile().mkdirs() && database.getParentFile().mkdirs()
+                            && persistedAsid.getParentFile().mkdirs()
+                            && fallbackPrefs.getParentFile().mkdirs(),
                     "targeted Install ID fixture directories should be created");
             write(xml, "<map><string name=\"sdid\">" + sdid
-                    + "</string><string name=\"custom_user_id\">" + xmlInstall
+                    + "</string><string name=\"custom_user_id\">" + xmlInstallHex
                     + "</string></map>");
+            write(persistedAsid, "<map><string name=\"persisted_asid\">"
+                    + persistedInstall + "</string></map>");
+            write(fallbackPrefs, "<map><string name=\"install_id\">"
+                    + fallbackInstallHex + "</string></map>");
             Files.write(pb.toPath(), createDataStorePreferences("install_id", pbInstall));
             Files.write(customPb.toPath(), createDataStorePreferences("custom_user_id", customPbInstall));
             write(noBackup, "<map><string name=\"install_id\">" + noBackupInstall + "</string></map>");
@@ -446,7 +470,8 @@ public final class RootAttributionScannerTest {
                     + new String(sqliteOutput, StandardCharsets.UTF_8));
 
             List<String> packages = Arrays.asList(
-                    xmlPkg, dataStorePkg, customPbPkg, noBackupPkg, unityPkg, dbPkg);
+                    xmlPkg, dataStorePkg, customPbPkg, noBackupPkg, unityPkg, dbPkg,
+                    asidPkg, fallbackPkg);
             String command = RootAttributionScanner.buildCommandForPaths(
                     packages, dataRoot.getAbsolutePath(),
                     new File(root, "user").getAbsolutePath(),
@@ -460,8 +485,14 @@ public final class RootAttributionScannerTest {
                             && command.contains("$d/shared_prefs/UnityPlayer.xml")
                             && command.contains("\"$d/databases/\"*singular*")
                             && command.contains("sqlite3 -readonly")
+                            && command.contains("grep -aoEi")
+                            && command.contains("shared_prefs/app_meta.xml") == false
                             && !command.contains("find "),
-                    "INSTALL ID card scan is bounded to session files, Unity preferences and Singular DBs");
+                    "INSTALL ID card scan reads known stores and adds a bounded grep fallback");
+            check(command.contains("'" + dataRoot.getAbsolutePath() + "'")
+                            && command.contains("'" + new File(root, "user").getAbsolutePath() + "'")
+                            && command.contains("'" + new File(root, "user_de").getAbsolutePath() + "'"),
+                    "Install ID command must enumerate data/data, user/0 and user_de roots");
             assertShellSyntax("targeted Install ID scan", command);
 
             String normalQuick = RootAttributionScanner.buildCommandForPaths(
@@ -475,6 +506,9 @@ public final class RootAttributionScannerTest {
             check(!normalQuick.contains("UnityPlayer.xml")
                             && !normalQuick.contains("$d/shared_prefs/$p.v2.playerprefs.xml"),
                     "normal SDID fast scan must not inherit Install ID-only Unity reads");
+            check(!normalQuick.contains("grep -aoEi")
+                            && !normalQuick.contains("direct_install_id"),
+                    "ordinary SDID scan must not execute Install ID grep fallback");
 
             RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
                     new String[]{"sh", "-c", command}, 8000L);
@@ -503,9 +537,56 @@ public final class RootAttributionScannerTest {
             check(dbInstall.equals(SelectionExport.singularInstallId(
                             report.recordsByPackage.get(dbPkg).get(Provider.SINGULAR))),
                     "Singular-named database data must populate INSTALL ID");
+            check(persistedInstall.equals(SelectionExport.singularInstallId(
+                            report.recordsByPackage.get(asidPkg).get(Provider.SINGULAR))),
+                    "pref_persisted_asid UUID must populate INSTALL ID");
+            check("91aa22bb-33cc-44dd-88ee-001122334455".equals(
+                            SelectionExport.singularInstallId(
+                                    report.recordsByPackage.get(fallbackPkg).get(Provider.SINGULAR))),
+                    "conditional grep fallback must find 32-hex install_id in ordinary SharedPrefs");
         } finally {
             deleteTree(root);
         }
+    }
+
+    private static void testInstallIdHexAndUuidParsingUnderThirtyMs() {
+        String hexPkg = "com.example.hexsession";
+        String uuidPkg = "com.example.persisteduuid";
+        String hexId = "5946985709ac4d94775ebd65f811a49c";
+        String uuidId = "81aa22bb-33cc-44dd-88ee-001122334455";
+        String output = "RENZO_ROOT_OK\\n"
+                + "RENZO_APP_DIR\\t" + hexPkg + "\\n"
+                + "RENZO_FILE_BEGIN\\t/data/data/" + hexPkg
+                + "/shared_prefs/singular-pref-session.xml\\n"
+                + "<map><string name=\\"custom_user_id\\">" + hexId + "</string></map>\\n"
+                + "RENZO_FILE_END\\n"
+                + "RENZO_APP_DIR\\t" + uuidPkg + "\\n"
+                + "RENZO_FILE_BEGIN\\t/data/user/0/" + uuidPkg
+                + "/shared_prefs/pref_persisted_asid.xml\\n"
+                + "<map><string name=\\"persisted_asid\\">" + uuidId + "</string></map>\\n"
+                + "RENZO_FILE_END\\n";
+        List<String> packages = Arrays.asList(hexPkg, uuidPkg);
+        for (int i = 0; i < 4; i++) {
+            RootAttributionScanner.parseOutput(output, "", 0, false, packages,
+                    Provider.SINGULAR, false, true);
+        }
+        long start = System.nanoTime();
+        RootAttributionScanner.Report report = null;
+        for (int i = 0; i < 10; i++) {
+            report = RootAttributionScanner.parseOutput(output, "", 0, false, packages,
+                    Provider.SINGULAR, false, true);
+        }
+        long averageMs = (System.nanoTime() - start) / 10L / 1_000_000L;
+        String hexRecord = report.recordsByPackage.get(hexPkg).get(Provider.SINGULAR);
+        String uuidRecord = report.recordsByPackage.get(uuidPkg).get(Provider.SINGULAR);
+        check("59469857-09ac-4d94-775e-bd65f811a49c".equals(
+                        SelectionExport.singularInstallId(hexRecord)),
+                "custom_user_id 32-hex must be accepted and normalized into INSTALL ID");
+        check(uuidId.equals(SelectionExport.singularInstallId(uuidRecord)),
+                "pref_persisted_asid UUID must be accepted as INSTALL ID");
+        check(averageMs < 30L,
+                "warm in-memory Install ID parser average must stay below 30ms (actual="
+                        + averageMs + "ms)");
     }
 
     private static void testQuickSingularReadsDataStoreAndFlagsUnopenedApps() throws Exception {

@@ -469,14 +469,19 @@ final class RootAttributionScanner {
         String normalizedDataRoot = trimTrailingSlash(dataRoot);
         String normalizedUserRoot = trimTrailingSlash(userDataRoot);
         if (Provider.SINGULAR.equals(provider)) {
-            // On Android, /data/data is an alias for /data/user/0. Avoid reading the
-            // same Singular files twice, which can overrun the short foreground scan.
-            if (!("/data/data".equals(normalizedDataRoot)
-                    && "/data/user/0".equals(normalizedUserRoot))
-                    && !normalizedDataRoot.isEmpty()) {
-                appBases.add(normalizedDataRoot);
+            // The explicit Install ID action checks both API-visible data roots.
+            // Keep the ordinary SDID scan's alias de-duplication unchanged.
+            if (extractInstallId) {
+                if (!normalizedDataRoot.isEmpty()) appBases.add(normalizedDataRoot);
+                if (!normalizedUserRoot.isEmpty()) appBases.add(normalizedUserRoot);
+            } else {
+                if (!("/data/data".equals(normalizedDataRoot)
+                        && "/data/user/0".equals(normalizedUserRoot))
+                        && !normalizedDataRoot.isEmpty()) {
+                    appBases.add(normalizedDataRoot);
+                }
+                if (!normalizedUserRoot.isEmpty()) appBases.add(normalizedUserRoot);
             }
-            if (!normalizedUserRoot.isEmpty()) appBases.add(normalizedUserRoot);
         } else {
             // Preserve the established path order/behavior for AppsFlyer and Adjust.
             if (!normalizedDataRoot.isEmpty()) appBases.add(normalizedDataRoot);
@@ -553,7 +558,14 @@ final class RootAttributionScanner {
                     .append("rf \"$f\"; }; ");
         }
         if (singularTargetQuick && extractInstallId) {
-            command.append("ri(){ f=\"$1\"; [ -f \"$f\" ] || return; ")
+            String installIdSearchPattern =
+                    "(persisted_asid|singular_install_id|singular-install-id|singularInstallId"
+                            + "|custom_user_id|install_id|installId|siid|first_install_id"
+                            + "|attribution_install_id)[^A-Za-z0-9]{0,96}"
+                            + "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+                            + "|[0-9a-f]{32})";
+            command.append("ir=").append(shellQuote(installIdSearchPattern)).append("; ")
+                    .append("ri(){ f=\"$1\"; [ -f \"$f\" ] || return; ")
                     .append("n=$(wc -c < \"$f\" 2>/dev/null); ")
                     .append("[ -n \"$n\" ] && [ \"$n\" -lt 524288 ] 2>/dev/null || return; ")
                     .append("rf \"$f\"; }; ")
@@ -567,7 +579,15 @@ final class RootAttributionScanner {
                     .append("printf '\\n").append(FILE_BEGIN)
                     .append("\\t%s\\n' \"$f\"; printf '%s\\n' \"$x\"; ")
                     .append("printf '\\n").append(FILE_END).append("\\n'; return ;; esac; fi; fi ;; esac; ")
-                    .append("rf \"$f\"; }; ");
+                    .append("rf \"$f\"; }; ")
+                    .append("rg(){ f=\"$1\"; [ -f \"$f\" ] || return; ")
+                    .append("n=$(wc -c < \"$f\" 2>/dev/null); ")
+                    .append("[ -n \"$n\" ] && [ \"$n\" -lt 262144 ] 2>/dev/null || return; ")
+                    .append("x=$(grep -aoEi \"$ir\" \"$f\" 2>/dev/null | head -n 8); ")
+                    .append("[ -n \"$x\" ] || return; ")
+                    .append("printf '\\n").append(FILE_TEXT_BEGIN)
+                    .append("\\t%s\\n' \"$f\"; printf '%s\\n' \"$x\"; ")
+                    .append("printf '\\n").append(FILE_END).append("\\n'; }; ");
         }
 
         if (appsFlyerQuick) {
@@ -615,13 +635,32 @@ final class RootAttributionScanner {
                         "no_backup/singular-pref-session.xml"
                 };
                 for (String relative : explicitSingularFiles) {
-                    command.append("rs \"$d/").append(relative).append("\"; ");
+                    command.append(extractInstallId ? "ri \"$d/" : "rs \"$d/")
+                            .append(relative).append("\"; ");
                 }
                 if (extractInstallId) {
                     command.append("ri \"$d/shared_prefs/$p.v2.playerprefs.xml\"; ")
                             .append("ri \"$d/shared_prefs/UnityPlayer.xml\"; ")
                             .append("for f in \"$d/databases/\"*singular* \"$d/databases/\"*Singular*; do ")
-                            .append("[ -f \"$f\" ] || continue; si \"$f\"; done; ");
+                            .append("[ -f \"$f\" ] || continue; si \"$f\"; done; ")
+                            .append("direct_install_id=0; ")
+                            .append("for f in \"$d/files/datastore/pref_persisted_asid.preferences_pb\" ")
+                            .append("\"$d/shared_prefs/pref_persisted_asid.xml\" ")
+                            .append("\"$d/files/datastore/singular-pref-session.preferences_pb\" ")
+                            .append("\"$d/shared_prefs/singular-pref-session.xml\" ")
+                            .append("\"$d/no_backup/singular-pref-session.xml\" ")
+                            .append("\"$d/shared_prefs/singular_install_id.xml\" ")
+                            .append("\"$d/shared_prefs/$p.v2.playerprefs.xml\" ")
+                            .append("\"$d/shared_prefs/UnityPlayer.xml\"; do ")
+                            .append("[ -f \"$f\" ] || continue; ")
+                            .append("if grep -aqEi \"$ir\" \"$f\" 2>/dev/null; then direct_install_id=1; fi; done; ")
+                            .append("if [ \"$direct_install_id\" -eq 0 ]; then ")
+                            .append("for f in \"$d/shared_prefs/\"* \"$d/shared_prefs/\".* ")
+                            .append("\"$d/files/\"* \"$d/files/\".* ")
+                            .append("\"$d/files/\"*/* \"$d/files/\".*/* ")
+                            .append("\"$d/no_backup/\"* \"$d/no_backup/\".* ")
+                            .append("\"$d/no_backup/\"*/* \"$d/no_backup/\".*/*; do ")
+                            .append("rg \"$f\"; done; fi; ");
                 }
             }
             if ((Provider.SINGULAR.equals(provider) && !singularTargetQuick)
@@ -1470,7 +1509,7 @@ final class RootAttributionScanner {
                 }
             }
 
-            if (hasSingularStorage || deepScan || singularFallback) {
+            if (hasSingularStorage || deepScan || singularFallback || extractInstallId) {
                 String singularGaid = firstValidValue(files,
                         new String[]{"aifa", "gaid", "advertising_id", "google_aid"},
                         SingularValueValidator::isValidGaid);
@@ -1512,7 +1551,7 @@ final class RootAttributionScanner {
                                     "attribution_install_id", "first_install", "first_install_time",
                                     "singular_first_install", "singular_first_install_id",
                                     "singular.install_id", "install_receipt_id", "install_time", "i"},
-                            deviceGaid, singularGaid);
+                            deviceGaid, singularGaid, extractInstallId);
                 }
                 if (sdid == null) {
                     sdid = firstUuidFromExplicitSingularFile(files, deviceGaid, singularGaid,
@@ -2527,6 +2566,12 @@ final class RootAttributionScanner {
 
     private static String firstSingularValue(Map<String, String> files, String[] keys,
                                               String deviceGaid, String singularGaid) {
+        return firstSingularValue(files, keys, deviceGaid, singularGaid, false);
+    }
+
+    private static String firstSingularValue(Map<String, String> files, String[] keys,
+                                              String deviceGaid, String singularGaid,
+                                              boolean allowCustomUserIdFromSelectedApp) {
         for (String key : keys) {
             for (Map.Entry<String, String> entry : files.entrySet()) {
                 String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
@@ -2534,7 +2579,8 @@ final class RootAttributionScanner {
                 String content = decodeUrlEncoded(decodeXml(removeNulCharacters(entry.getValue())));
                 boolean customUserInstallKey = "custom_user_id".equalsIgnoreCase(key);
                 if (customUserInstallKey
-                        && (!isExplicitSingularCustomUserInstallSource(path)
+                        && ((!isExplicitSingularCustomUserInstallSource(path)
+                        && !allowCustomUserIdFromSelectedApp)
                         || !SingularValueValidator.isExplicitCustomUserInstallId(
                         extractSingularCandidate(content, key)))) continue;
                 if (!isSingularSearchSource(path, content)

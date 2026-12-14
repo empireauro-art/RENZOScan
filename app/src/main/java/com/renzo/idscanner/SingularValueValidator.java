@@ -62,11 +62,15 @@ final class SingularValueValidator {
         }
     }
 
-    static boolean isExplicitCustomUserInstallId(String raw) {
+    static boolean isValidInstallId(String raw) {
         if (raw == null || !raw.equals(raw.trim())) return false;
         String value = raw.trim();
         if (!UUID.matcher(value).matches() && !HEX32.matcher(value).matches()) return false;
         return !value.replace("-", "").matches("(?i)0{32}");
+    }
+
+    static boolean isExplicitCustomUserInstallId(String raw) {
+        return isValidInstallId(raw);
     }
 
     static boolean isValidGaid(String raw) {
