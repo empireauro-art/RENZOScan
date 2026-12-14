@@ -562,9 +562,11 @@ final class RootAttributionScanner {
                     .append("[ -n \"$n\" ] && [ \"$n\" -lt 4194304 ] 2>/dev/null || return; ")
                     .append("case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
                     .append("if command -v sqlite3 >/dev/null 2>&1; then x=$(sqlite3 -readonly \"$f\" .dump 2>/dev/null); ")
-                    .append("if [ -n \"$x\" ]; then printf '\\n").append(FILE_BEGIN)
+                    .append("if [ -n \"$x\" ]; then case \"$x\" in ")
+                    .append("*singular*|*install_id*|*persisted_asid*|*custom_user_id*|*sdid*|*__INSTALL__*) ")
+                    .append("printf '\\n").append(FILE_BEGIN)
                     .append("\\t%s\\n' \"$f\"; printf '%s\\n' \"$x\"; ")
-                    .append("printf '\\n").append(FILE_END).append("\\n'; return; fi; fi ;; esac; ")
+                    .append("printf '\\n").append(FILE_END).append("\\n'; return ;; esac; fi; fi ;; esac; ")
                     .append("rf \"$f\"; }; ");
         }
 

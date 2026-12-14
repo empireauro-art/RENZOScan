@@ -432,8 +432,18 @@ public final class RootAttributionScannerTest {
             write(playerPrefs, "<map><string name=\"install_id\">" + unityInstall + "</string></map>");
             write(unityPlayer, "<map><string name=\"singular_install_id\">"
                     + unityInstall + "</string></map>");
-            write(database, "{\"event\":\"__INSTALL__\",\"install_id\":\""
-                    + dbInstall + "\"}");
+            String sqliteScript = "import sqlite3,sys; "
+                    + "db=sqlite3.connect(sys.argv[1]); "
+                    + "db.execute('CREATE TABLE singular_events (event_name TEXT, payload TEXT)'); "
+                    + "payload='{\\\"event\\\":\\\"__INSTALL__\\\",\\\"install_id\\\":\\\"'+sys.argv[2]+'\\\"}'; "
+                    + "db.execute('INSERT INTO singular_events VALUES (?,?)',('__INSTALL__',payload)); "
+                    + "db.commit(); db.close()";
+            Process sqlite = new ProcessBuilder("python3", "-c", sqliteScript,
+                    database.getAbsolutePath(), dbInstall).redirectErrorStream(true).start();
+            byte[] sqliteOutput = sqlite.getInputStream().readAllBytes();
+            int sqliteExit = sqlite.waitFor();
+            check(sqliteExit == 0, "targeted SQLite fixture creation must succeed: "
+                    + new String(sqliteOutput, StandardCharsets.UTF_8));
 
             List<String> packages = Arrays.asList(
                     xmlPkg, dataStorePkg, customPbPkg, noBackupPkg, unityPkg, dbPkg);
