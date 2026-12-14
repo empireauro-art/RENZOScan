@@ -1551,7 +1551,7 @@ final class RootAttributionScanner {
                                     "attribution_install_id", "first_install", "first_install_time",
                                     "singular_first_install", "singular_first_install_id",
                                     "singular.install_id", "install_receipt_id", "install_time", "i"},
-                            deviceGaid, singularGaid, extractInstallId);
+                            deviceGaid, singularGaid, extractInstallId && !deepScan);
                 }
                 if (sdid == null) {
                     sdid = firstUuidFromExplicitSingularFile(files, deviceGaid, singularGaid,
