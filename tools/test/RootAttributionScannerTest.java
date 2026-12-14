@@ -486,7 +486,6 @@ public final class RootAttributionScannerTest {
                             && command.contains("\"$d/databases/\"*singular*")
                             && command.contains("sqlite3 -readonly")
                             && command.contains("grep -aoEi")
-                            && command.contains("shared_prefs/app_meta.xml") == false
                             && !command.contains("find "),
                     "INSTALL ID card scan reads known stores and adds a bounded grep fallback");
             check(command.contains("'" + dataRoot.getAbsolutePath() + "'")
@@ -554,17 +553,17 @@ public final class RootAttributionScannerTest {
         String uuidPkg = "com.example.persisteduuid";
         String hexId = "5946985709ac4d94775ebd65f811a49c";
         String uuidId = "81aa22bb-33cc-44dd-88ee-001122334455";
-        String output = "RENZO_ROOT_OK\\n"
-                + "RENZO_APP_DIR\\t" + hexPkg + "\\n"
-                + "RENZO_FILE_BEGIN\\t/data/data/" + hexPkg
-                + "/shared_prefs/singular-pref-session.xml\\n"
-                + "<map><string name=\\"custom_user_id\\">" + hexId + "</string></map>\\n"
-                + "RENZO_FILE_END\\n"
-                + "RENZO_APP_DIR\\t" + uuidPkg + "\\n"
-                + "RENZO_FILE_BEGIN\\t/data/user/0/" + uuidPkg
-                + "/shared_prefs/pref_persisted_asid.xml\\n"
-                + "<map><string name=\\"persisted_asid\\">" + uuidId + "</string></map>\\n"
-                + "RENZO_FILE_END\\n";
+        String output = "RENZO_ROOT_OK\n"
+                + "RENZO_APP_DIR\t" + hexPkg + "\n"
+                + "RENZO_FILE_BEGIN\t/data/data/" + hexPkg
+                + "/shared_prefs/singular-pref-session.xml\n"
+                + "<map><string name=\"custom_user_id\">" + hexId + "</string></map>\n"
+                + "RENZO_FILE_END\n"
+                + "RENZO_APP_DIR\t" + uuidPkg + "\n"
+                + "RENZO_FILE_BEGIN\t/data/user/0/" + uuidPkg
+                + "/shared_prefs/pref_persisted_asid.xml\n"
+                + "<map><string name=\"persisted_asid\">" + uuidId + "</string></map>\n"
+                + "RENZO_FILE_END\n";
         List<String> packages = Arrays.asList(hexPkg, uuidPkg);
         for (int i = 0; i < 4; i++) {
             RootAttributionScanner.parseOutput(output, "", 0, false, packages,

@@ -2805,6 +2805,15 @@ final class RootAttributionScanner {
 
     private static String extractSingularCandidate(String content, String key) {
         String raw = extractValue(content, key);
+        if (raw == null && content != null && key != null) {
+            // grep -o fallback snippets start at the key, not at the opening XML tag.
+            // Recover only a strict UUID/Hex32 immediately associated with that key.
+            Pattern keyedIdentifier = Pattern.compile("(?i)" + Pattern.quote(key)
+                    + "[^A-Za-z0-9]{0,96}([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
+                    + "[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})");
+            Matcher keyedMatch = keyedIdentifier.matcher(content);
+            if (keyedMatch.find()) raw = keyedMatch.group(1);
+        }
         if (raw == null) return null;
         String decoded = decodeBase64Text(raw);
         if (SingularValueValidator.isValidIdentifier(decoded)) return decoded.trim();
