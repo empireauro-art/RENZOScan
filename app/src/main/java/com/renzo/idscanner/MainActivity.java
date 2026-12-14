@@ -271,7 +271,9 @@ public class MainActivity extends Activity {
     private final Map<String, AppTile> appTiles = new HashMap<>();
     private String lastVisualSelectionPackage;
     private final Set<String> appNotOpenedPackages = ConcurrentHashMap.newKeySet();
-    private TextView appNotOpenedBanner;
+    private FrameLayout appNotOpenedBanner;
+    private ImageView appNotOpenedIcon;
+    private ValueAnimator appNotOpenedIconPulse;
     private Runnable hideAppNotOpenedBanner;
     private RecordStore store;
     private SharedPreferences state;
@@ -1494,25 +1496,92 @@ public class MainActivity extends Activity {
     }
 
     private void buildAppNotOpenedBanner() {
-        appNotOpenedBanner = new TextView(this);
-        appNotOpenedBanner.setText("افتح اللعبه الاول يا اهبل 🤓");
-        appNotOpenedBanner.setTextColor(0xFFFFD86B);
-        appNotOpenedBanner.setTextSize(13f);
-        appNotOpenedBanner.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        appNotOpenedBanner.setGravity(Gravity.CENTER);
-        appNotOpenedBanner.setSingleLine(true);
-        appNotOpenedBanner.setPadding(dp(12), dp(9), dp(12), dp(9));
-        GradientDrawable banner = new GradientDrawable();
-        banner.setColor(0xFF171309);
-        banner.setCornerRadius(dp(12));
-        banner.setStroke(dp(1), 0xFFD4AF37);
-        appNotOpenedBanner.setBackground(banner);
+        appNotOpenedBanner = new FrameLayout(this);
+        GradientDrawable outer = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFF2A200B, 0xFF100E09, 0xFF211907});
+        outer.setCornerRadius(dp(13));
+        outer.setStroke(dp(1), 0xFFD4AF37);
+        GradientDrawable inner = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFF171309, 0xFF100E09, 0xFF171309});
+        inner.setCornerRadius(dp(11));
+        inner.setStroke(dp(1), 0x665C481E);
+        android.graphics.drawable.LayerDrawable capsule =
+                new android.graphics.drawable.LayerDrawable(new Drawable[]{outer, inner});
+        capsule.setLayerInset(1, dp(2), dp(2), dp(2), dp(2));
+        appNotOpenedBanner.setBackground(capsule);
+        appNotOpenedBanner.setClipToOutline(true);
+
+        ImageView watermark = new ImageView(this);
+        watermark.setImageResource(R.drawable.ic_renzo_alert_gold);
+        watermark.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        watermark.setAlpha(0.075f);
+        FrameLayout.LayoutParams watermarkLp = new FrameLayout.LayoutParams(
+                dp(58), dp(58), Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        watermarkLp.rightMargin = dp(15);
+        appNotOpenedBanner.addView(watermark, watermarkLp);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.HORIZONTAL);
+        content.setGravity(Gravity.CENTER);
+        content.setPadding(dp(14), 0, dp(14), 0);
+        appNotOpenedIcon = new ImageView(this);
+        appNotOpenedIcon.setImageResource(R.drawable.ic_renzo_alert_gold);
+        appNotOpenedIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        iconLp.rightMargin = dp(9);
+        content.addView(appNotOpenedIcon, iconLp);
+
+        TextView message = new TextView(this);
+        message.setText("افتح اللعبه الاول يا اهبل");
+        message.setTextColor(0xFFFFF2C2);
+        message.setTextSize(14f);
+        message.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        message.setShadowLayer(dp(1.4f), 0f, dp(1f), 0x99D4AF37);
+        message.setGravity(Gravity.CENTER);
+        message.setSingleLine(true);
+        content.addView(message, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        appNotOpenedBanner.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER));
         appNotOpenedBanner.setVisibility(View.GONE);
+        appNotOpenedBanner.setAlpha(1f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(39));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
         lp.topMargin = dp(5);
         lp.bottomMargin = dp(3);
         page.addView(appNotOpenedBanner, lp);
+    }
+
+    private void startAppNotOpenedIconPulse() {
+        if (appNotOpenedIcon == null) return;
+        stopAppNotOpenedIconPulse();
+        appNotOpenedIconPulse = ValueAnimator.ofFloat(1f, 1.12f, 1f);
+        appNotOpenedIconPulse.setDuration(900L);
+        appNotOpenedIconPulse.setRepeatCount(ValueAnimator.INFINITE);
+        appNotOpenedIconPulse.setInterpolator(FAST_OUT_SLOW_IN);
+        appNotOpenedIconPulse.addUpdateListener(animation -> {
+            if (appNotOpenedIcon == null) return;
+            float scale = (Float) animation.getAnimatedValue();
+            appNotOpenedIcon.setScaleX(scale);
+            appNotOpenedIcon.setScaleY(scale);
+            appNotOpenedIcon.setAlpha(0.80f + (scale - 1f) * 1.5f);
+        });
+        appNotOpenedIconPulse.start();
+    }
+
+    private void stopAppNotOpenedIconPulse() {
+        if (appNotOpenedIconPulse != null) {
+            appNotOpenedIconPulse.cancel();
+            appNotOpenedIconPulse = null;
+        }
+        if (appNotOpenedIcon != null) {
+            appNotOpenedIcon.setScaleX(1f);
+            appNotOpenedIcon.setScaleY(1f);
+            appNotOpenedIcon.setAlpha(1f);
+        }
     }
 
     private void showAppNotOpenedBanner() {
@@ -1524,17 +1593,21 @@ public class MainActivity extends Activity {
         appNotOpenedBanner.animate().cancel();
         appNotOpenedBanner.setVisibility(View.VISIBLE);
         appNotOpenedBanner.setAlpha(0f);
-        appNotOpenedBanner.animate().alpha(1f).setDuration(180L)
+        appNotOpenedBanner.setTranslationY(dp(5));
+        startAppNotOpenedIconPulse();
+        appNotOpenedBanner.animate().alpha(1f).translationY(0f).setDuration(260L)
                 .setInterpolator(FAST_OUT_SLOW_IN).start();
         hideAppNotOpenedBanner = () -> {
             if (appNotOpenedBanner == null || appNotOpenedBanner.getVisibility() != View.VISIBLE) return;
             appNotOpenedBanner.animate().cancel();
-            appNotOpenedBanner.animate().alpha(0f).setDuration(250L)
+            stopAppNotOpenedIconPulse();
+            appNotOpenedBanner.animate().alpha(0f).translationY(-dp(4)).setDuration(250L)
                     .setInterpolator(FAST_OUT_SLOW_IN)
                     .withEndAction(() -> {
                         if (appNotOpenedBanner != null) {
                             appNotOpenedBanner.setVisibility(View.GONE);
                             appNotOpenedBanner.setAlpha(1f);
+                            appNotOpenedBanner.setTranslationY(0f);
                         }
                     }).start();
             hideAppNotOpenedBanner = null;
@@ -1547,9 +1620,11 @@ public class MainActivity extends Activity {
             refreshHandler.removeCallbacks(hideAppNotOpenedBanner);
             hideAppNotOpenedBanner = null;
         }
+        stopAppNotOpenedIconPulse();
         if (appNotOpenedBanner != null) {
             appNotOpenedBanner.animate().cancel();
             appNotOpenedBanner.setAlpha(1f);
+            appNotOpenedBanner.setTranslationY(0f);
             appNotOpenedBanner.setVisibility(View.GONE);
         }
     }
@@ -1614,6 +1689,18 @@ public class MainActivity extends Activity {
         page.addView(singularPanel);
     }
 
+    private void animateInstallIdCardTap(View card) {
+        if (card == null) return;
+        card.animate().cancel();
+        card.setScaleX(1f);
+        card.setScaleY(1f);
+        card.animate().scaleX(0.975f).scaleY(0.975f).setDuration(90L)
+                .setInterpolator(FAST_OUT_SLOW_IN)
+                .withEndAction(() -> card.animate().scaleX(1f).scaleY(1f)
+                        .setDuration(170L).setInterpolator(FAST_OUT_SLOW_IN).start())
+                .start();
+    }
+
     private TextView addSingularCopyCard(LinearLayout row, String title, String initial,
                                          boolean installId) {
         LinearLayout box = new LinearLayout(this);
@@ -1627,6 +1714,7 @@ public class MainActivity extends Activity {
         box.setOnClickListener(v -> {
             if (installId) {
                 if (TextUtils.isEmpty(selectedSingularInstallId)) {
+                    animateInstallIdCardTap(box);
                     scanInstallId();
                 } else {
                     copyValue("Install ID", selectedSingularInstallId,
@@ -2816,7 +2904,15 @@ public class MainActivity extends Activity {
                 "Extracting Singular Install ID.", lastDebugLog);
         activeSessionLogEntry = log;
         setScanStatus(ScanStatus.SCANNING);
-        singularInstallValue.setText(ScanStatus.SCANNING);
+        singularInstallValue.setText("REFRESHING...");
+        singularInstallValue.setTextColor(REFRESHING_TEXT);
+        refreshHandler.postDelayed(() -> {
+            if (selectedItem != null && pkg.equals(selectedItem.pkg)
+                    && singularInstallValue != null
+                    && "REFRESHING...".contentEquals(singularInstallValue.getText())) {
+                singularInstallValue.setText(ScanStatus.SCANNING);
+            }
+        }, 300L);
         FutureTask<Void> task = new FutureTask<Void>(() -> {
             final String installId;
             final boolean completed;

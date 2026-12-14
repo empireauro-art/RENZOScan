@@ -23,6 +23,7 @@ public final class RootAttributionScannerTest {
         testAppsFlyerFallbackIsRestrictedToExplicitSelection();
         testAppsFlyerStoragePathsAreTrackedForFallback();
         testQuickSingularReadsExplicitInstallIdImmediately();
+        testTargetedInstallIdScanReadsSessionUnityAndDatabaseSources();
         testQuickSingularReadsDataStoreAndFlagsUnopenedApps();
         testSingularQuickReadsOrdinaryNamedAbxAndExtensionlessFiles();
         testSingularNamedFileUuidFallback();
@@ -384,6 +385,119 @@ public final class RootAttributionScannerTest {
                         SelectionExport.singularSdid(records.get(Provider.SINGULAR))), message);
     }
 
+    private static void testTargetedInstallIdScanReadsSessionUnityAndDatabaseSources()
+            throws Exception {
+        File root = Files.createTempDirectory("renzo-singular-install-id-targeted").toFile();
+        try {
+            String xmlPkg = "com.example.sessionxml";
+            String dataStorePkg = "com.example.sessionpb";
+            String customPbPkg = "com.example.custompb";
+            String noBackupPkg = "com.example.nobackupsession";
+            String unityPkg = "com.example.unityinstall";
+            String dbPkg = "com.example.singulardb";
+            String sdid = "11aa22bb-33cc-44dd-88ee-001122334455";
+            String xmlInstall = "21aa22bb-33cc-44dd-88ee-001122334455";
+            String pbInstall = "31aa22bb-33cc-44dd-88ee-001122334455";
+            String customPbInstall = "41aa22bb-33cc-44dd-88ee-001122334455";
+            String noBackupInstall = "51aa22bb-33cc-44dd-88ee-001122334455";
+            String unityInstall = "61aa22bb-33cc-44dd-88ee-001122334455";
+            String dbInstall = "71aa22bb-33cc-44dd-88ee-001122334455";
+
+            File dataRoot = new File(root, "data");
+            File xml = new File(new File(new File(dataRoot, xmlPkg), "shared_prefs"),
+                    "singular-pref-session.xml");
+            File pb = new File(new File(new File(dataRoot, dataStorePkg),
+                    "files/datastore"), "singular-pref-session.preferences_pb");
+            File customPb = new File(new File(new File(dataRoot, customPbPkg),
+                    "files/datastore"), "singular-pref-session.preferences_pb");
+            File noBackup = new File(new File(new File(dataRoot, noBackupPkg), "no_backup"),
+                    "singular-pref-session.xml");
+            File playerPrefs = new File(new File(new File(dataRoot, unityPkg), "shared_prefs"),
+                    unityPkg + ".v2.playerprefs.xml");
+            File unityPlayer = new File(new File(new File(dataRoot, unityPkg), "shared_prefs"),
+                    "UnityPlayer.xml");
+            File database = new File(new File(new File(dataRoot, dbPkg), "databases"),
+                    "singular-events.db");
+
+            check(xml.getParentFile().mkdirs() && pb.getParentFile().mkdirs()
+                            && customPb.getParentFile().mkdirs() && noBackup.getParentFile().mkdirs()
+                            && playerPrefs.getParentFile().mkdirs() && database.getParentFile().mkdirs(),
+                    "targeted Install ID fixture directories should be created");
+            write(xml, "<map><string name=\"sdid\">" + sdid
+                    + "</string><string name=\"custom_user_id\">" + xmlInstall
+                    + "</string></map>");
+            Files.write(pb.toPath(), createDataStorePreferences("install_id", pbInstall));
+            Files.write(customPb.toPath(), createDataStorePreferences("custom_user_id", customPbInstall));
+            write(noBackup, "<map><string name=\"install_id\">" + noBackupInstall + "</string></map>");
+            write(playerPrefs, "<map><string name=\"install_id\">" + unityInstall + "</string></map>");
+            write(unityPlayer, "<map><string name=\"singular_install_id\">"
+                    + unityInstall + "</string></map>");
+            write(database, "{\"event\":\"__INSTALL__\",\"install_id\":\""
+                    + dbInstall + "\"}");
+
+            List<String> packages = Arrays.asList(
+                    xmlPkg, dataStorePkg, customPbPkg, noBackupPkg, unityPkg, dbPkg);
+            String command = RootAttributionScanner.buildCommandForPaths(
+                    packages, dataRoot.getAbsolutePath(),
+                    new File(root, "user").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(),
+                    new File(root, "secure.xml").getAbsolutePath(),
+                    false, Provider.SINGULAR, false, Collections.emptyList(), true);
+            check(command.contains("no_backup/singular-pref-session.xml")
+                            && command.contains("$d/shared_prefs/$p.v2.playerprefs.xml")
+                            && command.contains("$d/shared_prefs/UnityPlayer.xml")
+                            && command.contains("\"$d/databases/\"*singular*")
+                            && command.contains("sqlite3 -readonly")
+                            && !command.contains("find "),
+                    "INSTALL ID card scan is bounded to session files, Unity preferences and Singular DBs");
+            assertShellSyntax("targeted Install ID scan", command);
+
+            String normalQuick = RootAttributionScanner.buildCommandForPaths(
+                    packages, dataRoot.getAbsolutePath(),
+                    new File(root, "user").getAbsolutePath(),
+                    new File(root, "user_de").getAbsolutePath(),
+                    new File(root, "system/settings_ssaid.xml").getAbsolutePath(),
+                    new File(root, "gms").getAbsolutePath(),
+                    new File(root, "secure.xml").getAbsolutePath(),
+                    false, Provider.SINGULAR, false);
+            check(!normalQuick.contains("UnityPlayer.xml")
+                            && !normalQuick.contains("$d/shared_prefs/$p.v2.playerprefs.xml"),
+                    "normal SDID fast scan must not inherit Install ID-only Unity reads");
+
+            RootShellExecutor.Result shell = RootShellExecutor.executeWithCommand(
+                    new String[]{"sh", "-c", command}, 8000L);
+            RootAttributionScanner.Report report = RootAttributionScanner.parseOutput(
+                    shell.stdout, shell.stderr, shell.exitCode, shell.timedOut,
+                    packages, Provider.SINGULAR, false, true);
+            check(report.rootAvailable && report.commandSucceeded && !report.timedOut,
+                    "targeted Install ID command must complete successfully");
+            Map<String, String> xmlRecord = report.recordsByPackage.get(xmlPkg).get(Provider.SINGULAR);
+            check(xmlInstall.equals(SelectionExport.singularInstallId(xmlRecord)),
+                    "session XML custom_user_id UUID must populate INSTALL ID");
+            check(sdid.equals(SelectionExport.singularSdid(xmlRecord)),
+                    "custom_user_id must not replace the genuine SDID");
+            check(pbInstall.equals(SelectionExport.singularInstallId(
+                            report.recordsByPackage.get(dataStorePkg).get(Provider.SINGULAR))),
+                    "session DataStore install_id must populate INSTALL ID");
+            check(customPbInstall.equals(SelectionExport.singularInstallId(
+                            report.recordsByPackage.get(customPbPkg).get(Provider.SINGULAR))),
+                    "DataStore custom_user_id UUID must populate INSTALL ID");
+            check(noBackupInstall.equals(SelectionExport.singularInstallId(
+                            report.recordsByPackage.get(noBackupPkg).get(Provider.SINGULAR))),
+                    "no_backup session XML must populate INSTALL ID");
+            check(unityInstall.equals(SelectionExport.singularInstallId(
+                            report.recordsByPackage.get(unityPkg).get(Provider.SINGULAR))),
+                    "Unity PlayerPrefs must populate INSTALL ID on explicit extraction");
+            check(dbInstall.equals(SelectionExport.singularInstallId(
+                            report.recordsByPackage.get(dbPkg).get(Provider.SINGULAR))),
+                    "Singular-named database data must populate INSTALL ID");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
     private static void testQuickSingularReadsDataStoreAndFlagsUnopenedApps() throws Exception {
         File root = Files.createTempDirectory("renzo-singular-targeted-fast").toFile();
         try {
@@ -456,8 +570,9 @@ public final class RootAttributionScannerTest {
                             && command.contains("shared_prefs/pref_persisted_asid.xml")
                             && command.contains("shared_prefs/singular_install_id.xml")
                             && command.contains("shared_prefs/singular-pref-session.xml")
-                            && command.contains("files/datastore/singular-pref-session.preferences_pb"),
-                    "fast path must contain all eight explicit Singular persistence files");
+                            && command.contains("files/datastore/singular-pref-session.preferences_pb")
+                             && command.contains("no_backup/singular-pref-session.xml"),
+                    "fast path must contain all nine explicit Singular persistence files");
             check(!command.contains("for f in \"$d/shared_prefs/\"*.xml")
                             && !command.contains("find ")
                             && !command.contains("grep -rlaiE")
@@ -2139,11 +2254,12 @@ public final class RootAttributionScannerTest {
                         && singularQuick.contains("shared_prefs/singular_install_id.xml")
                         && singularQuick.contains("shared_prefs/singular-pref-session.xml")
                         && singularQuick.contains("files/datastore/singular-pref-session.preferences_pb")
+                         && singularQuick.contains("no_backup/singular-pref-session.xml")
                         && !singularQuick.contains("\"$d/shared_prefs/\"*.xml")
                         && !singularQuick.contains("$p.v2.playerprefs.xml")
                         && !singularQuick.contains("UnityPlayer.xml")
                         && !singularQuick.contains("find "),
-                "Singular fast scan must use only the eight explicit persistence files");
+                "Singular fast scan must use only the nine explicit persistence files");
         assertShellSyntax("Singular quick", singularQuick);
 
         String singularDeep = RootAttributionScanner.buildSingularFallbackCommandForPaths(

@@ -364,13 +364,18 @@ final class RootAttributionScanner {
     static Report scanInstallId(List<String> packageNames, File scriptDirectory)
             throws IOException, InterruptedException {
         ScanTraceLogger trace = new ScanTraceLogger(
-                ScanTraceLogger.joinValues(validPackages(packageNames)), Provider.SINGULAR, true);
-        String command = buildCommand(packageNames, Provider.SINGULAR, true);
+                ScanTraceLogger.joinValues(validPackages(packageNames)), Provider.SINGULAR, false);
+        String command = buildCommandForPaths(packageNames,
+                "/data/data", "/data/user/0", "/data/user_de/0",
+                "/data/system/users/0/settings_ssaid.xml",
+                "/data/data/com.google.android.gms",
+                "/data/system/users/0/settings_secure.xml",
+                true, Provider.SINGULAR, false, Collections.emptyList(), true);
         RootShellExecutor.Result result = executeRootCommand(
                 command, scriptDirectory, INSTALL_ID_SCAN_TIMEOUT_MS);
-        trace.command("DEEP INSTALL ID", command, result);
+        trace.command("TARGETED INSTALL ID", command, result);
         Report parsed = parseOutput(result.stdout, result.stderr, result.exitCode, result.timedOut,
-                packageNames, Provider.SINGULAR, true, true, false, trace);
+                packageNames, Provider.SINGULAR, false, true, false, trace);
         return new Report(parsed.rootAvailable, parsed.providersByPackage, parsed.recordsByPackage,
                 parsed.scannedPackages, parsed.diagnostic, parsed.deviceGaid, parsed.timedOut,
                 parsed.commandSucceeded, trace.build(),
@@ -448,6 +453,16 @@ final class RootAttributionScanner {
                                        String gmsDataRoot, String secureSettingsFile,
                                        boolean enforceRoot, String onlyProvider, boolean deepScan,
                                        List<String> externalAppDataRoots) {
+        return buildCommandForPaths(packageNames, dataRoot, userDataRoot, userDeRoot, ssaidFile,
+                gmsDataRoot, secureSettingsFile, enforceRoot, onlyProvider, deepScan,
+                externalAppDataRoots, false);
+    }
+
+    static String buildCommandForPaths(List<String> packageNames, String dataRoot,
+                                       String userDataRoot, String userDeRoot, String ssaidFile,
+                                       String gmsDataRoot, String secureSettingsFile,
+                                       boolean enforceRoot, String onlyProvider, boolean deepScan,
+                                       List<String> externalAppDataRoots, boolean extractInstallId) {
         String provider = Provider.isSupported(onlyProvider) ? onlyProvider : "all";
         List<String> packages = validPackages(packageNames);
         LinkedHashSet<String> appBases = new LinkedHashSet<>();
@@ -537,6 +552,21 @@ final class RootAttributionScanner {
                     .append("[ -n \"$n\" ] && [ \"$n\" -lt 65536 ] 2>/dev/null || return; ")
                     .append("rf \"$f\"; }; ");
         }
+        if (singularTargetQuick && extractInstallId) {
+            command.append("ri(){ f=\"$1\"; [ -f \"$f\" ] || return; ")
+                    .append("n=$(wc -c < \"$f\" 2>/dev/null); ")
+                    .append("[ -n \"$n\" ] && [ \"$n\" -lt 524288 ] 2>/dev/null || return; ")
+                    .append("rf \"$f\"; }; ")
+                    .append("si(){ f=\"$1\"; [ -f \"$f\" ] || return; ")
+                    .append("n=$(wc -c < \"$f\" 2>/dev/null); ")
+                    .append("[ -n \"$n\" ] && [ \"$n\" -lt 4194304 ] 2>/dev/null || return; ")
+                    .append("case \"$f\" in *.db|*.sqlite|*.sqlite3) ")
+                    .append("if command -v sqlite3 >/dev/null 2>&1; then x=$(sqlite3 -readonly \"$f\" .dump 2>/dev/null); ")
+                    .append("if [ -n \"$x\" ]; then printf '\\n").append(FILE_BEGIN)
+                    .append("\\t%s\\n' \"$f\"; printf '%s\\n' \"$x\"; ")
+                    .append("printf '\\n").append(FILE_END).append("\\n'; return; fi; fi ;; esac; ")
+                    .append("rf \"$f\"; }; ");
+        }
 
         if (appsFlyerQuick) {
             command.append("ua(){ root=\"$1\"; [ -d \"$root\" ] || return; ")
@@ -579,10 +609,17 @@ final class RootAttributionScanner {
                         "shared_prefs/pref_persisted_asid.xml",
                         "shared_prefs/singular_install_id.xml",
                         "shared_prefs/singular-pref-session.xml",
-                        "files/datastore/singular-pref-session.preferences_pb"
+                        "files/datastore/singular-pref-session.preferences_pb",
+                        "no_backup/singular-pref-session.xml"
                 };
                 for (String relative : explicitSingularFiles) {
                     command.append("rs \"$d/").append(relative).append("\"; ");
+                }
+                if (extractInstallId) {
+                    command.append("ri \"$d/shared_prefs/$p.v2.playerprefs.xml\"; ")
+                            .append("ri \"$d/shared_prefs/UnityPlayer.xml\"; ")
+                            .append("for f in \"$d/databases/\"*singular* \"$d/databases/\"*Singular*; do ")
+                            .append("[ -f \"$f\" ] || continue; si \"$f\"; done; ");
                 }
             }
             if ((Provider.SINGULAR.equals(provider) && !singularTargetQuick)
@@ -1385,6 +1422,8 @@ final class RootAttributionScanner {
                         || normalized.endsWith("/shared_prefs/pref_persisted_asid.xml")
                         || normalized.endsWith("/files/datastore/singular-pref-session.preferences_pb")
                         || normalized.endsWith("/shared_prefs/singular-pref-session.xml")
+                        || normalized.endsWith("/no_backup/singular-pref-session.xml")
+                        || (extractInstallId && isUnityPlayerPrefsPath(normalized))
                         || normalized.endsWith("/shared_prefs/singular_install_id.xml")
                         || normalized.endsWith("/shared_prefs/singular_pref.xml")
                         || normalized.endsWith("/shared_prefs/com.singular.sdk.prefs.xml")
@@ -1465,11 +1504,12 @@ final class RootAttributionScanner {
                         new String[]{"persisted_asid"}, deviceGaid, singularGaid);
                 if (installId == null && (extractInstallId || hasExplicitInstallStore)) {
                     installId = firstSingularValue(files,
-                            new String[]{"install_id", "singular_install_id", "singular-install-id",
-                                    "singularInstallId", "installId", "siid", "first_install_id",
-                                    "first_install", "first_install_time", "singular_first_install",
-                                    "singular_first_install_id", "singular.install_id",
-                                    "install_receipt_id", "attribution_install_id", "install_time", "i"},
+                            new String[]{"persisted_asid", "custom_user_id", "asid", "singular",
+                                    "singular_install_id", "singular-install-id", "singularInstallId",
+                                    "install_id", "installId", "siid", "first_install_id",
+                                    "attribution_install_id", "first_install", "first_install_time",
+                                    "singular_first_install", "singular_first_install_id",
+                                    "singular.install_id", "install_receipt_id", "install_time", "i"},
                             deviceGaid, singularGaid);
                 }
                 if (sdid == null) {
@@ -2446,6 +2486,7 @@ final class RootAttributionScanner {
                     || normalized.endsWith("/shared_prefs/pref_persisted_asid.xml")
                     || normalized.endsWith("/shared_prefs/singular_install_id.xml")
                     || normalized.endsWith("/shared_prefs/singular-pref-session.xml")
+                    || normalized.endsWith("/no_backup/singular-pref-session.xml")
                     || normalized.endsWith("/files/datastore/singular-pref-session.preferences_pb")) {
                 return true;
             }
@@ -2489,6 +2530,11 @@ final class RootAttributionScanner {
                 String path = normalizePath(entry.getKey()).toLowerCase(java.util.Locale.ROOT);
                 // Remove UTF-16LE interleaved NULs before URL decoding; spaces break %xx sequences.
                 String content = decodeUrlEncoded(decodeXml(removeNulCharacters(entry.getValue())));
+                boolean customUserInstallKey = "custom_user_id".equalsIgnoreCase(key);
+                if (customUserInstallKey
+                        && (!isExplicitSingularCustomUserInstallSource(path)
+                        || !SingularValueValidator.isExplicitCustomUserInstallId(
+                        extractSingularCandidate(content, key)))) continue;
                 if (!isSingularSearchSource(path, content)
                         && !(isUnityPlayerPrefsPath(path))
                         && !(isSingularInstallIdKey(key))) continue;
@@ -2506,11 +2552,12 @@ final class RootAttributionScanner {
                 }
                 String normalizedUuid = normalizeUuidCandidate(candidate);
                 if (normalizedUuid != null) candidate = normalizedUuid;
+                if (customUserInstallKey && normalizedUuid == null) continue;
                 if (isGenericSingularKey(key) && normalizedUuid == null) continue;
                 if (SingularValueValidator.isValidIdentifier(candidate)
                         && !candidate.equalsIgnoreCase(deviceGaid)
                         && !candidate.equalsIgnoreCase(singularGaid)
-                        && !hasExcludedUuidContextForValue(content, candidate)) {
+                        && !hasExcludedUuidContextForValue(content, candidate, customUserInstallKey)) {
                     return candidate.trim();
                 }
 
@@ -2522,11 +2569,12 @@ final class RootAttributionScanner {
                     candidate = extractSingularCandidate(decoded, key);
                     normalizedUuid = normalizeUuidCandidate(candidate);
                     if (normalizedUuid != null) candidate = normalizedUuid;
+                    if (customUserInstallKey && normalizedUuid == null) continue;
                     if (isGenericSingularKey(key) && normalizedUuid == null) continue;
                     if (SingularValueValidator.isValidIdentifier(candidate)
                             && !candidate.equalsIgnoreCase(deviceGaid)
                             && !candidate.equalsIgnoreCase(singularGaid)
-                            && !hasExcludedUuidContextForValue(decoded, candidate)) {
+                            && !hasExcludedUuidContextForValue(decoded, candidate, customUserInstallKey)) {
                         return candidate.trim();
                     }
                 }
@@ -2590,29 +2638,17 @@ final class RootAttributionScanner {
     }
 
     private static boolean isSingularInstallIdKey(String key) {
-        if (key == null) return false;
-        switch (key.toLowerCase(java.util.Locale.ROOT)) {
-            case "persisted_asid":
-            case "install_id":
-            case "singular_install_id":
-            case "singular-install-id":
-            case "singularinstallid":
-            case "installid":
-            case "siid":
-            case "first_install_id":
-            case "first_install":
-            case "first_install_time":
-            case "singular_first_install":
-            case "singular_first_install_id":
-            case "singular.install_id":
-            case "install_receipt_id":
-            case "installreceiptid":
-            case "attribution_install_id":
-            case "attributioninstallid":
-                return true;
-            default:
-                return false;
-        }
+        return SingularValueValidator.isInstallIdKey(key);
+    }
+
+    private static boolean isExplicitSingularCustomUserInstallSource(String path) {
+        if (path == null) return false;
+        String normalized = normalizePath(path).toLowerCase(java.util.Locale.ROOT);
+        return normalized.endsWith("/shared_prefs/singular-pref-session.xml")
+                || normalized.endsWith("/files/datastore/singular-pref-session.preferences_pb")
+                || normalized.endsWith("/no_backup/singular-pref-session.xml")
+                || normalized.endsWith("/shared_prefs/pref_persisted_asid.xml")
+                || normalized.endsWith("/files/datastore/pref_persisted_asid.preferences_pb");
     }
 
     private static String promoteSingularInstallKeyToSdid(Map<String, String> files,
@@ -2659,27 +2695,40 @@ final class RootAttributionScanner {
     }
 
     private static boolean hasExcludedUuidContext(String content, int start, int end) {
+        return hasExcludedUuidContext(content, start, end, false);
+    }
+
+    private static boolean hasExcludedUuidContext(String content, int start, int end,
+                                                  boolean allowCustomUserId) {
         if (content == null) return false;
         int from = Math.max(0, start - 100);
         int to = Math.min(content.length(), end + 100);
         String nearby = content.substring(from, to).toLowerCase(java.util.Locale.ROOT);
-        String[] excluded = new String[]{
-                "custom_user_id", "custom-user-id", "customuserid",
-                "session_id", "session-id", "sessionid",
-                "event_id", "event-id", "eventid",
-                "ad_unit", "ad-unit", "adunit", "applovin", "unity"
-        };
+        String[] excluded = allowCustomUserId
+                ? new String[]{"session_id", "session-id", "sessionid",
+                        "event_id", "event-id", "eventid",
+                        "ad_unit", "ad-unit", "adunit", "applovin", "unity"}
+                : new String[]{"custom_user_id", "custom-user-id", "customuserid",
+                        "session_id", "session-id", "sessionid",
+                        "event_id", "event-id", "eventid",
+                        "ad_unit", "ad-unit", "adunit", "applovin", "unity"};
         for (String token : excluded) if (nearby.contains(token)) return true;
         return false;
     }
 
     private static boolean hasExcludedUuidContextForValue(String content, String candidate) {
+        return hasExcludedUuidContextForValue(content, candidate, false);
+    }
+
+    private static boolean hasExcludedUuidContextForValue(String content, String candidate,
+                                                          boolean allowCustomUserId) {
         if (content == null || candidate == null) return false;
         Matcher matcher = UUID_OR_HEX32.matcher(content);
         while (matcher.find()) {
             String normalized = normalizeUuidCandidate(matcher.group());
             if (candidate.equalsIgnoreCase(normalized)
-                    && hasExcludedUuidContext(content, matcher.start(), matcher.end())) return true;
+                    && hasExcludedUuidContext(content, matcher.start(), matcher.end(),
+                    allowCustomUserId)) return true;
         }
         return false;
     }
